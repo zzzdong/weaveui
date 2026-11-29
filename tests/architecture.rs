@@ -1,0 +1,207 @@
+//! 分层依赖守卫（`docs/WIDGET-DOM.md` §7）。
+//!
+//! 规格里的依赖方向此前只有文字约束，没有自动化保护。这里扫描源码模块之间的
+//! `crate::<module>` 引用，任何越界依赖都让测试失败。
+//!
+//! 判定口径：
+//! - 只扫描**代码**：`//` 行注释连同行尾注释一并剥离（规格文档注释里会提到被禁止的模块名）；
+//! - 跳过 `#[cfg(test)]` 起的测试模块（测试允许跨层构造场景，约定测试模块在文件末尾）；
+//! - 规则是**白名单**：每层列出允许依赖的模块，未列入即违规——新增反向依赖必须显式改这里，
+//!   与「先改文档再改代码」同一纪律。
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// 一个模块允许依赖的同 crate 模块（白名单）。
+struct Rule {
+    /// 模块目录名（`src/<name>`）；根目录单文件用 `""` 表示。
+    module: &'static str,
+    allowed: &'static [&'static str],
+}
+
+const RULES: &[Rule] = &[
+    // 底座：几何零跨模块依赖。
+    Rule {
+        module: "geom",
+        allowed: &["geom"],
+    },
+    // 身份是叶子模块。
+    Rule {
+        module: "",
+        allowed: &["geom", "text", "editor", "id"],
+    },
+    // 文本只依赖几何；独占 parley。
+    Rule {
+        module: "text",
+        allowed: &["geom", "text"],
+    },
+    // 渲染是纯 IR + 光栅后端，不认识 DOM / 布局 / 运行时。
+    Rule {
+        module: "render",
+        allowed: &["geom", "text", "render"],
+    },
+    // DOM 是结构真源：不得依赖布局 / 场景 / 运行时 / 控件 / 平台。
+    Rule {
+        module: "dom",
+        allowed: &["dom", "geom", "id", "text", "editor"],
+    },
+    // 布局只读 DOM 与几何；测量经 `MeasureProvider` 注入，不认识文本引擎。
+    // `id` 是叶子（slotmap key），引擎用它把 flex 节点关联回实体。
+    Rule {
+        module: "layout",
+        allowed: &["layout", "dom", "geom", "id"],
+    },
+    // 场景只读 DOM + 渲染 + 文本 IR。
+    Rule {
+        module: "scene",
+        allowed: &["scene", "dom", "geom", "render", "text"],
+    },
+    // 控件层不认识运行时 / 平台 / 场景。
+    Rule {
+        module: "widget",
+        allowed: &["widget", "dom", "geom", "id", "text"],
+    },
+    // 运行时是组合根：不得依赖平台层（平台在它上面）。
+    Rule {
+        module: "runtime",
+        allowed: &[
+            "runtime", "dom", "geom", "layout", "render", "scene", "text", "widget", "editor", "id", "window",
+        ],
+    },
+    // XML 视图层是控件的客户端。
+    Rule {
+        module: "markup",
+        allowed: &["markup", "dom", "geom", "id", "text", "widget"],
+    },
+    // 窗口概念（不依赖 winit 的那部分）只被平台层与运行时使用。
+    // `platform` 的唯一引用是 `#[cfg(feature = "winit")]` 下的启动器重导出。
+    Rule {
+        module: "window",
+        allowed: &["window", "runtime", "widget", "dom", "geom", "id", "platform"],
+    },
+];
+
+/// 源码根目录。
+fn source_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
+}
+
+/// 去掉行注释与测试模块，返回仅剩的代码文本。
+fn code_only(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut in_tests = false;
+    for line in source.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("#[cfg(test)]") {
+            in_tests = true;
+        }
+        if in_tests {
+            continue;
+        }
+        // 行注释：源码里没有包含 `//` 的字符串字面量参与模块路径，直接截断即可。
+        let code = match line.find("//") {
+            Some(index) => &line[..index],
+            None => line,
+        };
+        out.push_str(code);
+        out.push('\n');
+    }
+    out
+}
+
+/// 收集一个目录下所有 Rust 源文件的 `crate::<module>` 引用。
+fn referenced_modules(files: &[PathBuf]) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for file in files {
+        let source = fs::read_to_string(file).unwrap_or_else(|error| panic!("读取 {file:?} 失败: {error}"));
+        let code = code_only(&source);
+        for token in code.split("crate::").skip(1) {
+            let module: String = token
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if !module.is_empty() {
+                found.insert(module);
+            }
+        }
+    }
+    found
+}
+
+/// 递归收集目录下的 `.rs` 文件。
+fn rust_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let entries = fs::read_dir(dir).unwrap_or_else(|error| panic!("读取目录 {dir:?} 失败: {error}"));
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files.extend(rust_files(&path));
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            files.push(path);
+        }
+    }
+    files
+}
+
+#[test]
+fn modules_only_depend_on_their_allowed_layers() {
+    let root = source_root();
+    let mut violations: Vec<String> = Vec::new();
+
+    for rule in RULES {
+        let (dir, files) = if rule.module.is_empty() {
+            // 根目录单文件（`lib.rs` / `editor.rs` / `id.rs`）。
+            let entries: Vec<PathBuf> = fs::read_dir(&root)
+                .expect("读取 src 目录")
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "rs"))
+                .collect();
+            (root.clone(), entries)
+        } else {
+            let dir = root.join(rule.module);
+            if !dir.is_dir() {
+                continue;
+            }
+            let files = rust_files(&dir);
+            (dir, files)
+        };
+
+        let allowed: BTreeSet<&str> = rule.allowed.iter().copied().collect();
+        for module in referenced_modules(&files) {
+            // `crate::<自身模块名>` 是模块内部引用，规则表里已列；这里只报未列入者。
+            if !allowed.contains(module.as_str()) {
+                violations.push(format!(
+                    "{} 依赖了 crate::{module}（允许: {:?}）",
+                    dir.strip_prefix(&root).unwrap_or(&dir).display(),
+                    rule.allowed
+                ));
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "分层依赖越界（见 docs/WIDGET-DOM.md §7）:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn leaf_modules_do_not_reach_upwards() {
+    // `id` 是身份叶子：除了 slotmap 之类的第三方依赖，不应引用任何 crate 模块。
+    let source = fs::read_to_string(source_root().join("id.rs")).expect("读取 id.rs");
+    let code = code_only(&source);
+    assert!(!code.contains("crate::"), "id.rs 是叶子模块，不得依赖其它 crate 模块");
+}
+
+#[test]
+fn dom_does_not_reference_rendering_layers() {
+    // 显式钉住最关键的一条：DOM 是结构真源，不能反向认识布局 / 场景 / 运行时。
+    let files = rust_files(&source_root().join("dom"));
+    let modules = referenced_modules(&files);
+    for forbidden in ["layout", "scene", "runtime", "widget", "platform"] {
+        assert!(!modules.contains(forbidden), "dom 不得依赖 crate::{forbidden}");
+    }
+}

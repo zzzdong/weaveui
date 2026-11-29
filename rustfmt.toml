@@ -1,0 +1,5 @@
+# 与上游 lieui 保持一致：移植过来的 Taitank 引擎按 120 宽手写，
+# 用默认 100 宽会把紧凑表达式整体展开（上游实测 315 处差异）。
+max_width = 120
+
+newline_style = "Unix"

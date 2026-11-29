@@ -1,0 +1,20 @@
+[package]
+name = "weaveui-macros"
+description = "Proc-macro for weaveui: XML views bound to a ViewModel"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/zzzdong/weaveui"
+readme = "../README.md"
+categories = ["gui"]
+keywords = ["gui", "ui", "xml", "mvvm"]
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full", "extra-traits"] }
+roxmltree = "0.20"

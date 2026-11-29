@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Column id="root" width="320" padding="12" gap="6">
+  <Text id="total" text="{total}"/>
+
+  <for id="rows" each="{rows}" key="id">
+    <Row id="row" gap="6" on-click="Pick">
+      <Text id="label" text="{name}"/>
+      <Button id="remove" label="删除" variant="text" on-click="Remove"/>
+    </Row>
+  </for>
+</Column>

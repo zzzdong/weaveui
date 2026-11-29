@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Column id="root" width="320" padding="12" gap="8">
+  <Text id="last" text="{last}"/>
+  <TextField id="name" placeholder="名字" on-change="Rename"/>
+  <Slider id="level" min="0" max="10" value="{level}" on-change="SetLevel"/>
+  <List id="list" items="甲,乙,丙" on-click="Pick"/>
+  <Collapse id="panel" title="折叠">
+    <Text text="内容"/>
+  </Collapse>
+  <Button id="bump" label="+1" on-click="Bump"/>
+</Column>

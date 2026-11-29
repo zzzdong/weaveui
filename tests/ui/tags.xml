@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Column id="root" width="360" padding="12" gap="8">
+  <Alert id="alert" kind="warning" text="{message}"/>
+
+  <Card id="card" title="卡片">
+    <Text id="inside" text="主体内容"/>
+  </Card>
+
+  <Empty id="empty" text="暂无数据"/>
+
+  <List id="list" items="甲,乙,丙" selected="0" on-click="PickList"/>
+  <RadioGroup id="radio" options="A,B" selected="0" on-click="PickRadio"/>
+
+  <Steps id="steps" items="一,二,三" current="{step}"/>
+  <Pagination id="pages" total="5" page="{page}" on-click="PickPage"/>
+
+  <Breadcrumb id="crumb" items="首页,列表,详情"/>
+
+  <Collapse id="panel" title="更多设置">
+    <Text id="panel_body" text="面板内容"/>
+  </Collapse>
+</Column>

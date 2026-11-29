@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Column id="root" fill="viewport" padding="12" gap="8">
+  <Text id="label" text="{label}"/>
+  <Button id="close" label="关闭" on-click="Close"/>
+</Column>

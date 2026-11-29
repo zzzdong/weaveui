@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 子窗口：独立的 VM + Runtime，由父窗口的 `<Window>` 打开。 -->
+<Column id="root" fill="viewport" padding="16" gap="8">
+  <Text id="title" font="@font-title-large" text="设置"/>
+  <Text id="note" color="@text-color-secondary" text="这是第二个窗口：有自己的 Runtime、VM 与窗口参数。"/>
+  <Divider/>
+  <Text text="父窗口点「关闭设置」即可关掉本窗口（按票据关，不必等窗口建好）。"/>
+</Column>

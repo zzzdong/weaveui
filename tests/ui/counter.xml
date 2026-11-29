@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Column id="root" width="320" padding="16" gap="10">
+  <Text id="title" font="@font-title-large" text="{title}"/>
+  <Text id="hint" color="@text-color-secondary" text="静态说明"/>
+
+  <Button id="inc" label="+1" on-click="Increment"/>
+  <Text id="count" text="{count}"/>
+
+  <TextField id="name" placeholder="名字" value="{name}" on-change="Rename"/>
+  <Switch id="flag" on="{flag}" on-change="Toggle"/>
+  <Slider id="volume" min="0" max="100" value="{volume}" on-change="Volume"/>
+  <Progress id="bar" value="{volume}"/>
+
+  <if id="extra" test="{show_extra}">
+    <Text id="extra_label" text="额外说明"/>
+  </if>
+
+  <Button id="paint" label="上色" bg="#ff0000" on-click="Paint"/>
+</Column>

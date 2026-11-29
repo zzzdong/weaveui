@@ -1,0 +1,160 @@
+# weaveui
+
+纯 Rust、CPU 渲染优先的轻量 GUI 库，`v0.0.1` 发布准备中。
+
+WeaveUI 从 zzzui 的 XML-MVVM 与 retained widget 分支孵化而来，提供两条用户入口：
+
+- **Retained Component API**：业务组件实现 `Component`，通过 `Ctx` 持有并更新不透明的
+  `Element` 句柄；`NodeId` / `NodeData` / `Style` 这类 DOM 词汇只在写自定义控件时才出现；
+- **XML View（`markup` feature）**：业务用户写 XML 视图与 `#[view_model(..., ui)]`，
+  只需实现生成的 `{Vm}Commands` 动作 trait，连 `Element` 都不用碰。
+
+架构是**全 retained：组件直接写 DOM**（类似 Win32 / 浏览器 DOM，而不是 React 的每帧重建）。
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [`docs/WIDGET-DOM.md`](docs/WIDGET-DOM.md) | 架构规格：分层、`Component` / `Ctx` / `Element` 契约、关键机制、决策与偏差记录 |
+| [`docs/XML-MVVM.md`](docs/XML-MVVM.md) | XML 视图、ViewModel 绑定、`#[view_model]` 生成物 |
+| [`RELEASE.md`](RELEASE.md) | 发布门禁与能力边界 |
+| [`AGENTS.md`](AGENTS.md) | 仓库开发约定（分层约束、不变量、避坑清单） |
+
+## 分层
+
+```text
+Component（业务状态 + 不透明 Element 句柄）   ← 用户唯一实现面
+   ↓ Ctx：唯一写入口（自动填 owner + 校验 + 写入即上报失效）
+DOM（NodeData / Style / 原语状态 / 几何的唯一真源）  ← 只有自定义控件才下沉到这里
+   ↓ 只读
+Runtime（事件路由、焦点、捕获、失效聚合、布局、渲染上屏）
+   ↓
+geom / layout / text / render / scene / platform
+```
+
+没有 `ViewTree`、没有 `Reconciler`、没有 key 派生：`Element` 就是节点句柄（内部是带代际
+的 `NodeId`），组件在 `build` 里建一次结构，之后在命令 / tick 里直接改节点。
+运行时只认内部契约 `Widget`，框架用 `ComponentAdapter` 把每个 `Component` 包成
+`Widget`——只有一套生命周期、一棵树。
+
+## 最小用法
+
+```rust
+use weaveui::dom::{Element, Length, RawCommand};
+use weaveui::runtime::{NoHost, Runtime};
+use weaveui::widget::{Component, Ctx};
+
+struct Counter {
+    count: usize,
+    label: Element,
+    button: Element,
+}
+
+impl Component for Counter {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.div();
+        cx.edit_layout(root, |layout| {
+            layout.width = Length::px(200.0);
+            layout.height = Length::px(80.0);
+        });
+        self.label = cx.text(root, "0").root;
+        self.button = cx.button(root, "+1").root;
+        root
+    }
+
+    fn command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> bool {
+        if let RawCommand::Click { key: Some(node), .. } = command
+            && *node == self.button
+        {
+            self.count += 1;
+            cx.set_text(self.label, self.count.to_string());
+            return true;
+        }
+        false
+    }
+}
+
+fn main() {
+    let mut runtime = Runtime::new(320, 120);
+    let handle = runtime.mount(Counter {
+        count: 0,
+        label: Default::default(),
+        button: Default::default(),
+    });
+
+    let mut host = NoHost::default();
+    runtime.run_frame(&mut host, 0.016); // 首帧：布局 + 光栅化
+    assert!(runtime.run_frame(&mut host, 0.016).is_idle()); // 静止帧零开销
+    assert!(runtime.component_mut::<Counter>(handle.id).is_some());
+}
+```
+
+`WidgetHandle` 同时给出实例身份 `id` 和 DOM 根 `root`（`Element`）。子组件用
+`cx.mount(parent, component)` 内嵌到自己的节点下；子实例由父级生命周期托管，
+可用 `cx.post_to_parent(cmd)` 显式通知父级，`cx.unmount(handle)` 在批末卸载。
+
+节点级输入事件（`UiEvent`：进入/离开、按下/抬起、移动、滚轮、焦点等）沿 DOM 祖先链
+路由到 `Component::on`，`target` 是不透明的 `Element`，返回 `EventFlow::Handled` 可停止冒泡。
+内置控件都在事件里显式写回 hover/pressed/focused 样式；DOM 不再保存交互状态，绘制层也
+不再做状态联动。
+
+需要自绘（终端、画布、图表）时用 `Ctx::create` / `set_data` 这组原语写面，
+`Ctx` 仍然只接受 `Element`，不会把节点表暴露给业务。
+
+完整示例：`cargo run --example widget_demo`（标签页 / 输入 / 下拉 / 滑块联动进度 /
+勾选 / 开关 / 加载动画 / 消息浮层 / 内嵌组件 / 路由事件驱动的按钮）。
+
+## XML 视图 + ViewModel（feature `markup`）
+
+结构可以用 XML 描述（标签 = 现有控件），**XML 里的每个动作生成命令接口的一个方法**，
+业务只写实现；VM 字段变更由生成的 setter 记脏位，`flush` 只写脏字段——仍是"直写 DOM"，
+没有每帧重建。重复区（`<for>`）按 `key` 复用行，`<Dialog>` 按 `open` 开合浮层。
+规格见 [`docs/XML-MVVM.md`](docs/XML-MVVM.md)。
+
+```xml
+<Column id="root" fill="viewport" padding="16" gap="8">
+  <Text id="count" text="{count}"/>
+  <Button id="inc" label="+1" on-click="Increment"/>
+  <for id="rows" each="{rows}" key="id">
+    <Row id="row" on-click="Pick"><Text id="label" text="{name}"/></Row>
+  </for>
+</Column>
+```
+
+```rust
+use weaveui::view_model;
+
+#[view_model(file = "ui/counter.xml", ui)]   // 必须写在 #[derive] 之前
+#[derive(Default)]
+struct CounterVm { count: i64 }
+
+// XML 里的 on-click="Increment" 生成了这个方法。
+impl CounterVmCommands for CounterVm {
+    fn increment(&mut self) { self.count += 1; }
+}
+
+// 一行启动：build / 事件 / 命令 / 主题 / 每帧刷新都由生成的 CounterVmUi 代劳。
+run_app(CounterVmApp::new(CounterVm::default()))?;
+```
+
+XML 里 `<Window id="settings" open="{show}" vm="SettingsVm" title="设置" width="340" height="220"/>`
+会打开一个**独立窗口**（自己的 `Runtime` 与 VM），父窗口改回 `open=false` 即按票据关闭。
+平台层本来就支持多窗口；宏把 `WindowOpener` 注入到视图里，不需要自己写窗口分派。
+
+去掉 `ui` 则只生成 `View`：自己实现 `Component`，`command` 里
+`view.dispatch(cmd, cx, &mut vm)` 之后跟一次 `view.apply_all(cx, &vm)`。
+
+```bash
+cargo run --example xml_counter --features markup
+```
+
+## 设计要点
+
+- **单一写入路径**：`Dom` 的属性写方法内部用同一张失效分类表判定 `layout` / `visual` /
+  `shape`，并累积到 `Invalidations`；帧末 Runtime 取走，静止帧零开销。
+- **句柄即身份**：命令带 `target: WidgetId` 与 `key: Element`；复合控件把行存成 `Vec<Element>`，
+  点击直接比较句柄，不再有 `child_key` / 槽位算术。`NodeId` 只存在于 `Dom` 内部的
+  slotmap 里，业务面只出现不透明的 `Element`。
+- **原地改，不重建**：展开/收起、增删行都是 `Ctx` 的结构变更，DOM 在写入点记损伤。
+- **底座职责单一**：`layout`（Taitank flex）、`text` / `editor`（独占 Parley）、
+  `render`（场景 IR + vello_cpu 区域渲染）、`scene`（DOM → 场景）、`platform`（窗口与上屏）。

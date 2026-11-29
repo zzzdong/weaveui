@@ -1,0 +1,3 @@
+# 统一 LF 落盘：仓库里是 LF，但 Windows 上 core.autocrlf=true 会把工作区签出成 CRLF，
+# 与 rustfmt.toml 的 newline_style = "Unix" 冲突（`cargo fmt --check` 只报换行风格）。
+* text=auto eol=lf

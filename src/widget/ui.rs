@@ -1,0 +1,181 @@
+//! 运行时外壳：持有实例树与路由器，是宿主唯一的驱动入口。
+//!
+//! 所有 Widget 都是保留式的：挂载即建 DOM 子树，之后由实例自己在命令 / tick 里写入。
+
+use crate::dom::{Dom, RawCommand, UiEvent, WidgetId};
+
+use super::component::{Component, ComponentAdapter};
+use super::ctx::{self, EffectSink, MountSink, Widget, WidgetHandle};
+use super::router::{CommandRouter, RouteReport};
+use super::theme::UiTheme;
+use super::tree::{CommandOutcome, WidgetTree};
+
+/// Widget 运行时：实例树 + 路由 + 定时器。
+#[derive(Default)]
+pub struct UiRuntime {
+    // WidgetTree 里的 Box<dyn Widget> 不实现 Debug，这里手写最小实现。
+    tree: WidgetTree,
+    router: CommandRouter,
+}
+
+impl UiRuntime {
+    /// 空运行时。
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            tree: WidgetTree::new(),
+            router: CommandRouter::new(),
+        }
+    }
+
+    /// 当前主题（只读借用）。
+    #[must_use]
+    pub fn theme(&self) -> &UiTheme {
+        self.tree.theme()
+    }
+
+    /// 切换主题（下一帧统一 `sync`）。
+    pub fn set_theme(&mut self, theme: UiTheme) {
+        self.tree.set_theme(theme);
+    }
+
+    /// 挂载一个组件：构建一次 DOM 子树，挂到主树根末尾。
+    pub fn mount(&mut self, dom: &mut Dom, component: impl Component) -> WidgetHandle {
+        self.mount_any(dom, ComponentAdapter::new(component))
+    }
+
+    /// 挂载任意运行时单元（框架内部）。
+    pub(crate) fn mount_any(&mut self, dom: &mut Dom, widget: impl Widget) -> WidgetHandle {
+        let theme = self.tree.theme_shared();
+        let id = self.tree.alloc_widget();
+        let reserver = self.tree.reserver();
+        let mut widget = widget;
+        let mut posted = Vec::new();
+        let mut timers = Vec::new();
+        let mut mounts = Vec::new();
+        let mut unmounts = Vec::new();
+        let mut removed = Vec::new();
+        let root = {
+            let mut cx = ctx::Ctx::new(
+                dom,
+                id,
+                None,
+                theme,
+                EffectSink {
+                    posted: &mut posted,
+                    timers: &mut timers,
+                },
+                MountSink {
+                    mounts: &mut mounts,
+                    unmounts: &mut unmounts,
+                    removed: &mut removed,
+                    reserver,
+                },
+            );
+            widget.build(&mut cx)
+        };
+        dom.attach(dom.root(), root);
+        self.tree.insert_widget(id, Box::new(widget), root);
+        self.tree.flush(dom, mounts, unmounts, removed);
+        for (delay, tag) in timers {
+            self.router.wake_in(id, delay, tag);
+        }
+        WidgetHandle { id, root }
+    }
+
+    /// 卸载一个组件：先递归删 DOM 子树（产生损伤），再移除实例。
+    pub fn unmount(&mut self, dom: &mut Dom, id: WidgetId) -> bool {
+        let Some(root) = self.tree.root_of(id) else {
+            return false;
+        };
+        self.tree.unmount_recursive(dom, id, root);
+        true
+    }
+
+    /// 处理一批命令（含已到期的 Widget 定时器），返回路由统计。
+    pub fn route(&mut self, dom: &mut Dom, commands: Vec<RawCommand>, now: f64) -> RouteReport {
+        self.router.run(&mut self.tree, dom, commands, now)
+    }
+
+    /// 把节点级事件沿 DOM 祖先链投递给 Widget，返回是否被处理。
+    ///
+    /// 同一事件里每个 Widget 只收一次：父 Widget 拥有多个祖先节点时不会重复投递。
+    pub fn route_event(&mut self, dom: &mut Dom, event: &UiEvent) -> bool {
+        // 祖先链在 `Dom` 内部是 `Element`：句柄只在对外边界出现。
+        let mut current = Some(event.target);
+        let mut seen: Vec<WidgetId> = Vec::new();
+        while let Some(node) = current {
+            let Some(widget) = dom.owner_of(node) else {
+                current = dom.parent_of(node);
+                continue;
+            };
+            if !seen.contains(&widget) {
+                seen.push(widget);
+                if let Some(outcome) = self.tree.handle_event(widget, event, dom) {
+                    self.router.enqueue(outcome.commands);
+                    for timer in outcome.timers {
+                        self.router.wake_in(widget, timer.delay, timer.tag);
+                    }
+                    if outcome.consumed {
+                        return true;
+                    }
+                }
+            }
+            current = dom.parent_of(node);
+        }
+        false
+    }
+
+    /// 取出所有已到期的 Widget 定时器，转成命令走同一条派发链。
+    #[must_use]
+    pub fn take_due_timers(&mut self, now: f64) -> Vec<RawCommand> {
+        self.router.take_due(now)
+    }
+
+    /// 消费帧 tick 的产物（命令 / 定时器），返回新请求的补帧数。
+    pub fn route_tick_outcomes(&mut self, outcomes: Vec<(WidgetId, CommandOutcome)>, now: f64) -> usize {
+        self.router.apply_tick_outcomes(&mut self.tree, outcomes, now)
+    }
+
+    /// 最近一次 Widget 定时器到期时刻。
+    #[must_use]
+    pub fn next_timer_deadline(&self) -> Option<f64> {
+        self.router.next_deadline()
+    }
+
+    /// 取走「主题已变」标记（Runtime 据此触发一次 `sync_widgets`）。
+    pub fn take_theme_dirty(&mut self) -> bool {
+        self.tree.take_theme_dirty()
+    }
+
+    /// 主题变化后让所有实例幂等重写自己的样式；返回的命令与定时器走正常路由。
+    pub fn sync_widgets(&mut self, dom: &mut Dom) -> Vec<(WidgetId, CommandOutcome)> {
+        let theme = self.tree.theme_shared();
+        self.tree.sync_widgets(dom, &theme)
+    }
+
+    /// 推进所有实例的 tick。
+    pub(crate) fn tick(&mut self, dt: f64, dom: &mut Dom) -> Vec<(WidgetId, CommandOutcome)> {
+        self.tree.tick(dt, dom)
+    }
+}
+
+impl std::fmt::Debug for UiRuntime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UiRuntime").field("widgets", &self.tree.len()).finish()
+    }
+}
+
+impl std::ops::Deref for UiRuntime {
+    type Target = WidgetTree;
+
+    fn deref(&self) -> &WidgetTree {
+        &self.tree
+    }
+}
+
+impl std::ops::DerefMut for UiRuntime {
+    fn deref_mut(&mut self) -> &mut WidgetTree {
+        &mut self.tree
+    }
+}

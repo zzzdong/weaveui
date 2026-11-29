@@ -1,0 +1,59 @@
+[package]
+name = "weaveui"
+description = "A pure-Rust retained-widget GUI toolkit with XML views, CPU rendering, and damage-driven repaint."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/zzzdong/weaveui"
+readme = "README.md"
+keywords = ["gui", "ui", "retained", "xml", "cpu-rendering"]
+categories = ["gui", "graphics"]
+exclude = [
+    "/docs",
+    "/AGENTS.md",
+    "/RELEASE.md",
+    "/.gitignore",
+    "/.gitattributes",
+    "/rustfmt.toml",
+    "/.codebuddy",
+]
+
+[workspace]
+members = [".", "weaveui-macros"]
+
+[features]
+default = ["winit", "clipboard"]
+# 库内 winit + softbuffer 平台层；关掉后仍可用离屏 PlatformHost。
+winit = ["dep:winit", "dep:softbuffer"]
+# 系统剪贴板后端；关掉后剪贴板方法退化为空实现。
+clipboard = ["dep:arboard"]
+# XML 描述 UI + ViewModel 绑定（docs/XML-MVVM.md）；关闭时核心库零宏、零 XML 依赖。
+markup = ["dep:roxmltree", "dep:weaveui-macros"]
+
+[dependencies]
+# 几何底座：`src/geom` 直接重导出 kurbo 的 f64 类型；与 vello_cpu / parley 内部
+# kurbo 同版本，零成本互操作。
+kurbo = "0.13"
+# CPU 光栅后端（`src/render/cpu`，区域渲染 render_scene_region）。
+vello_cpu = "0.4"
+# 文本排版与 PlainEditor 编辑底座；全 crate 唯一一份，只允许 `src/text` 接触。
+parley = "0.13"
+# 自包含位图的 PNG 编解码。
+png = "0.18"
+slotmap = "1.0"
+winit = { version = "0.30", optional = true }
+softbuffer = { version = "0.4", optional = true }
+arboard = { version = "3.6", default-features = false, optional = true }
+# XML 解析（只在 feature `markup` 打开时编入）。
+roxmltree = { version = "0.20", optional = true }
+# 属性宏：读 XML 生成 View / setter / flush / 动作枚举。
+weaveui-macros = { version = "0.0.1", path = "weaveui-macros", optional = true }
+
+[[example]]
+name = "widget_demo"
+required-features = ["winit"]
+
+[[example]]
+name = "xml_counter"
+required-features = ["markup", "winit"]

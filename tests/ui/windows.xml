@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Column id="root" padding="12" gap="8">
+  <Text id="status" text="{status}"/>
+  <Button id="open" label="打开设置" on-click="Open"/>
+  <Window id="settings" open="{show}" on-close="SettingsClosed"
+          vm="ChildVm" title="设置" width="321" height="234"/>
+</Column>

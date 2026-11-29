@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Column id="root" fill="viewport" padding="16" gap="8">
+  <Text id="title" text="标题"/>
+  <Scroll id="scroll" grow="1">
+    <Column id="body" gap="4" padding="4">
+      <Text id="line" text="一行内容"/>
+    </Column>
+  </Scroll>
+</Column>

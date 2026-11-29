@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Column id="root" width="320" padding="12" gap="8">
+  <Text id="status" text="{status}"/>
+  <Button id="open" label="打开对话框" on-click="Open"/>
+
+  <Dialog id="confirm" open="{show}" on-dismiss="Close" padding="8">
+    <Text id="question" text="{question}"/>
+    <Row gap="8">
+      <Button id="ok" label="确定" on-click="Confirm"/>
+      <Button id="cancel" label="取消" on-click="Close"/>
+    </Row>
+  </Dialog>
+</Column>
