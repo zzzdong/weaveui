@@ -931,6 +931,28 @@ fn select_drops_down_and_commits_a_value() {
     runtime.run_frame(&mut host, 0.016);
 
     assert_eq!(runtime.store().overlays().len(), 1);
+    let trigger = runtime
+        .component_mut::<Picker>(id)
+        .unwrap()
+        .select
+        .as_ref()
+        .unwrap()
+        .root;
+    let children = runtime.store().children(trigger).to_vec();
+    let trigger_bounds = runtime.store().get(trigger).unwrap().layout().bounds();
+    let label_bounds = runtime.store().get(children[0]).unwrap().layout().bounds();
+    let arrow_style = runtime.store().get(children[1]).unwrap().style().visual;
+    assert!(
+        (label_bounds.center().y - trigger_bounds.center().y).abs() < 1.0,
+        "选中文字必须相对触发器垂直居中"
+    );
+    assert_eq!(arrow_style.pointer_events, weaveui::dom::PointerEvents::None);
+    let menu_root = runtime.store().overlays()[0].root;
+    let overlay_width = runtime.store().get(menu_root).unwrap().layout().bounds().width();
+    assert!(
+        (overlay_width - trigger_bounds.width()).abs() < 0.5,
+        "下拉面板宽度必须等于触发器宽度"
+    );
     let option = runtime
         .component_mut::<Picker>(id)
         .unwrap()
@@ -939,7 +961,13 @@ fn select_drops_down_and_commits_a_value() {
         .unwrap()
         .option_root(1)
         .expect("第二项存在");
-    let menu_root = runtime.store().overlays()[0].root;
+    let option_bounds = runtime.store().get(option).unwrap().layout().bounds();
+    let option_text = runtime.store().children(option)[0];
+    let option_text_bounds = runtime.store().get(option_text).unwrap().layout().bounds();
+    assert!(
+        (option_text_bounds.center().y - option_bounds.center().y).abs() < 1.0,
+        "下拉选项文字必须相对行盒垂直居中"
+    );
 
     // 点第二项：写入值、收起、删除菜单子树。
     let center = runtime
@@ -2573,5 +2601,73 @@ fn containers_support_chained_child_building() {
     assert_eq!(
         children, cells,
         "链式 child 与 child_element 都按加入顺序挂载：{children:?} vs {cells:?}"
+    );
+}
+
+#[test]
+fn select_probe_png() {
+    if std::env::var_os("WEAVEUI_SELECT_PROBE").is_none() {
+        return;
+    }
+    struct Probe;
+    impl Component for Probe {
+        fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+            let root = cx.create(NodeData::Div);
+            cx.edit_layout(root, |layout| {
+                layout.width = Length::px(260.0);
+                layout.height = Length::px(120.0);
+                layout.padding = weaveui::geom::Edges::all(20.0);
+            });
+            let mut select = Select::build(cx, root, &["Alpha option", "Beta option"], Some(0));
+            select.open(cx);
+            root
+        }
+    }
+    let mut runtime = Runtime::new(260, 120);
+    runtime.mount(Probe);
+    runtime.run_frame(&mut NoHost::default(), 0.016);
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/out");
+    std::fs::create_dir_all(&dir).expect("创建目录");
+    let out = dir.join("select_probe.png");
+    std::fs::write(&out, runtime.frame().to_png()).expect("写 PNG");
+    println!("wrote {}", out.display());
+}
+
+#[derive(Default)]
+struct SizedPicker {
+    select: Option<Select>,
+}
+
+impl Component for SizedPicker {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        self.select = Some(Select::build(cx, root, &["Alpha", "Beta"], Some(0)).with_width(cx, 240.0));
+        root
+    }
+
+    fn sync(&mut self, cx: &mut Ctx<'_>) {
+        if let Some(select) = &mut self.select {
+            select.sync(cx);
+        }
+    }
+}
+
+#[test]
+fn select_width_survives_sync() {
+    let mut runtime = Runtime::new(300, 160);
+    let id = runtime.mount(SizedPicker::default()).id;
+    let mut host = NoHost::default();
+    runtime.run_frame(&mut host, 0.016);
+    let trigger = runtime
+        .component_mut::<SizedPicker>(id)
+        .unwrap()
+        .select
+        .as_ref()
+        .unwrap()
+        .root;
+    let bounds = runtime.store().get(trigger).unwrap().layout().bounds();
+    assert!(
+        (bounds.width() - 240.0).abs() < 0.5,
+        "sync 不得把宽度回滚到默认值：{bounds:?}"
     );
 }

@@ -7,7 +7,7 @@ use super::theme::{
 use super::util::font_spec;
 use crate::dom::{
     AlignItems, Cursor, DismissPolicy, Element, EventFlow, FlexDirection, Icon, JustifyContent, LayoutStyle, Length,
-    NodeData, OverlaySpec, Style, TextVerticalAnchor, UiEvent, UiEventKind, VisualStyle,
+    NodeData, OverlaySpec, PointerEvents, Style, TextVerticalAnchor, UiEvent, UiEventKind, VisualStyle,
 };
 use crate::geom::{Corners, Edges};
 use std::sync::Arc;
@@ -17,6 +17,7 @@ pub struct Select {
     /// 触发器根节点。
     pub root: Element,
     label: Element,
+    arrow: Element,
     items: Vec<Arc<str>>,
     selected: Option<usize>,
     open: Option<MenuItemOverlay>,
@@ -39,6 +40,7 @@ impl Select {
 
         let items: Vec<Arc<str>> = items.iter().map(|item| Arc::from(*item)).collect();
         let selected = selected.filter(|index| *index < items.len());
+        let control_height = theme.px(SizeToken::Comp(ControlHeight::M));
         let label = cx.create_child(
             root,
             NodeData::Text {
@@ -46,6 +48,7 @@ impl Select {
                 font: font_spec(theme.font(FontToken::BodyMedium)),
             },
         );
+        // 与 Button 的文案一致：行盒由 align-items 居中，cap 盒再对齐行盒中心。
         let label_layout = LayoutStyle::default();
         let mut label_visual = VisualStyle::default();
         label_visual.inherit_color = true;
@@ -53,22 +56,27 @@ impl Select {
         cx.set_layout(label, label_layout);
         cx.set_visual(label, label_visual.clone());
 
+        let icon_size = theme.font(FontToken::BodyMedium).size;
         let arrow = cx.create_child(
             root,
             NodeData::Icon {
                 icon: Icon::ChevronDown,
-                size: theme.font(FontToken::BodyMedium).size,
+                size: icon_size,
             },
         );
-        let arrow_layout = LayoutStyle::default();
+        let mut arrow_layout = LayoutStyle::default();
+        arrow_layout.width = Length::px(icon_size);
+        arrow_layout.height = Length::px(control_height);
         let mut arrow_visual = VisualStyle::default();
         arrow_visual.color = theme.text(TextToken::Secondary);
+        arrow_visual.pointer_events = PointerEvents::None;
         cx.set_layout(arrow, arrow_layout);
         cx.set_visual(arrow, arrow_visual.clone());
 
         let select = Self {
             root,
             label,
+            arrow,
             items,
             selected,
             open: None,
@@ -89,6 +97,18 @@ impl Select {
     #[must_use]
     pub fn value(&self) -> Option<&str> {
         self.selected.and_then(|index| self.items.get(index)).map(AsRef::as_ref)
+    }
+
+    /// 设置触发器宽度；同步与展开浮层都沿用这个值，不会被 `sync` 覆盖。
+    pub fn set_width(&mut self, cx: &mut Ctx<'_>, width: f64) {
+        self.width = width;
+        self.apply_trigger(cx);
+    }
+
+    /// 链式设置触发器宽度。
+    pub fn with_width(mut self, cx: &mut Ctx<'_>, width: f64) -> Self {
+        self.set_width(cx, width);
+        self
     }
 
     /// 是否展开。
@@ -138,6 +158,12 @@ impl Select {
         }
         let theme = cx.theme_shared();
         let anchor = self.root;
+        // TDesign 的下拉面板与输入框同宽；用当前几何而不是构造时的默认值。
+        let width = cx
+            .bounds(anchor)
+            .map(|rect| rect.width())
+            .filter(|value| *value > 0.0)
+            .unwrap_or(self.width);
         let handle = cx.open_overlay(
             OverlaySpec::anchored(anchor)
                 .gap(4.0)
@@ -147,7 +173,7 @@ impl Select {
 
         let mut panel = Style::default();
         panel.layout.direction = FlexDirection::Column;
-        panel.layout.width = Length::px(self.width);
+        panel.layout.width = Length::px(width);
         panel.layout.padding = Edges::all(4.0);
         panel.visual.background = theme.bg(BgToken::Container);
         panel.visual.border_color = theme.border(BorderToken::Level1);
@@ -183,6 +209,7 @@ impl Select {
             cx.set_layout(row, row_layout);
             cx.set_visual(row, row_visual.clone());
 
+            // 选项行与触发器的文案用同一套垂直居中口径。
             let text_layout = LayoutStyle::default();
 
             let mut text_visual = VisualStyle::default();
@@ -201,6 +228,7 @@ impl Select {
         }
 
         self.open = Some(MenuItemOverlay { handle, rows });
+        self.apply_trigger(cx);
     }
 
     /// 收起菜单（连内容子树一起删）。
@@ -209,6 +237,7 @@ impl Select {
             cx.close_overlay(menu.handle);
         }
         self.hovered = None;
+        self.apply_trigger(cx);
     }
 
     /// 选中某一项：更新文案并收起。
@@ -251,6 +280,15 @@ impl Select {
             cx.set_layout(self.root, parts.layout);
             cx.set_visual(self.root, parts.visual);
         }
+        let arrow_color = if self.open.is_some() {
+            cx.theme().brand(Shade::Base)
+        } else {
+            cx.theme().text(TextToken::Secondary)
+        };
+        cx.edit_visual(self.arrow, |visual| {
+            visual.color = arrow_color;
+            visual.pointer_events = PointerEvents::None;
+        });
     }
 
     fn apply_options(&self, cx: &mut Ctx<'_>) {
