@@ -1,7 +1,7 @@
 [package]
 name = "weaveui"
 description = "A pure-Rust retained-widget GUI toolkit with XML views, CPU rendering, and damage-driven repaint."
-version = "0.0.1"
+version = "0.0.2"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT OR Apache-2.0"
@@ -48,7 +48,7 @@ arboard = { version = "3.6", default-features = false, optional = true }
 # XML 解析（只在 feature `markup` 打开时编入）。
 roxmltree = { version = "0.20", optional = true }
 # 属性宏：读 XML 生成 View / setter / flush / 动作枚举。
-weaveui-macros = { version = "0.0.1", path = "weaveui-macros", optional = true }
+weaveui-macros = { version = "0.0.2", path = "weaveui-macros", optional = true }
 
 [[example]]
 name = "widget_demo"

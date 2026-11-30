@@ -11,7 +11,7 @@
    - 为规避类型/借用限制而克隆整份状态、加 `Option` 兜底、加 `unwrap_or` 静默退化。
 4. **失效判定由改变状态的一方直接报告。** 谁写状态谁负责产出 `damage` / `layout_dirty` / 结构变化等影响，不要求下游重新推导。
 5. **测试是护栏不是枷锁。** 架构变化时允许改写、删除、迁移测试；但每条被删的断言都要在新架构里有等价或更强的替代。
-6. **文档纪律**：权威规格是 `docs/WIDGET-DOM.md`，XML 视图与 ViewModel 绑定见 `docs/XML-MVVM.md`。旧架构计划、审查与设计提案不随 v0.0.1 分发。实现决策与规格冲突时**先改文档再改代码**，并在偏差记录留痕；文档、注释、提交信息都用中文。
+6. **文档纪律**：权威规格是 `docs/WIDGET-DOM.md`，XML 视图与 ViewModel 绑定见 `docs/XML-MVVM.md`。旧架构计划、审查与设计提案不随 v0.0.2 分发。实现决策与规格冲突时**先改文档再改代码**，并在偏差记录留痕；文档、注释、提交信息都用中文。
 7. **验证纪律**：每次改动后至少跑 `cargo test`、`cargo clippy --all-targets -- -D warnings`、`cargo fmt --check`；涉及 feature 边界时补 `cargo check --no-default-features --all-targets` 与示例编译。
 
 ---
@@ -21,7 +21,7 @@
 1. `docs/WIDGET-DOM.md` —— **唯一权威规格**（全 retained / DOM 直写；契约、偏差记录）。
 2. `docs/XML-MVVM.md` —— XML 视图、ViewModel 绑定与命令生成契约。
 3. `README.md` —— 当前能力边界与最小用法。
-4. `RELEASE.md` —— v0.0.1 发布门禁与发布顺序。
+4. `RELEASE.md` —— v0.0.2 发布门禁与发布顺序。
 
 ---
 

@@ -1,6 +1,6 @@
 # weaveui 架构规格（全 retained / DOM 直写）
 
-> 版本：`v0.0.1`
+> 版本：`v0.0.2`
 > 状态：**与实现同步**。本文是 retained 架构的唯一权威规格；XML 视图与 ViewModel
 > 绑定见 `docs/XML-MVVM.md`。实现与本文冲突时先改本文，并在文末「偏差记录」留痕。
 

@@ -1,6 +1,6 @@
 # weaveui
 
-纯 Rust、CPU 渲染优先的轻量 GUI 库，`v0.0.1` 发布准备中。
+纯 Rust、CPU 渲染优先的轻量 GUI 库，`v0.0.2` 发布准备中。
 
 WeaveUI 从 zzzui 的 XML-MVVM 与 retained widget 分支孵化而来，提供两条用户入口：
 
