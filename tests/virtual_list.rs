@@ -112,7 +112,7 @@ fn wheel_scrolls_the_window_and_rebinds_rows() {
 
     scroll_center(&mut runtime, id);
     frame(&mut runtime);
-    runtime.wheel(2.0 * ROW_HEIGHT);
+    runtime.wheel(0.0, 2.0 * ROW_HEIGHT);
     frame(&mut runtime);
 
     let list = runtime.component_mut::<Host>(id).expect("宿主存在").list();
@@ -144,7 +144,7 @@ fn selection_is_logical_and_survives_scrolling() {
     // 滚到选中项附近，窗口重绑后该行带着选中样式。
     scroll_center(&mut runtime, id);
     frame(&mut runtime);
-    runtime.wheel(500.0 * ROW_HEIGHT);
+    runtime.wheel(0.0, 500.0 * ROW_HEIGHT);
     frame(&mut runtime);
 
     let list = runtime.component_mut::<Host>(id).expect("宿主存在").list();

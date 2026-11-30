@@ -11,9 +11,9 @@ use super::{PrimitiveCtx, repaint};
 
 pub(super) fn on_event(ctx: &PrimitiveCtx<'_>, slider: &mut SliderState, event: &RawEventKind) -> Vec<Effect> {
     match event {
-        RawEventKind::PointerDown { x, .. } => apply(ctx, slider, *x),
+        RawEventKind::PointerDown { x, .. } => apply(ctx, slider, ctx.local(*x, 0.0).x),
         // 按住后的移动由 Runtime 捕获到本实体；松手后 is_dragging 变假，拖动自然结束。
-        RawEventKind::PointerMove { x, .. } if ctx.env.is_dragging() => apply(ctx, slider, *x),
+        RawEventKind::PointerMove { x, .. } if ctx.env.is_dragging() => apply(ctx, slider, ctx.local(*x, 0.0).x),
         _ => Vec::new(),
     }
 }

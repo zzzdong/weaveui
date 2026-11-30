@@ -85,6 +85,7 @@ pub fn between(old_data: &NodeData, old_style: StyleRef<'_>, new_data: &NodeData
                 placeholder: old_placeholder,
                 placeholder_color: old_placeholder_color,
                 selection_color: old_selection_color,
+                // `initial` 是状态种子；`ime` 只影响编辑器行为，不改像素，二者有意忽略。
                 ..
             },
             NodeData::TextInput {

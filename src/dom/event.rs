@@ -85,10 +85,12 @@ pub enum RawEventKind {
         /// 具体按键。
         button: AuxButton,
     },
-    /// 滚轮 / 触控板增量。
+    /// 滚轮 / 触控板增量（正 = 内容上移 / 左移）。
     Wheel {
-        /// 逻辑像素增量。
-        delta: f64,
+        /// 水平逻辑像素增量。
+        delta_x: f64,
+        /// 垂直逻辑像素增量。
+        delta_y: f64,
     },
     /// 按键。
     KeyPress {
@@ -198,8 +200,10 @@ pub enum UiEventKind {
     },
     /// 滚轮增量。
     Wheel {
-        /// 逻辑像素增量。
-        delta: f64,
+        /// 水平逻辑像素增量。
+        delta_x: f64,
+        /// 垂直逻辑像素增量。
+        delta_y: f64,
     },
     /// 节点获得焦点。
     GotFocus,
@@ -429,7 +433,10 @@ pub enum RawCommand {
     Wheel {
         /// 目标 Widget。
         target: WidgetId,
-        delta: f64,
+        /// 水平逻辑像素增量。
+        delta_x: f64,
+        /// 垂直逻辑像素增量。
+        delta_y: f64,
     },
     /// 浮层请求关闭（Esc / 点浮层外部）。
     ///
@@ -543,7 +550,11 @@ impl RawCommand {
                 shift,
                 alt,
             },
-            Self::Wheel { delta, .. } => Self::Wheel { target: id, delta },
+            Self::Wheel { delta_x, delta_y, .. } => Self::Wheel {
+                target: id,
+                delta_x,
+                delta_y,
+            },
             Self::OverlayDismiss { key, .. } => Self::OverlayDismiss { target: id, key },
         }
     }

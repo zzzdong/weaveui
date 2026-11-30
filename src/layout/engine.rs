@@ -330,17 +330,24 @@ fn layout_overlay_root(
 
 /// 写回一棵求解结果，返回该子树的布局包围盒（供父级累加成 `Layout::subtree`）。
 fn write_back(store: &mut Dom, flex: &FlexNode, offset: Point, out: &mut Vec<Rect>) -> Rect {
+    // 隐藏子树不参与求解；写回假几何会覆盖它上次可见时的位置，让锚定与命中读到错值。
+    if flex.style.display_type == DisplayType::None {
+        return Rect::ZERO;
+    }
     let id = Element::from(NodeId::from_bits(flex.id));
     let abs = Point::new(offset.x + flex.get_left(), offset.y + flex.get_top());
     let size = Size::new(flex.get_width(), flex.get_height());
     let new = Rect::from_origin_size(abs, size);
+    let old_damage = store.get(id).map_or(new, crate::dom::Node::damage_rect);
 
-    let Some((old, scroll_shift)) = write_node(store, id, flex, abs, size, new) else {
+    let Some(scroll_shift) = write_node(store, id, flex, abs, size, new) else {
         return Rect::ZERO;
     };
 
-    if old != new {
-        out.push(old.union(new));
+    // 登记绘制外扩（阴影 / 聚焦环 / 把手）的旧 ∪ 新，而不只是裸布局盒。
+    let new_damage = store.get(id).map_or(new, crate::dom::Node::damage_rect);
+    if old_damage != new_damage {
+        out.push(old_damage.union(new_damage));
     }
     let child_offset = Point::new(abs.x + scroll_shift.x, abs.y + scroll_shift.y);
     let mut subtree = new;
@@ -362,23 +369,15 @@ fn write_back(store: &mut Dom, flex: &FlexNode, offset: Point, out: &mut Vec<Rec
     subtree
 }
 
-/// 写一个节点的几何、排版载荷与滚动偏移；返回旧包围盒与滚动平移量。
+/// 写一个节点的几何、排版载荷与滚动偏移；返回滚动平移量。
 ///
 /// 一次 `node_mut` 完成全部读写：槽位查找在每帧布局里是 O(节点数) 的热路径，
 /// 拆成多次 `get` / `node_mut` 会让它凭空多出几倍开销。
 ///
 /// 滚动偏移只在这里应用：布局仍按内容坐标求解，写回时才把子树整体平移。
 /// 绘制、命中、损伤因此共用同一份坐标，不会出现"画的位置和点的位置不同"。
-fn write_node(
-    store: &mut Dom,
-    id: Element,
-    flex: &FlexNode,
-    abs: Point,
-    size: Size,
-    new: Rect,
-) -> Option<(Rect, Point)> {
+fn write_node(store: &mut Dom, id: Element, flex: &FlexNode, abs: Point, size: Size, new: Rect) -> Option<Point> {
     let node = store.node_mut(id)?;
-    let old = node.layout.bounds();
 
     let scroll_shift = match (&node.data, &node.state.primitive) {
         (NodeData::Scroll { axis, .. }, PrimitiveState::ScrollView(scroll)) => match axis {
@@ -403,5 +402,5 @@ fn write_node(
             .editor
             .set_wrap_width(multiline.then(|| node.layout_style.content_size(new).width));
     }
-    Some((old, scroll_shift))
+    Some(scroll_shift)
 }

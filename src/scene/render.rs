@@ -65,6 +65,12 @@ impl SceneRenderer {
         self.scale
     }
 
+    /// 改变物理尺寸与缩放：复用光栅器以保留字体 / 字形图集缓存。
+    pub fn resize(&mut self, width: u32, height: u32, scale: f64) {
+        self.renderer.resize(width, height);
+        self.scale = scale.max(0.01);
+    }
+
     /// 只重画 `region`（物理像素、已整数对齐且落在帧内）并拷回。
     ///
     /// `store` 必须是**已完成布局**的实体表；本函数不触发布局。
@@ -79,6 +85,15 @@ impl SceneRenderer {
         region: Rect,
         caret: CaretPhase,
     ) -> RenderStats {
+        // vello_cpu 的画布边长是 u16；超过上限会在 `as u16` 处静默截断，
+        // 直到 blit 才以"位图尺寸不符"炸开。错误必须在根因处暴露。
+        assert!(
+            frame.width() <= u16::MAX as u32 && frame.height() <= u16::MAX as u32,
+            "物理窗口尺寸 {}x{} 超过 vello 画布上限 {}",
+            frame.width(),
+            frame.height(),
+            u16::MAX
+        );
         let scale = self.scale;
         // `viewport` 必须是整窗物理尺寸：它只用于算 meet fit，传区域尺寸会把场景整体缩放。
         let viewport = (f64::from(frame.width()), f64::from(frame.height()));

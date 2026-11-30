@@ -243,6 +243,9 @@ impl FlexLine {
                 auto_margin_count += 1;
             }
         }
+        // 行分组时 gap 已计入 sum_hypothetical_main_size；推进布局时每项又加一次 gap，
+        // 这里必须同样扣掉，否则 Center/End/SpaceBetween 会把内容推出容器。
+        self.remaining_free_space -= self.items.len().saturating_sub(1) as f64 * self.gap;
 
         let auto_margin = if self.remaining_free_space > 0.0 && auto_margin_count > 0 {
             let m = self.remaining_free_space / auto_margin_count as f64;

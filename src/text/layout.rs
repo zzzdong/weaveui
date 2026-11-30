@@ -84,9 +84,12 @@ impl TextRun {
     ///   需要按 piece 区分扩展属性（如只给中段文本上背景色 / 链接）的调用方，
     ///   在切分后按 piece 改写即可。
     ///
+    /// 返回 `(相对原 run 的起始字节偏移, 子 run)`。
+    /// 调用方按返回的偏移定位 span 属性，不能靠累加 `piece.text.len()`——
+    /// 某些区间可能没有字形，累加会漂移并把属性贴到相邻文本上。
     /// 无有效切点时返回原 run 的克隆（原样）。
     #[must_use]
-    pub fn split_at(&self, offsets: &[usize]) -> Vec<TextRun> {
+    pub fn split_at(&self, offsets: &[usize]) -> Vec<(usize, TextRun)> {
         let len = self.text.len();
         let mut cuts: Vec<usize> = offsets.to_vec();
         cuts.retain(|&o| {
@@ -95,7 +98,7 @@ impl TextRun {
         cuts.sort_unstable();
         cuts.dedup();
         if cuts.is_empty() {
-            return vec![self.clone()];
+            return vec![(0, self.clone())];
         }
 
         let mut bounds = cuts;
@@ -117,18 +120,19 @@ impl TextRun {
                     ..g.clone()
                 })
                 .collect();
-            if glyphs.is_empty() {
-                continue;
-            }
+            // 空区间也必须返回：它携带的字节范围保证后续 piece 的偏移不漂移。
             let advance: f32 = glyphs.iter().map(|g| g.advance).sum();
-            let baseline_x = glyphs[0].x;
-            out.push(TextRun {
-                text: self.text[start..end].to_string(),
-                advance,
-                glyphs,
-                baseline_x,
-                ..self.clone()
-            });
+            let baseline_x = glyphs.first().map_or(self.baseline_x, |g| g.x);
+            out.push((
+                start,
+                TextRun {
+                    text: self.text[start..end].to_string(),
+                    advance,
+                    glyphs,
+                    baseline_x,
+                    ..self.clone()
+                },
+            ));
         }
         out
     }

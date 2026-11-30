@@ -181,7 +181,7 @@ fn cut(
     effects
 }
 
-/// 粘贴：宿主剪贴板内容折成单行后插入（与 Ctrl+V 同源）。
+/// 粘贴：单行输入框把换行折成空格，多行输入框只归一化换行符。
 fn paste(
     ctx: &PrimitiveCtx<'_>,
     input: &mut InputState,
@@ -190,7 +190,8 @@ fn paste(
 ) -> Vec<Effect> {
     match ctx.env.clipboard() {
         Some(text) => {
-            input.editor.insert(&sanitize_paste(&text));
+            let multiline = matches!(ctx.data, NodeData::TextInput { multiline: true, .. });
+            input.editor.insert(&sanitize_paste(&text, multiline));
             commit(ctx, input, before, snapshot)
         }
         None => Vec::new(),
@@ -277,6 +278,10 @@ fn ensure_caret_visible(ctx: &PrimitiveCtx<'_>, input: &mut InputState) {
     input.scroll = input.scroll.max(0.0);
 }
 
-fn sanitize_paste(text: &str) -> String {
-    text.replace("\r\n", " ").replace(['\r', '\n'], " ")
+fn sanitize_paste(text: &str, multiline: bool) -> String {
+    if multiline {
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        text.replace("\r\n", " ").replace(['\r', '\n'], " ")
+    }
 }

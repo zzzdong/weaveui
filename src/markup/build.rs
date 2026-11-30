@@ -420,6 +420,8 @@ fn element(cx: &mut Ctx<'_>, parent: Element, el: Xml<'_, '_>, nodes: &mut HashM
             }
             element(cx, content, child, nodes);
         }
+    } else if tag != "for" && !is_deferred(tag) && el.children().any(|child| Xml::is_element(&child)) {
+        panic!("<{tag}> 是叶子标签，不能承载子元素");
     }
 }
 

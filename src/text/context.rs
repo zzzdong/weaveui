@@ -51,6 +51,10 @@ thread_local! {
 
 /// Borrow the thread-local cached contexts to perform one layout (the single entry
 /// point for all parley operations).
+///
+/// **禁止重入**：回调里不能再调用任何需要同一 TLS 上下文的入口（`measure_text` /
+/// `layout_text` / 编辑器 `drive`），否则 `RefCell::borrow_mut` 会直接 panic。
+/// 当前所有调用点都先取出布局结果、再在上下文外调用下一个入口。
 fn with_cached_context<R>(f: impl FnOnce(&mut FontContext, &mut LayoutContext<Color>) -> R) -> R {
     FONT_CONTEXT.with(|fc| {
         LAYOUT_CONTEXT.with(|lc| {
@@ -368,6 +372,8 @@ struct GlyphRaw {
     /// `run.text_range()`，否则合并运行下所有 piece 都会拿到全文范围。
     cluster_start: u32,
     cluster_end: u32,
+    /// 该簇的方向；RTL run 的字形按视觉序输出，不能把首字形当文本起点。
+    is_rtl: bool,
 }
 
 /// Extract a self-contained [`TextLayout`] from a parley Layout, mapping extended
@@ -514,6 +520,7 @@ fn extract_lines_from_parley(layout: &parley::Layout<Color>, full_text: &str, sp
                             advance: g.advance,
                             cluster_start: cluster_range.start as u32,
                             cluster_end: cluster_range.end as u32,
+                            is_rtl: cluster.is_rtl(),
                         },
                         *run_idx,
                     ));
@@ -531,6 +538,7 @@ fn extract_lines_from_parley(layout: &parley::Layout<Color>, full_text: &str, sp
                         advance: g.advance,
                         cluster_start: font_range.start as u32,
                         cluster_end: font_range.end as u32,
+                        is_rtl: false,
                     },
                     *run_idx,
                 ));
@@ -545,7 +553,10 @@ fn extract_lines_from_parley(layout: &parley::Layout<Color>, full_text: &str, sp
         }
 
         let min_x = glyph_data.iter().map(|(g, _)| g.x).fold(f32::INFINITY, f32::min);
-        let max_x = glyph_data.iter().map(|(g, _)| g.x).fold(f32::NEG_INFINITY, f32::max);
+        let max_x = glyph_data
+            .iter()
+            .map(|(g, _)| g.x + g.advance)
+            .fold(f32::NEG_INFINITY, f32::max);
         let width = max_x - min_x;
 
         let mut runs = Vec::new();
@@ -580,7 +591,12 @@ fn extract_lines_from_parley(layout: &parley::Layout<Color>, full_text: &str, sp
             //（多字形共享同一簇时取最大终点，防退化）。不能使用 `Run::text_range()`——
             // 那是字体级 Run 的全范围，一个字体级 Run 拆出多个 GlyphRun 时，
             // 所有 GlyphRun 都会拿到全文范围。
-            let text_start = glyph_data[*start_idx].0.cluster_start as usize;
+            // RTL 的视觉首字形位于文本尾部；范围取所有簇的并集，而不是首簇。
+            let text_start = glyph_data[*start_idx..*end_idx]
+                .iter()
+                .map(|(g, _)| g.cluster_start as usize)
+                .min()
+                .unwrap_or(0);
             let text_end = glyph_data[*start_idx..*end_idx]
                 .iter()
                 .map(|(g, _)| g.cluster_end as usize)
@@ -588,6 +604,7 @@ fn extract_lines_from_parley(layout: &parley::Layout<Color>, full_text: &str, sp
                 .unwrap_or(text_start)
                 .max(text_start)
                 .min(full_text.len());
+            let is_rtl = glyph_data[*start_idx..*end_idx].iter().any(|(g, _)| g.is_rtl);
 
             let run_text = full_text
                 .get(text_start..text_end)
@@ -605,6 +622,12 @@ fn extract_lines_from_parley(layout: &parley::Layout<Color>, full_text: &str, sp
                     cluster: g.cluster_start.saturating_sub(text_start as u32),
                 })
                 .collect();
+            // RTL 首字形在右缘；背景 / 下划线矩形要从视觉左缘起算。
+            let baseline_x = if is_rtl {
+                relative_glyphs.iter().map(|g| g.x).fold(f32::INFINITY, f32::min)
+            } else {
+                glyph_data[*start_idx].0.x - min_x
+            };
 
             let base = TextRun {
                 text: run_text,
@@ -616,8 +639,8 @@ fn extract_lines_from_parley(layout: &parley::Layout<Color>, full_text: &str, sp
                 color: *color,
                 advance: relative_glyphs.iter().map(|g| g.advance).sum(),
                 glyphs: relative_glyphs,
-                is_rtl: false,
-                baseline_x: glyph_data[*start_idx].0.x - min_x,
+                is_rtl,
+                baseline_x,
                 baseline_y,
                 url: None,
                 decoration: TextDecoration::None,
@@ -642,8 +665,8 @@ fn extract_lines_from_parley(layout: &parley::Layout<Color>, full_text: &str, sp
 
             // 按 piece 的绝对字节区间安扩展属性（piece 必落在单一 span 内），
             // 并应用基线偏移（上标 / 下标）：字形 y 平移，baseline_y 反向平移。
-            let mut piece_start = text_start;
-            for mut piece in pieces {
+            for (offset, mut piece) in pieces {
+                let piece_start = text_start + offset;
                 let piece_end = piece_start + piece.text.len();
                 let (url, decoration, background_color, baseline_shift) =
                     lookup_extended_props(piece_start, piece_end, &span_ranges);
@@ -658,7 +681,6 @@ fn extract_lines_from_parley(layout: &parley::Layout<Color>, full_text: &str, sp
                 piece.baseline_shift = baseline_shift;
                 piece.background_color = background_color;
                 runs.push(piece);
-                piece_start = piece_end;
             }
         }
 

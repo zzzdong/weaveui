@@ -1,7 +1,8 @@
 //! 依赖倒置：core 定义能力接口，上层（Runtime）实现。
 //!
-//! 原语行为需要字形命中、剪贴板与滚动范围，但 `dom` 不得依赖
-//! `scene` / `text` / `platform`（见 `docs/WIDGET-DOM.md`）。
+//! 原语行为需要字形命中、剪贴板与滚动范围；能力经本模块倒置注入，
+//! `dom` 不得依赖 `scene` / `platform` / `runtime` / `widget`（编辑器底座
+//! `editor` 复用 parley 是明确豁免，见 `docs/WIDGET-DOM.md`）。
 
 use std::sync::Arc;
 

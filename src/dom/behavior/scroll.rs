@@ -7,8 +7,7 @@
 //! （见 `layout::engine::write_back`），只重画不重排会让内容原地不动。
 
 use crate::dom::scrollbar::{ScrollbarMetrics, metrics};
-use crate::dom::{Effect, RawCommand, RawEventKind, ScrollDrag, ScrollState, Wake};
-use crate::geom::Point;
+use crate::dom::{Effect, RawCommand, RawEventKind, ScrollAxis, ScrollDrag, ScrollState, Wake};
 
 use super::{PrimitiveCtx, repaint};
 
@@ -35,8 +34,13 @@ fn report_offset(ctx: &PrimitiveCtx<'_>, delta: f64, offset: f64) -> Option<Effe
 
 pub(super) fn on_event(ctx: &PrimitiveCtx<'_>, scroll: &mut ScrollState, event: &RawEventKind) -> Vec<Effect> {
     match event {
-        RawEventKind::Wheel { delta } => {
-            if !delta.is_finite() || *delta == 0.0 {
+        RawEventKind::Wheel { delta_x, delta_y } => {
+            // 只吃自己轴向的增量；另一轴让祖先容器接力（横竖嵌套滚动）。
+            let delta = match ctx.data.scroll().map(|(axis, _)| axis) {
+                Some(ScrollAxis::Horizontal) => *delta_x,
+                _ => *delta_y,
+            };
+            if !delta.is_finite() || delta == 0.0 {
                 return vec![Effect::Unhandled];
             }
             let max = max_offset(ctx);
@@ -74,7 +78,7 @@ pub(super) fn on_event(ctx: &PrimitiveCtx<'_>, scroll: &mut ScrollState, event: 
             let Some(bar) = bar_metrics(ctx, scroll) else {
                 return Vec::new();
             };
-            let point = Point::new(*x, *y);
+            let point = ctx.local(*x, *y);
             if !bar.contains(point) {
                 return Vec::new();
             }
@@ -105,7 +109,7 @@ pub(super) fn on_event(ctx: &PrimitiveCtx<'_>, scroll: &mut ScrollState, event: 
                 return Vec::new();
             };
             let next = bar
-                .offset_dragged(Point::new(*x, *y), drag.grab, drag.start_offset)
+                .offset_dragged(ctx.local(*x, *y), drag.grab, drag.start_offset)
                 .clamp(0.0, bar.max_offset);
             if next == scroll.offset {
                 return Vec::new();

@@ -630,3 +630,12 @@ DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
   多个字体回退累加后就是大头。曾尝试用 `vendor/vello_cpu` 把 atlas 页尺寸 4096² 降到
   2048²，后来核实该常量只是**按需创建页的尺寸上限**（`pixmaps` 初始为空、按 `page_index`
   惰性创建），小字形量不会分配整页；加上 Cargo patch 不向下游传递，patch 已移除。
+- 2026-11-30：**审查修复与协议收口**。滚轮事件/命令统一改为双轴增量
+  （`delta_x` / `delta_y`）：水平容器只吃横轴，另一轴让祖先接力；winit 的 `LineDelta`
+  是逻辑像素不再除 DPI，`PixelDelta` 才除。被动捕获面的旁路命令改为随事件入队、
+  浮层策略放行后才进路由，避免模态遮罩下底层终端仍收到滚轮/按键。行为层新增
+  `PrimitiveCtx::pointer_local`：滑块与滚动条用变换感知的局部坐标，不再拿世界坐标
+  比局部几何。删除从未被 Runtime 消费的 `Invalidations.visual/structural` 与
+  `FlexStyle` 中引擎零引用的 `content_width/height/show_scrollbar/line_space`。
+  审查曾建议单行容器按 `align_content` 决定行交叉尺寸，实测会破坏
+  `align-items: stretch`（CSS 中 `align-content` 对单行 flex 本就无效），该改动已回退。

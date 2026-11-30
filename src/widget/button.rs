@@ -134,13 +134,13 @@ impl Button {
                     } else {
                         Color::TRANSPARENT
                     };
-                    let active = hovered || pressed;
-                    visual.border_color = if active {
+                    let engaged = hovered || pressed;
+                    visual.border_color = if engaged {
                         theme.brand(Shade::Hover)
                     } else {
                         palette.outline
                     };
-                    visual.color = if active {
+                    visual.color = if engaged {
                         theme.brand(Shade::Hover)
                     } else {
                         palette.text

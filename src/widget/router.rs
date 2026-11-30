@@ -40,6 +40,8 @@ pub struct CommandRouter {
     timers: Vec<WidgetTimer>,
     /// 尚未落到时间轴上的定时请求；下一次 tick 时定到期。
     pending_wakes: Vec<(WidgetId, f64, u64)>,
+    /// 自上次路由报告以来各丢弃路径累计的数量。
+    dropped: usize,
 }
 
 impl CommandRouter {
@@ -57,7 +59,13 @@ impl CommandRouter {
         commands: Vec<RawCommand>,
         now: f64,
     ) -> RouteReport {
-        let mut report = RouteReport::default();
+        // 卸载可能发生在派发内部（Ctx::unmount），没有独立通道通知路由器；
+        // 每次路由入口按实例表现存性清扫死定时器，避免长延时项滞留。
+        self.prune_dead(app);
+        let mut report = RouteReport {
+            dropped: std::mem::take(&mut self.dropped),
+            ..RouteReport::default()
+        };
         let mut budget = MAX_COMMANDS;
         self.pending.extend(commands);
 
@@ -94,6 +102,7 @@ impl CommandRouter {
         outcomes: Vec<(WidgetId, CommandOutcome)>,
         now: f64,
     ) -> usize {
+        self.prune_dead(app);
         let mut requests = 0;
         for (id, outcome) in outcomes {
             if !app.contains(id) {
@@ -151,10 +160,17 @@ impl CommandRouter {
         }
         if self.pending.len() + commands.len() > MAX_PENDING {
             let room = MAX_PENDING.saturating_sub(self.pending.len());
+            self.dropped += commands.len() - room;
             self.pending.extend(commands.into_iter().take(room));
             return;
         }
         self.pending.extend(commands);
+    }
+
+    /// 按实例表现存性清扫定时器：卸载后的长延时请求不该留到自然到期。
+    fn prune_dead(&mut self, app: &WidgetTree) {
+        self.timers.retain(|timer| app.contains(timer.target));
+        self.pending_wakes.retain(|(target, _, _)| app.contains(*target));
     }
 
     fn register_timers(&mut self, target: WidgetId, timers: Vec<TimerRequest>, now: f64) {

@@ -46,7 +46,7 @@ impl Renderer for VelloRenderer {
     }
 
     fn resize(&mut self, width: u32, height: u32, scale: f64) {
-        self.inner = SceneRenderer::new(width, height, scale.max(0.01));
+        self.inner.resize(width, height, scale);
     }
 
     fn set_background_image(&mut self, image: Option<crate::render::SceneImage>) {

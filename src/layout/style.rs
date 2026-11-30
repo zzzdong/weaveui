@@ -20,13 +20,6 @@ pub struct FlexStyle {
     pub position_type: PositionType,
     pub display_type: DisplayType,
     pub overflow_scroll: bool,
-    /// 是否由引擎在渲染时自动绘制滚动条（thumb 尺寸与位置基于 layout 后的实际视口/内容尺寸计算）。
-    pub show_scrollbar: bool,
-    /// 显式内容宽度（滚动容器专用）。设定后引擎以此作为内容总宽而非从子节点计算。
-    /// 用于 VirtualList 等虚拟化列表（真实内容 >> 窗口子节点）。
-    pub content_width: Option<f64>,
-    /// 显式内容高度（滚动容器专用）。同上，用于高度方向。
-    pub content_height: Option<f64>,
     pub flex_basis: f64,
     pub flex_grow: f64,
     pub flex_shrink: f64,
@@ -60,8 +53,6 @@ pub struct FlexStyle {
 
     /// item 之间的间距（主轴方向）
     pub item_space: f64,
-    /// 行之间的间距（交叉轴方向）
-    pub line_space: f64,
 }
 
 impl PartialEq for FlexStyle {
@@ -78,9 +69,6 @@ impl PartialEq for FlexStyle {
             && self.position_type == other.position_type
             && self.display_type == other.display_type
             && self.overflow_scroll == other.overflow_scroll
-            && self.show_scrollbar == other.show_scrollbar
-            && self.content_width == other.content_width
-            && self.content_height == other.content_height
             && float_is_equal(self.flex_basis, other.flex_basis)
             && float_is_equal(self.flex_grow, other.flex_grow)
             && float_is_equal(self.flex_shrink, other.flex_shrink)
@@ -123,7 +111,6 @@ impl PartialEq for FlexStyle {
                 .zip(other.max_dim.iter())
                 .all(|(a, b)| float_is_equal(*a, *b))
             && float_is_equal(self.item_space, other.item_space)
-            && float_is_equal(self.line_space, other.line_space)
     }
 }
 
@@ -142,9 +129,6 @@ impl Default for FlexStyle {
             position_type: PositionType::Relative,
             display_type: DisplayType::Flex,
             overflow_scroll: false,
-            show_scrollbar: false,
-            content_width: None,
-            content_height: None,
 
             dim: [VALUE_UNDEFINED; 2],
             min_dim: [VALUE_UNDEFINED; 2],
@@ -164,7 +148,6 @@ impl Default for FlexStyle {
             flex_shrink: 1.0, // CSS 标准默认 1；Taitank 原默认 0 会导致 Row 溢出
             flex_basis: VALUE_AUTO,
             item_space: 0.0,
-            line_space: 0.0,
         }
     }
 }
@@ -437,26 +420,6 @@ impl FlexStyle {
     /// 由布局/渲染/命中测试层统一处理滚动偏移与裁剪。
     pub fn overflow_scroll(mut self) -> Self {
         self.overflow_scroll = true;
-        self
-    }
-
-    /// 显式设置滚动容器的内容宽度（替代从子节点计算）。
-    pub fn content_width(mut self, v: f64) -> Self {
-        self.content_width = Some(v);
-        self
-    }
-
-    /// 显式设置滚动容器的内容高度（替代从子节点计算）。
-    pub fn content_height(mut self, v: f64) -> Self {
-        self.content_height = Some(v);
-        self
-    }
-
-    /// 启用/禁用引擎层自动渲染的滚动条（默认关闭）。
-    /// 滚动条的 thumb 位置和大小基于 layout 后的实际视口/内容尺寸计算，
-    /// 不受 build-time 猜测影响。需要配合 `overflow_scroll` 使用。
-    pub fn scrollbar(mut self, show: bool) -> Self {
-        self.show_scrollbar = show;
         self
     }
 }

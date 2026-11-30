@@ -397,10 +397,10 @@ impl FlexNode {
         measures: &dyn MeasureProvider,
     ) {
         let dir = self.resolve_direction(parent_direction);
-        if self.layout_result.direction != dir {
-            self.layout_result.direction = dir;
-            self.resolve_style_values();
-        }
+        self.layout_result.direction = dir;
+        // 方向镜像后的边距 / 内边距 / 边框每次都从样式重算：持久复用 FlexNode 时
+        // 运行中改样式不能靠"方向变化"这个巧合来触发。
+        self.resolve_style_values();
         let ma = self.style.flex_direction;
         let perform_layout = layout_action == LayoutAction::Layout;
 
@@ -452,18 +452,14 @@ impl FlexNode {
 
         // max_dim clamp
         if is_defined(self.style.max_dim[0]) {
-            if float_is_equal(self.style.max_dim[0], self.style.min_dim[0]) {
-                self.style.dim[0] = self.style.min_dim[0];
-            }
+            // min == max 已由 bound_axis 在 nw 里钳住；不再回写 style.dim
+            // （布局对样式必须是纯函数，持久复用时才不会污染后续帧）。
             let mdw = self.style.max_dim[0] - self.get_padding_and_border(FlexDirection::Row);
             if mdw >= 0.0 && mdw < nan_as_inf(aw) {
                 aw = mdw;
             }
         }
         if is_defined(self.style.max_dim[1]) {
-            if float_is_equal(self.style.max_dim[1], self.style.min_dim[1]) {
-                self.style.dim[1] = self.style.min_dim[1];
-            }
             let mdh = self.style.max_dim[1] - self.get_padding_and_border(FlexDirection::Column);
             if mdh >= 0.0 && mdh < nan_as_inf(ah) {
                 ah = mdh;
@@ -524,6 +520,9 @@ impl FlexNode {
 
         // Step 6
         self.determine_items_main_axis_size(&mut fl, layout_action);
+        if layout_action == LayoutAction::Layout {
+            self.remeasure_shrunk_text(&fl, measures);
+        }
 
         // Step 7-11
         let slcs = self.determine_cross_axis_size(&mut fl, asz, layout_action, measures);
@@ -713,6 +712,40 @@ impl FlexNode {
         }
     }
 
+    /// 收缩协商后按最终宽度重测换行文本：测度约束与绘制载荷必须同源，
+    /// 否则盒子被压窄而字形仍按旧宽度排版，会画出盒外。
+    fn remeasure_shrunk_text(&mut self, fl: &[FlexLine], measures: &dyn MeasureProvider) {
+        if !matches!(
+            self.style.flex_direction,
+            FlexDirection::Row | FlexDirection::RowReverse
+        ) {
+            return;
+        }
+        for line in fl {
+            for &idx in &line.items {
+                let Some(spec) = self.children[idx].measure.clone() else {
+                    continue;
+                };
+                if !spec.wrap {
+                    continue;
+                }
+                let dim = self.children[idx].layout_result.dim[0];
+                if !is_defined(dim) {
+                    continue;
+                }
+                let wrap = (dim - self.children[idx].get_padding_and_border(FlexDirection::Row)).max(0.0);
+                if wrap + 0.01 >= self.children[idx].measured_wrap_width.unwrap_or(wrap) {
+                    continue;
+                }
+                let out = measures.measure_text(&spec, Some(wrap));
+                let child = &mut self.children[idx];
+                child.measure_payload = out.payload;
+                child.measured_wrap_width = out.wrap_width.or(Some(wrap));
+                child.measured_content = [out.size.width, out.size.height];
+            }
+        }
+    }
+
     // ============ Step 7-11 ============
 
     fn determine_cross_axis_size(
@@ -768,6 +801,8 @@ impl FlexNode {
             max_cs = self.bound_axis(ca, max_cs);
             line.line_cross_size = max_cs;
             slcs += max_cs;
+            // 单行容器的行交叉尺寸就是容器交叉内尺寸：CSS 中 align-content 对
+            // 单行 flex 容器无效果，align-items: stretch 依赖这个满宽行。
             if fl_len == 1 && is_defined(parent_dim_ca) {
                 let ic = self.bound_axis(ca, parent_dim_ca) - pb_ca;
                 line.line_cross_size = ic;
@@ -1026,7 +1061,9 @@ impl FlexNode {
             self.children[idx].set_layout_start_position(axis, layout_dim - ep - child_dim);
         } else {
             let rem = layout_dim - self.get_padding_and_border(axis) - child_dim;
-            let mut off = pbs;
+            // 起始 padding+border 由下面的 sp 统一加一次；这里再加会把有内边距
+            // 容器里的绝对定位子节点整体多推一份。
+            let mut off = 0.0;
             let al = if axis == self.resolve_main_axis() {
                 self.style.justify_content
             } else {
@@ -1037,7 +1074,7 @@ impl FlexNode {
                 FlexAlign::End => off += rem,
                 _ => {}
             }
-            let sp = self.get_start_padding_and_border(axis) + margin_start + off;
+            let sp = pbs + margin_start + off;
             self.children[idx].set_layout_start_position(axis, sp);
             self.children[idx].set_layout_end_position(axis, layout_dim - sp - child_dim);
         }

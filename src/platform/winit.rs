@@ -150,13 +150,11 @@ impl WindowContext<'_> {
 }
 
 impl WindowContext<'_> {
-    /// 声明需要重建：宿主在 [`AppHandler::on_frame`] 里改了会影响界面的状态后调用。
+    /// 请求下一帧重绘（历史宿主 API）。
     ///
-    /// 与 `WidgetTree::mark_dirty` 等价，但业务不需要知道 `WidgetTree` 藏在 `Runtime` 里。同一帧的
-    /// `run_frame` 会重新布局 → 重绘。
-    ///
-    /// 判据：**改了声明字段**（文本内容、尺寸、结构、颜色）就要调；只改像素数据
-    /// （`Runtime::set_background_image`）不需要。
+    /// 保留式 Widget 经 `Ctx` 写入 DOM 时已在写入点直接上报失效，因此这里无需
+    /// 再做任何事；宿主只要走组件写入链就不必调用它。直接改像素内容请用
+    /// `Runtime::set_background_image`（它自己登记整窗损伤）。
     pub fn invalidate(&mut self) {
         // 保留式 Widget 的写入本来就立即上报失效，这里留空以保持宿主 API 稳定。
     }
@@ -169,9 +167,9 @@ pub trait AppHandler: 'static {
 
     /// 每帧渲染前调用（默认不做任何事）。
     ///
-    /// 这里是宿主消费外部数据（网络 / 后台线程）的位置。若消费结果改变了声明字段，
-    /// 必须调用 [`WindowContext::invalidate`] 请求重建；仅改变像素内容时用
-    /// `Runtime::set_background_image` 即可（它自己登记整窗重绘）。
+    /// 这里是宿主消费外部数据（网络 / 后台线程）的位置。把结果写回组件状态后，
+    /// 组件在 `sync` / 命令里经 `Ctx` 改 DOM 会自动登记失效；仅改变像素内容时用
+    /// `Runtime::set_background_image`（它自己登记整窗重绘）。
     fn on_frame(&mut self, _ctx: &mut WindowContext<'_>) {}
 
     /// 新窗口声明建好后调用一次（默认不做任何事）。
@@ -259,12 +257,12 @@ fn write_pixels(dst: &mut [u32], src: &[u8], width: usize, region: Rect, partial
 
     let (x0, x1) = (
         (region.min_x().max(0.0) as usize).min(width),
-        (region.max_x().max(0.0) as usize).min(width),
+        (region.max_x().max(0.0).ceil() as usize).min(width),
     );
     let height = dst.len() / width;
     let (y0, y1) = (
         (region.min_y().max(0.0) as usize).min(height),
-        (region.max_y().max(0.0) as usize).min(height),
+        (region.max_y().max(0.0).ceil() as usize).min(height),
     );
     for y in y0..y1 {
         for x in x0..x1 {
@@ -369,10 +367,12 @@ fn cursor_icon(cursor: Cursor) -> CursorIcon {
 /// winit 的约定与运行时相反：`MouseScrollDelta` 的正值表示**内容向下移动**
 /// （露出上方内容，也就是传统意义上的"向上滚"）。所以这里取负；Windows 的
 /// 传统方向（滚轮向前 → 内容下移）因此能逐位对齐，触控板的像素增量同号。
-fn scroll_delta(delta: MouseScrollDelta) -> f64 {
+fn scroll_delta(delta: MouseScrollDelta, scale: f64) -> (f64, f64) {
     match delta {
-        MouseScrollDelta::LineDelta(_, y) => -f64::from(y) * 24.0,
-        MouseScrollDelta::PixelDelta(position) => -position.y,
+        // 行增量是逻辑像素：再除 scale 会让高 DPI 屏上的每行滚动变短。
+        MouseScrollDelta::LineDelta(x, y) => (-f64::from(x) * 24.0, -f64::from(y) * 24.0),
+        // 像素增量是物理像素：换算成逻辑坐标才与布局同一量纲。
+        MouseScrollDelta::PixelDelta(position) => (-position.x / scale, -position.y / scale),
     }
 }
 
@@ -644,7 +644,8 @@ impl<H: AppHandler> ApplicationHandler<UserEvent> for WinitApp<H> {
                 wants_redraw = true;
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                entry.runtime.wheel(scroll_delta(delta) / scale);
+                let (delta_x, delta_y) = scroll_delta(delta, scale);
+                entry.runtime.wheel(delta_x, delta_y);
                 wants_redraw = true;
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
@@ -797,14 +798,20 @@ mod tests {
 
     #[test]
     fn wheel_forward_moves_the_content_down() {
-        // winit 正值 = 内容向下移动；运行时的偏移增量正好相反。
-        assert_eq!(scroll_delta(MouseScrollDelta::LineDelta(0.0, 1.0)), -24.0);
-        assert_eq!(scroll_delta(MouseScrollDelta::LineDelta(0.0, -1.0)), 24.0);
+        // winit 正值 = 内容向下 / 向右移动；运行时的偏移增量正好相反。
+        assert_eq!(scroll_delta(MouseScrollDelta::LineDelta(0.0, 1.0), 2.0), (0.0, -24.0));
+        assert_eq!(scroll_delta(MouseScrollDelta::LineDelta(0.0, -1.0), 2.0), (0.0, 24.0));
         assert_eq!(
-            scroll_delta(MouseScrollDelta::PixelDelta(::winit::dpi::PhysicalPosition::new(
-                0.0, 12.0
-            ))),
-            -12.0
+            scroll_delta(MouseScrollDelta::LineDelta(1.0, 0.0), 2.0),
+            (-24.0, 0.0),
+            "行增量是逻辑像素，不能随 DPI 缩放变短"
+        );
+        assert_eq!(
+            scroll_delta(
+                MouseScrollDelta::PixelDelta(::winit::dpi::PhysicalPosition::new(0.0, 12.0)),
+                2.0
+            ),
+            (0.0, -6.0)
         );
     }
 

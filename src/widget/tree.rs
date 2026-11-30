@@ -84,13 +84,13 @@ struct WidgetSlot {
 ///
 /// 实例表不存子列表的代价就在这里：遍历一次 DOM，换来结构只有一个真源。
 /// 复杂度 O(子树节点数)，只在主题切换与卸载时发生。
-fn owned_widgets(dom: &Dom, root: Element, exclude: WidgetId) -> Vec<WidgetId> {
+fn owned_widgets(dom: &Dom, root: Element, exclude: Option<WidgetId>) -> Vec<WidgetId> {
     let mut out: Vec<WidgetId> = Vec::new();
     let mut stack = vec![root];
     while let Some(current) = stack.pop() {
         if let Some(node) = dom.get(current) {
             if let Some(owner) = node.owner()
-                && owner != exclude
+                && exclude != Some(owner)
                 && !out.contains(&owner)
             {
                 out.push(owner);
@@ -193,6 +193,11 @@ impl WidgetTree {
             self.unmount_recursive(dom, request.id, request.root);
         }
         for mount in mounts {
+            // 同批里先 mount 后 remove 父子树的场景：DOM 根已经被删，实例不能再入表，
+            // 否则会留下一个永远收 tick/命令但没有任何节点的悬挂 Widget。
+            if !dom.contains(mount.root) {
+                continue;
+            }
             self.widgets.insert_reserved(
                 mount.id,
                 WidgetSlot {
@@ -212,7 +217,7 @@ impl WidgetTree {
         for id in self.roots.clone() {
             order.push(id);
             if let Some(root) = self.root_of(id) {
-                for owner in owned_widgets(dom, root, id) {
+                for owner in owned_widgets(dom, root, Some(id)) {
                     if !order.contains(&owner) {
                         order.push(owner);
                     }
@@ -286,10 +291,33 @@ impl WidgetTree {
     /// 顺序是先摘实例、再删 DOM 子树：`remove_subtree` 要按旧几何登记损伤，
     /// 而实例表里已没有能继续写入这些节点的对象。
     pub(crate) fn unmount_recursive(&mut self, dom: &mut Dom, id: WidgetId, root: Element) {
-        for owner in owned_widgets(dom, root, id) {
+        let mut owners = owned_widgets(dom, root, Some(id));
+        owners.push(id);
+        // 浮层是独立根，不在主树子树里：按归属把它们一并摘掉，否则残留浮层会
+        // 继续绘制/命中；模态遮罩更是会让主树永久收不到指针事件。
+        let overlay_roots: Vec<Element> = dom
+            .overlays()
+            .iter()
+            .filter(|entry| dom.owner_of(entry.root).is_some_and(|owner| owners.contains(&owner)))
+            .map(|entry| entry.root)
+            .collect();
+        for overlay_root in overlay_roots {
+            for owner in owned_widgets(dom, overlay_root, None) {
+                if !owners.contains(&owner) {
+                    owners.push(owner);
+                }
+            }
+            if let Some(removed) = dom.close_overlay(overlay_root) {
+                for owner in removed.owners {
+                    if !owners.contains(&owner) {
+                        owners.push(owner);
+                    }
+                }
+            }
+        }
+        for owner in owners {
             self.widgets.remove(owner);
         }
-        self.widgets.remove(id);
         dom.remove_subtree(root);
         self.roots.retain(|root_id| *root_id != id);
     }

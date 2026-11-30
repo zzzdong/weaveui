@@ -167,6 +167,9 @@ impl<'a> Ctx<'a> {
     pub fn insert_before(&mut self, parent: Element, child: Element, before: Option<Element>) {
         self.assert_owned(parent);
         self.assert_owned(child);
+        if let Some(before) = before {
+            self.assert_owned(before);
+        }
         self.dom.insert_before(parent, child, before);
     }
 
@@ -293,6 +296,7 @@ impl<'a> Ctx<'a> {
 
     /// 关掉一层浮层（连内容子树一起删）。
     pub fn close_overlay(&mut self, handle: OverlayHandle) {
+        self.assert_owned(handle.root);
         if let Some(removed) = self.dom.close_overlay(handle.root) {
             self.take_owners(removed.owners);
         }

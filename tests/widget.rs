@@ -403,7 +403,7 @@ fn scroll_moves_its_content_on_wheel() {
     // 指针先落在滚动容器里，滚轮才归它。
     runtime.pointer_move(center.x, center.y);
     runtime.run_frame(&mut host, 0.016);
-    runtime.wheel(40.0);
+    runtime.wheel(0.0, 40.0);
     let frame = runtime.run_frame(&mut host, 0.016);
 
     let offset = match &runtime.store().get(scroll).unwrap().state().primitive {
@@ -2408,4 +2408,95 @@ fn menu_bar_groups_titles_left_and_opens_one_menu_at_a_time() {
         Some((1, 0))
     );
     assert!(runtime.store().overlays().is_empty());
+}
+
+#[derive(Default)]
+struct OverlayOnBuild;
+
+impl Component for OverlayOnBuild {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        cx.open_overlay(OverlaySpec::centered());
+        root
+    }
+}
+
+#[test]
+fn unmount_closes_overlays_owned_by_the_widget() {
+    let mut runtime = Runtime::new(200, 200);
+    let id = runtime.mount(OverlayOnBuild).id;
+    assert_eq!(runtime.store().overlays().len(), 1);
+    assert!(runtime.unmount(id));
+    assert!(runtime.store().overlays().is_empty(), "浮层是独立根，卸载必须显式收掉");
+}
+
+#[derive(Default)]
+struct ReversedNumber {
+    number: Option<InputNumber>,
+}
+
+impl Component for ReversedNumber {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        self.number = Some(InputNumber::build(cx, root, 15.0, 10.0, 0.0, 0.0));
+        root
+    }
+}
+
+#[test]
+fn input_number_accepts_a_reversed_range_without_panicking() {
+    let mut runtime = Runtime::new(200, 200);
+    let id = runtime.mount(ReversedNumber::default()).id;
+    let number = runtime
+        .component_mut::<ReversedNumber>(id)
+        .unwrap()
+        .number
+        .as_ref()
+        .unwrap();
+    assert_eq!(number.value(), 10.0, "反向量程按升序夹取");
+}
+
+#[derive(Default)]
+struct GapRow {
+    a: Element,
+    b: Element,
+}
+
+impl Component for GapRow {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        let layout = LayoutStyle {
+            width: Length::px(100.0),
+            direction: weaveui::dom::FlexDirection::Row,
+            justify_content: weaveui::dom::JustifyContent::SpaceBetween,
+            gap: weaveui::geom::Size::new(10.0, 0.0),
+            ..LayoutStyle::default()
+        };
+        cx.set_layout(root, layout);
+        let item = LayoutStyle {
+            width: Length::px(20.0),
+            ..LayoutStyle::default()
+        };
+        self.a = Button::build(cx, root, "A").root;
+        self.b = Button::build(cx, root, "B").root;
+        cx.set_layout(self.a, item);
+        cx.set_layout(self.b, item);
+        root
+    }
+}
+
+#[test]
+fn space_between_accounts_for_the_row_gap() {
+    let mut runtime = Runtime::new(200, 200);
+    let id = runtime.mount(GapRow::default()).id;
+    let mut host = NoHost::default();
+    runtime.run_frame(&mut host, 0.016);
+    let (a_id, b_id) = {
+        let row = runtime.component_mut::<GapRow>(id).unwrap();
+        (row.a, row.b)
+    };
+    let a = runtime.store().get(a_id).unwrap().layout().bounds();
+    let b = runtime.store().get(b_id).unwrap().layout().bounds();
+    assert!((a.x0 - 0.0).abs() < 0.5, "首项贴左边：{a:?}");
+    assert!((b.x0 - 80.0).abs() < 0.5, "gap 不能把末项推出容器：{b:?}");
 }

@@ -35,6 +35,11 @@ pub struct PrimitiveCtx<'a> {
     /// 变换节点上得出错误结论，所以这个事实由持有实体表的 Runtime 算好交给它。
     /// 非指针事件恒为 `true`。
     pub pointer_inside: bool,
+    /// 本次指针事件换算到目标节点局部空间的坐标（**已考虑祖先与本节点的 transform**）。
+    ///
+    /// `layout.bounds()` 和滚动条 / 滑块几何都是局部坐标；行为层必须用它而不是事件
+    /// 携带的世界坐标。非指针事件为 `None`。
+    pub pointer_local: Option<crate::geom::Point>,
 }
 
 impl<'a> PrimitiveCtx<'a> {
@@ -56,6 +61,7 @@ impl<'a> PrimitiveCtx<'a> {
             layout,
             env,
             pointer_inside: true,
+            pointer_local: None,
         }
     }
 
@@ -64,6 +70,19 @@ impl<'a> PrimitiveCtx<'a> {
     pub fn with_pointer_inside(mut self, inside: bool) -> Self {
         self.pointer_inside = inside;
         self
+    }
+
+    /// 注入变换感知的局部指针坐标（指针事件必须显式给）。
+    #[must_use]
+    pub fn with_pointer_local(mut self, point: crate::geom::Point) -> Self {
+        self.pointer_local = Some(point);
+        self
+    }
+
+    /// 事件的局部指针坐标：单测构造的世界坐标默认等于局部坐标。
+    #[must_use]
+    pub fn local(&self, x: f64, y: f64) -> crate::geom::Point {
+        self.pointer_local.unwrap_or(crate::geom::Point::new(x, y))
     }
 }
 
@@ -306,7 +325,10 @@ mod tests {
 
     #[test]
     fn wheel_is_claimed_by_scroll_views_only() {
-        let wheel = RawEventKind::Wheel { delta: 10.0 };
+        let wheel = RawEventKind::Wheel {
+            delta_x: 0.0,
+            delta_y: 10.0,
+        };
         assert!(!claims_data(&div(), &wheel), "普通容器必须放行滚轮");
         assert!(claims_data(&scroll(), &wheel));
         assert!(claims_data(&div(), &pointer_down()));
@@ -326,7 +348,14 @@ mod tests {
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
 
-        let effects = on_event(&ctx, &mut state, &RawEventKind::Wheel { delta: 24.0 });
+        let effects = on_event(
+            &ctx,
+            &mut state,
+            &RawEventKind::Wheel {
+                delta_x: 0.0,
+                delta_y: 24.0,
+            },
+        );
         assert_eq!(scroll_of(&state).offset, 24.0);
         assert!(scroll_of(&state).velocity > 0.0);
         assert_eq!(wake_of(&effects), Wake::Now);
@@ -340,7 +369,14 @@ mod tests {
         let env = MockEnv { caret: None, max: 10.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
-        on_event(&ctx, &mut state, &RawEventKind::Wheel { delta: 24.0 });
+        on_event(
+            &ctx,
+            &mut state,
+            &RawEventKind::Wheel {
+                delta_x: 0.0,
+                delta_y: 24.0,
+            },
+        );
         assert_eq!(scroll_of(&state).offset, 10.0);
     }
 
@@ -351,7 +387,14 @@ mod tests {
         let env = MockEnv { caret: None, max: 30.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
-        on_event(&ctx, &mut state, &RawEventKind::Wheel { delta: 24.0 });
+        on_event(
+            &ctx,
+            &mut state,
+            &RawEventKind::Wheel {
+                delta_x: 0.0,
+                delta_y: 24.0,
+            },
+        );
 
         let mut stopped = false;
         for _ in 0..200 {
@@ -376,7 +419,14 @@ mod tests {
         };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
-        on_event(&ctx, &mut state, &RawEventKind::Wheel { delta: 24.0 });
+        on_event(
+            &ctx,
+            &mut state,
+            &RawEventKind::Wheel {
+                delta_x: 0.0,
+                delta_y: 24.0,
+            },
+        );
         assert!(scroll_of(&state).velocity > 0.0);
 
         on_event(&ctx, &mut state, &pointer_down());

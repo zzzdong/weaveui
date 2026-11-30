@@ -59,6 +59,7 @@ pub struct Tree {
 struct TreeRow {
     row: Element,
     arrow: Option<Element>,
+    arrow_glyph: Option<Element>,
     label: Element,
     node_id: u64,
     depth: usize,
@@ -186,7 +187,7 @@ impl Tree {
             cx.set_layout(row, layout);
             cx.set_visual(row, visual.clone());
 
-            let arrow = visible.has_children.then(|| {
+            let arrow_pair = visible.has_children.then(|| {
                 let arrow = cx.create_child(row, NodeData::Div);
                 let mut arrow_layout = LayoutStyle::default();
                 let mut arrow_visual = VisualStyle::default();
@@ -213,8 +214,10 @@ impl Tree {
                 glyph_visual.color = theme.text(TextToken::Secondary);
                 cx.set_layout(glyph, glyph_layout);
                 cx.set_visual(glyph, glyph_visual.clone());
-                arrow
+                (arrow, glyph)
             });
+            let arrow = arrow_pair.map(|(arrow, _)| arrow);
+            let arrow_glyph = arrow_pair.map(|(_, glyph)| glyph);
 
             let label_layout = LayoutStyle::default();
 
@@ -234,6 +237,7 @@ impl Tree {
             self.rows.push(TreeRow {
                 row,
                 arrow,
+                arrow_glyph,
                 label,
                 node_id: visible.id,
                 depth: visible.depth,
@@ -267,6 +271,11 @@ impl Tree {
             }
             cx.set_layout(row.row, layout);
             cx.set_visual(row.row, visual.clone());
+            if let Some(glyph) = row.arrow_glyph {
+                let mut glyph_visual = VisualStyle::default();
+                glyph_visual.color = theme.text(TextToken::Secondary);
+                cx.set_visual(glyph, glyph_visual);
+            }
         }
     }
 

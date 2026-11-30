@@ -31,6 +31,9 @@ pub struct InputNumber {
 impl InputNumber {
     /// 在父节点下建一个数字输入（初值与步长都会夹到量程）。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, value: f64, min: f64, max: f64, step: f64) -> Self {
+        // 与 SliderSpec::range 同一口径：反向量程按升序处理，否则 f64::clamp 会 panic。
+        let (min, max) = if min <= max { (min, max) } else { (max, min) };
+        let step = if step.is_finite() && step > 0.0 { step } else { 1.0 };
         let root = cx.create_child(parent, NodeData::Div);
         let mut layout = LayoutStyle::default();
         let visual = VisualStyle::default();

@@ -1,13 +1,13 @@
 //! 文本编辑底座：包装 parley 的 `PlainEditor<Color>`，对外只暴露纯值 API。
 //!
 //! 这一层是「单一 parley 底座」的编辑侧（见 `docs/WIDGET-DOM.md`）：
-//! - 只依赖 `text`（排版 IR / 共享上下文 / `FontSpec`）与 `geom`，不依赖 `element`，无依赖环；
-//! - 编辑器状态随实体跨帧保留（`element::InputState` 直接持有 [`TextEditor`]），不回到 Runtime 集中式状态机；
+//! - 只依赖 `text`（排版 IR / 共享上下文 / `FontSpec`）与 `geom`，不依赖 `dom`，无依赖环；
+//! - 编辑器状态随实体跨帧保留（`dom::state::InputState` 直接持有 [`TextEditor`]），不回到 Runtime 集中式状态机；
 //! - 所有 parley 操作走 `text::with_parley_context`，与静态 `TextEngine` 共用同一份字体/排版上下文；
 //! - 编辑几何（光标 / 选区 / IME 区域）与字形绘制同源：编辑器持有的 `parley::Layout<Color>`
 //!   经 `text::layout_from_parley` 转成场景可绘制的 `TextLayout`，不再按前缀逐个整形。
 //!
-//! 撤销 / 重做与视图滚动不属于 parley 编辑模型，留在 `element::InputState`。
+//! 撤销 / 重做与视图滚动不属于 parley 编辑模型，留在 `dom::state::InputState`。
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -180,7 +180,9 @@ impl TextEditor {
 
     /// 用快照覆盖文本与选区。
     pub fn restore(&mut self, snapshot: &EditorSnapshot) {
-        self.inner.set_text(&snapshot.value);
+        // 走 set_text 而不是直接改 parley：它会在 drive 内同步刷新排版，
+        // 否则 layout() 的"布局必须最新"不变式只能靠后续驱动方法碰巧兜底。
+        self.set_text(&snapshot.value);
         if let Some((start, end)) = snapshot.selection {
             self.drive(|d| d.select_byte_range(start, end));
         } else {
@@ -358,13 +360,13 @@ impl TextEditor {
         self.drive(|d| d.select_byte_range(start, end));
     }
 
-    /// 选中字节偏移所在的词（双击选词）。先把光标放到该偏移取局部 x，再交给 parley 选词。
+    /// 选中字节偏移所在的词（双击选词）。先把光标放到该偏移取局部坐标，再交给 parley 选词。
     pub fn select_word_at_offset(&mut self, offset: usize) {
         let len = self.raw_len();
         let offset = offset.min(len);
         self.drive(|d| d.select_byte_range(offset, offset));
-        let x = self.caret_x();
-        self.drive(|d| d.select_word_at_point(x as f32, 0.0));
+        let (x, y) = self.caret_rect().map_or((0.0, 0.0), |r| (r.x0, (r.y0 + r.y1) * 0.5));
+        self.drive(|d| d.select_word_at_point(x as f32, y as f32));
     }
 
     /// 选区文本（组合中不返回）。
@@ -432,16 +434,13 @@ impl TextEditor {
 
     /// 光标的 `x` 坐标（文本布局局部坐标；用于滚动滚入视野）。
     ///
-    /// 取 [`Self::caret_rect`] 的左缘，与绘制使用同一份几何。文本起点显式归零，
-    /// 保证 `Home` 之后滚动复位到 0（对齐方式可能给首行一个非零偏移）。
+    /// 取 [`Self::caret_rect`] 的左缘，与绘制使用同一份几何。
+    ///
+    /// `cursor_geometry(width)` 返回 `[插入点, 插入点 + width]` 的盒子，**插入点是 x0**
+    /// （取中点会把光标推到半个字符宽之后）。对齐方式可能让文本首字的插入点非零，
+    /// 这里不能强行归零，否则右对齐 / 居中输入框会把光标滚出视野。
     #[must_use]
     pub fn caret_x(&self) -> f64 {
-        if self.inner.raw_selection().focus().index() == 0 {
-            return 0.0;
-        }
-        // 与 `caret_rect` 同一份几何：`cursor_geometry(width)` 返回
-        // `[插入点, 插入点 + width]` 的盒子，**插入点是 x0**（取中点会把光标推到半个
-        // 字符宽之后，阶段 13 修复）。
         self.caret_rect().map_or(0.0, |r| r.x0)
     }
 

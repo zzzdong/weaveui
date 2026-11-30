@@ -11,7 +11,7 @@ use std::sync::Arc;
 use crate::dom::behavior;
 use crate::dom::{
     AuxButton, Cursor, Dom, EditAction, Effect, Element, ImageData, KEY_TAB, Node, NodeData, PointerButton,
-    PrimitiveState, RawCommand, RawEventKind, SceneHit, UiEvent, UiEventKind, Wake, WidgetId, hit_scene,
+    PointerEvents, PrimitiveState, RawCommand, RawEventKind, SceneHit, UiEvent, UiEventKind, Wake, WidgetId, hit_scene,
 };
 use crate::geom::{Point, Rect, Size, intersection, is_identity, round_out, to_physical_size};
 use crate::layout::{FlexLayout, LayoutEngine};
@@ -67,7 +67,8 @@ pub struct Runtime {
     ui: UiRuntime,
     store: Dom,
     damage: Damage,
-    events: Vec<(RawEventKind, Option<Element>)>,
+    /// 待派发事件 + 被动捕获面的旁路命令（只在事件穿过遮罩策略后才入队）。
+    events: Vec<(RawEventKind, Option<Element>, Option<RawCommand>)>,
     commands: Vec<RawCommand>,
     layout_dirty: Vec<Element>,
     active_ticks: HashSet<Element>,
@@ -184,6 +185,45 @@ impl Runtime {
 
     /// 卸载组件：删 DOM 子树并保留其旧像素作为损伤。
     pub fn unmount(&mut self, id: WidgetId) -> bool {
+        let Some(root) = self.ui.root_of(id) else {
+            return false;
+        };
+        let dead = |node: Element| self.store.belongs_to(node, root);
+        let (focus_dead, capture_dead, pressed_dead, secondary_dead, aux_dead, hover_dead) = (
+            self.focused.is_some_and(dead),
+            self.capture.is_some_and(dead),
+            self.pressed.is_some_and(dead),
+            self.secondary_pressed.is_some_and(dead),
+            self.aux_pressed.is_some_and(|(node, _)| dead(node)),
+            self.hovered.is_some_and(dead),
+        );
+        let drag_dead = self.drag.as_ref().is_some_and(|drag| dead(drag.source()));
+        // 各处都有 contains 兜底，但惰性清理会让死节点继续影响拖动与光标损伤；
+        // 删除前先按子树收尾，之后子树已不可遍历。
+        if focus_dead && let Some(focused) = self.focused.take() {
+            self.damage_caret(focused);
+            self.caret.reset();
+        }
+        if capture_dead {
+            self.capture = None;
+        }
+        if pressed_dead {
+            self.pressed = None;
+        }
+        if secondary_dead {
+            self.secondary_pressed = None;
+        }
+        if aux_dead {
+            self.aux_pressed = None;
+        }
+        if hover_dead {
+            self.hovered = None;
+            self.cursor = Cursor::Default;
+        }
+        if drag_dead {
+            self.drag = None;
+        }
+        self.active_ticks.retain(|node| !self.store.belongs_to(*node, root));
         self.ui.unmount(&mut self.store, id)
     }
 
@@ -408,11 +448,13 @@ impl Runtime {
     ///
     /// 符号是**滚动偏移增量**：正 = 内容上移、露出下方内容（滚轮向"下"翻），
     /// 与 winit 的 `MouseScrollDelta` 相反——平台层负责取负换算。
-    pub fn wheel(&mut self, delta: f64) {
-        self.push(RawEventKind::Wheel { delta }, None);
-        if let Some(target) = self.passive_focus_target() {
-            self.commands.push(RawCommand::Wheel { target, delta });
-        }
+    pub fn wheel(&mut self, delta_x: f64, delta_y: f64) {
+        let passive = self.passive_focus_target().map(|target| RawCommand::Wheel {
+            target,
+            delta_x,
+            delta_y,
+        });
+        self.push_passive(RawEventKind::Wheel { delta_x, delta_y }, passive);
     }
 
     /// 键盘输入（送到当前焦点）。
@@ -428,18 +470,17 @@ impl Runtime {
             ctrl,
             shift,
         };
-        // 不在这里快照焦点：同一帧里点击聚焦后紧跟着的按键，派发时才知道新焦点。
-        self.push(kind, None);
-        if let Some(target) = self.passive_focus_target() {
-            self.commands.push(RawCommand::Key {
-                target,
-                name: Arc::from(name),
-                text: text.map(Arc::from),
-                ctrl,
-                shift,
-                alt,
-            });
-        }
+        // 原语事件仍按派发时的焦点送达；旁路命令只记录目标 Widget，
+        // 且必须等浮层策略放行后才入队（模态遮罩不能让底层被动面收到按键）。
+        let passive = self.passive_focus_target().map(|target| RawCommand::Key {
+            target,
+            name: Arc::from(name),
+            text: text.map(Arc::from),
+            ctrl,
+            shift,
+            alt,
+        });
+        self.push_passive(kind, passive);
     }
 
     /// 焦点是否落在被动键盘捕获面上。
@@ -464,17 +505,15 @@ impl Runtime {
 
     /// IME 提交。
     pub fn ime_commit(&mut self, text: &str) {
-        self.push(RawEventKind::ImeCommit { text: Arc::from(text) }, None);
-        if let Some(target) = self.passive_focus_target() {
-            self.commands.push(RawCommand::Key {
-                target,
-                name: Arc::from("Ime"),
-                text: Some(Arc::from(text)),
-                ctrl: false,
-                shift: false,
-                alt: false,
-            });
-        }
+        let passive = self.passive_focus_target().map(|target| RawCommand::Key {
+            target,
+            name: Arc::from("Ime"),
+            text: Some(Arc::from(text)),
+            ctrl: false,
+            shift: false,
+            alt: false,
+        });
+        self.push_passive(RawEventKind::ImeCommit { text: Arc::from(text) }, passive);
     }
 
     /// IME 取消。
@@ -553,6 +592,15 @@ impl Runtime {
     pub fn run_frame(&mut self, host: &mut dyn PlatformHost, dt: f64) -> FrameReport {
         let mut report = FrameReport::default();
         self.wake = Wake::Never;
+        // 禁用会把节点标成 PointerEvents::None；原语因此变 inert，但焦点还留在
+        // 原节点上会让光标继续闪。焦点是运行时事实，必须在这里随禁用一起收尾。
+        if self.focused.is_some_and(|id| {
+            self.store
+                .get(id)
+                .is_some_and(|node| node.visual().pointer_events == PointerEvents::None)
+        }) {
+            self.apply_focus(None, &mut report);
+        }
         // 窗口时钟：撤销合并窗口与连击判定都按它算，dt 由宿主给（离屏单测可控）。
         if dt.is_finite() && dt > 0.0 {
             self.clock += dt;
@@ -575,7 +623,7 @@ impl Runtime {
         report.events = events.len();
         // 剪贴板只在可能用到它的事件上读一次：读系统剪贴板要打开系统资源，
         // 鼠标移动 / 悬停这类高频事件不该为它付钱。
-        let wants_clipboard = events.iter().any(|(kind, _)| {
+        let wants_clipboard = events.iter().any(|(kind, _, _)| {
             matches!(kind, RawEventKind::Edit(EditAction::Paste))
                 || matches!(kind, RawEventKind::KeyPress { ctrl: true, .. })
         });
@@ -584,7 +632,7 @@ impl Runtime {
         } else {
             None
         };
-        for (kind, hint) in events {
+        for (kind, hint, passive) in events {
             // 按键与 IME 只送到焦点：没有焦点就丢掉，绝不能按坐标兜底。
             let targeted = matches!(
                 kind,
@@ -676,6 +724,10 @@ impl Runtime {
                 self.capture = None;
                 self.cancel_drag(self.pointer);
                 continue;
+            }
+            // 事件确实穿过浮层策略：现在才把被动捕获面的旁路命令放进路由。
+            if let Some(command) = passive {
+                self.commands.push(command);
             }
 
             // 右键：不派发给原语、不推进交互态，只在抬起落点一致时产出一条命令。
@@ -821,7 +873,10 @@ impl Runtime {
                     x: *x,
                     y: *y,
                 }),
-                RawEventKind::Wheel { delta } => Some(UiEventKind::Wheel { delta: *delta }),
+                RawEventKind::Wheel { delta_x, delta_y } => Some(UiEventKind::Wheel {
+                    delta_x: *delta_x,
+                    delta_y: *delta_y,
+                }),
                 _ => None,
             };
             if let Some(kind) = widget_event {
@@ -968,13 +1023,13 @@ impl Runtime {
         let env = self.make_env(target, kind);
         // 事件坐标是世界坐标，布局盒是局部坐标：是否在盒内由这里用同一份变换反算，
         // 行为层不重新推导（否则 transform 节点会得出相反结论）。
-        let pointer_inside = match kind {
+        let pointer_local = match kind {
             RawEventKind::PointerMove { x, y }
             | RawEventKind::PointerDown { x, y }
-            | RawEventKind::PointerUp { x, y } => crate::dom::world_to_local(&self.store, target, Point::new(*x, *y))
-                .is_some_and(|local| layout.bounds().contains(local)),
-            _ => true,
+            | RawEventKind::PointerUp { x, y } => crate::dom::world_to_local(&self.store, target, Point::new(*x, *y)),
+            _ => None,
         };
+        let pointer_inside = pointer_local.is_none_or(|local| layout.bounds().contains(local));
         // 字段级拆分借用：数据 / 样式只读、状态可变，三者同源，不需要克隆整个节点。
         let (effects, claimed) = {
             let Some(node) = self.store.node_mut(target) else {
@@ -992,8 +1047,11 @@ impl Runtime {
                 layout: &*layout_style,
                 visual: &*visual,
             };
-            let ctx = behavior::PrimitiveCtx::new(target, widget, data, style, layout, &env)
+            let mut ctx = behavior::PrimitiveCtx::new(target, widget, data, style, layout, &env)
                 .with_pointer_inside(pointer_inside);
+            if let Some(point) = pointer_local {
+                ctx = ctx.with_pointer_local(point);
+            }
             (
                 behavior::on_event(&ctx, state, kind),
                 behavior::claims(data, style, kind),
@@ -1143,7 +1201,12 @@ impl Runtime {
     }
 
     fn push(&mut self, kind: RawEventKind, target: Option<Element>) {
-        self.events.push((kind, target));
+        self.events.push((kind, target, None));
+    }
+
+    /// 与被动捕获面旁路命令一起入队；命令在浮层策略放行后才进路由。
+    fn push_passive(&mut self, kind: RawEventKind, passive: Option<RawCommand>) {
+        self.events.push((kind, None, passive));
     }
 
     /// 主键按下：若命中的 Widget 提供负载，登记拖放候选。

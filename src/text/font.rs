@@ -1,8 +1,8 @@
 //! 字体参数：声明面、编辑器与测量共用的纯值类型。
 //!
-//! 它属于文本底座而不是 `element`：`editor` 与 `text::measure` 都要用它，放回
-//! `element` 会形成 `element → editor → text → element` 的模块环。`element` 只把
-//! 它当声明值再导出（`element::FontSpec` 仍是公开入口）。
+//! 它属于文本底座而不是 `dom`：`editor` 与 `text::measure` 都要用它，放回
+//! `dom` 会形成 `dom → editor → text → dom` 的模块环。`dom` 只把
+//! 它当声明值再导出（`dom::FontSpec` 仍是公开入口）。
 
 use std::sync::Arc;
 
