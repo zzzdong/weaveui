@@ -18,7 +18,6 @@
 //!   backend's `<g opacity>` even when sub-shapes overlap.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use kurbo::{BezPath, Circle, Point as VPoint, Rect as VRect, Shape, Stroke as KurboStroke};
 use vello_cpu::peniko::color::AlphaColor;
@@ -51,12 +50,11 @@ pub struct VelloPixmapRenderer {
     color_matrices: Vec<ColorMatrix>,
     /// Anti-aliasing stack: the top value is the active setting (`true` = anti-aliased).
     antialias_stack: Vec<bool>,
-    /// 字体字节 → vello `FontData` 缓存。
+    /// 字体 blob → vello `FontData` 缓存。
     ///
-    /// `TextRun::font_data` 是 `Arc<Vec<u8>>`（中文字体常见 10–20 MB）。此前每个 run、
-    /// 每一帧都 `.clone()` 整份字节再造 `FontData`；这里按 `Arc` 指针缓存，并**同时持有
-    /// 一份 `Arc` 克隆**，防止字节被释放后地址被复用造成错误命中。
-    font_cache: HashMap<usize, (Arc<Vec<u8>>, vello_cpu::peniko::FontData)>,
+    /// `TextRun::font_data` 是 `Blob<u8>`（内部 `Arc`），按稳定的 `Blob::id()` 去重；
+    /// 克隆只增加引用计数，不再复制字体字节。
+    font_cache: HashMap<u64, vello_cpu::peniko::FontData>,
 }
 
 /// Clamp a canvas dimension (in device pixels) into vello_cpu's `1..=u16::MAX` range.
@@ -425,15 +423,15 @@ impl VelloPixmapRenderer {
         self.ctx.pop_clip();
     }
 
-    /// 取 run 对应的 vello 字体：按字体字节的 `Arc` 指针缓存，跨帧复用。
+    /// 取 run 对应的 vello 字体：按 blob id 缓存，跨帧复用。
     fn font_data_for(&mut self, run: &crate::text::TextRun) -> vello_cpu::peniko::FontData {
-        let key = Arc::as_ptr(&run.font_data) as usize;
-        if let Some((_, data)) = self.font_cache.get(&key) {
+        let key = run.font_data.id();
+        if let Some(data) = self.font_cache.get(&key) {
             return data.clone();
         }
-        // Blob 需要自有字节，这里只做一次；`Arc` 克隆留在缓存里把地址钉住。
-        let data = vello_cpu::peniko::FontData::new(vello_cpu::peniko::Blob::from(run.font_data.as_ref().clone()), 0);
-        self.font_cache.insert(key, (Arc::clone(&run.font_data), data.clone()));
+        // peniko 与 parley 共用同一个 linebender_resource_handle::Blob，克隆即共享字节。
+        let data = vello_cpu::peniko::FontData::new(run.font_data.clone(), 0);
+        self.font_cache.insert(key, data.clone());
         data
     }
 }

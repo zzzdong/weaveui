@@ -112,9 +112,17 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    /// 按逻辑视口尺寸创建。
+    /// 按逻辑视口尺寸创建（DPI = 1）。
     #[must_use]
     pub fn new(width: u32, height: u32) -> Self {
+        Self::with_buffers(width, height, width, height, 1.0)
+    }
+
+    /// 唯一的构造入口：逻辑视口、物理缓冲尺寸与 DPI 一次确定。
+    ///
+    /// 帧缓冲与渲染上下文都是按物理尺寸分配的大对象；`scaled` 旧实现先 `new` 再整体覆盖，
+    /// 等于把这两份各分配两次（DPR=2 时首帧瞬时浪费十几 MB）。
+    fn with_buffers(width: u32, height: u32, physical_width: u32, physical_height: u32, scale: f64) -> Self {
         let measures = Rc::new(TextEngine::new());
         Self {
             ui: UiRuntime::new(),
@@ -142,12 +150,12 @@ impl Runtime {
             clock: 0.0,
             last_click: None,
             clicks: 1,
-            scale: 1.0,
+            scale,
             viewport: Size::new(width as f64, height as f64),
             wake: Wake::Never,
             background_image: None,
-            frame: FrameBuffer::new(width, height),
-            renderer: Box::new(VelloRenderer::new(width, height, 1.0)),
+            frame: FrameBuffer::new(physical_width, physical_height),
+            renderer: Box::new(VelloRenderer::new(physical_width, physical_height, scale)),
             layout: Box::new(FlexLayout::new(
                 width as f64,
                 height as f64,
@@ -262,12 +270,13 @@ impl Runtime {
     pub fn scaled(logical_width: u32, logical_height: u32, scale: f64) -> Self {
         let scale = scale.max(0.01);
         let physical = to_physical_size(Size::new(logical_width as f64, logical_height as f64), scale);
-        let (physical_width, physical_height) = (physical.width as u32, physical.height as u32);
-        let mut runtime = Self::new(logical_width, logical_height);
-        runtime.scale = scale;
-        runtime.frame = FrameBuffer::new(physical_width, physical_height);
-        runtime.renderer = Box::new(VelloRenderer::new(physical_width, physical_height, scale));
-        runtime
+        Self::with_buffers(
+            logical_width,
+            logical_height,
+            physical.width as u32,
+            physical.height as u32,
+            scale,
+        )
     }
 
     /// 窗口尺寸变化：重建帧缓冲与后端，整窗重画。

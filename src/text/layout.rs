@@ -33,8 +33,8 @@ pub struct TextRun {
     /// The run's text content (self-contained, a local slice relative to the original
     /// full_text).
     pub text: String,
-    /// Raw font bytes (parsed from parley's FontData blob; self-contained, `Arc`-shared).
-    pub font_data: Arc<Vec<u8>>,
+    /// parley 的字体 blob（内部 `Arc` 共享，零字节拷贝）。
+    pub font_data: parley::fontique::Blob<u8>,
     /// Index of the font within the font-collection file (ttc / otc). Always 0 for a
     /// single-font file.
     ///

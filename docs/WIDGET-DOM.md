@@ -622,3 +622,11 @@ DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
   `ScrollView` 在偏移变化时上报 `RawCommand::Scroll`（滚轮 / 拖拽 / 惯性都算），
   控件据此把行池重绑到新的逻辑下标；行节点复用，不重建。
   已知边界：固定行高；可变行高需要前缀和与二分查找，暂未做。
+- 2026-11-30：**启动内存优化**。`Runtime::scaled` 不再「先 `new` 再覆盖」，抽出
+  `with_buffers` 一次确定逻辑视口 / 物理帧缓冲 / DPI，避免帧缓冲与 `RenderContext`
+  各分配两次。字体字节不再通过 `FONT_BYTE_CACHE.to_vec()` 全量复制：`TextRun::font_data`
+  直接持有 parley 的 `Blob<u8>`（内部 `Arc`），vello 端按 `Blob::id()` 缓存并克隆同一份
+  字节。这才是启动占用从 78 MB 降到 5 MB 的主因——中文字体按 10–20 MB/个复制且永不淘汰，
+  多个字体回退累加后就是大头。曾尝试用 `vendor/vello_cpu` 把 atlas 页尺寸 4096² 降到
+  2048²，后来核实该常量只是**按需创建页的尺寸上限**（`pixmaps` 初始为空、按 `page_index`
+  惰性创建），小字形量不会分配整页；加上 Cargo patch 不向下游传递，patch 已移除。

@@ -5,15 +5,7 @@ use parley::fontique::{Collection, CollectionOptions, SourceCache};
 use parley::style::FontFamily;
 use parley::{FontContext, LayoutContext, StyleProperty};
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
-
-// A font-byte cache shared across layouts: the key is the stable `id()` of parley's
-// `Blob` (unique per font). This avoids every Run `to_vec`-ing a whole font file
-// (potentially tens of MB), which would make memory blow up with text volume. Each
-// unique font is copied only once per process, and the rest of the Runs share it via
-// `Arc`.
-static FONT_BYTE_CACHE: OnceLock<Mutex<HashMap<u64, Arc<Vec<u8>>>>> = OnceLock::new();
 
 // Process-wide font **collection** (`shared: true` makes every clone observe later
 // registrations). Each thread's `FontContext` is built from a clone of it, so a font
@@ -444,7 +436,7 @@ fn extract_lines_from_parley(layout: &parley::Layout<Color>, full_text: &str, sp
 
         let mut glyph_data: Vec<(GlyphRaw, usize)> = Vec::new();
         #[allow(clippy::type_complexity)]
-        let mut run_infos: Vec<(Color, Arc<Vec<u8>>, u32, f32, bool, bool)> = Vec::new();
+        let mut run_infos: Vec<(Color, parley::fontique::Blob<u8>, u32, f32, bool, bool)> = Vec::new();
 
         // GlyphRun 的簇归属：parley 的 Run 是「字体级」运行，同一 Run 拆出的多个
         // GlyphRun（样式区间）共享它，`run().visual_clusters()` 迭代的是整个字体级
@@ -475,21 +467,11 @@ fn extract_lines_from_parley(layout: &parley::Layout<Color>, full_text: &str, sp
             for glyph_run in &glyph_runs[gr..group_end] {
                 let run = glyph_run.run();
                 let color = glyph_run.style().brush;
-                // Font bytes + collection index: bytes are deduplicated in cache by Blob::id().
+                // parley 的 `Blob<u8>` 内部就是 `Arc`，克隆即共享同一份字体字节；
+                // 不再 `to_vec()` 全量复制（中文字体单个 10–20 MB，且永不淘汰）。
                 let font = run.font();
-                let blob = &font.data;
-                let font_id = blob.id();
+                let font_data = font.data.clone();
                 let font_index = font.index;
-                let font_arc = {
-                    let mut cache = FONT_BYTE_CACHE
-                        .get_or_init(|| Mutex::new(HashMap::new()))
-                        .lock()
-                        .expect("font cache poisoned");
-                    cache
-                        .entry(font_id)
-                        .or_insert_with(|| Arc::new(blob.data().to_vec()))
-                        .clone()
-                };
                 let font_size = run.font_size();
 
                 // Font weight / italic (needed by backends using system fonts such as SVG).
@@ -501,7 +483,7 @@ fn extract_lines_from_parley(layout: &parley::Layout<Color>, full_text: &str, sp
 
                 run_infos.push((
                     color,
-                    font_arc,
+                    font_data,
                     font_index,
                     font_size,
                     font_weight_bold,
@@ -811,7 +793,6 @@ pub fn register_font_generic(
     generic_family: Option<GenericFamily>,
 ) -> Result<(), String> {
     use parley::fontique::Blob;
-    use std::sync::Arc;
 
     let data = match source {
         FontSource::Path(path) => {
