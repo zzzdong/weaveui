@@ -1,15 +1,15 @@
 //! 保留式 Component 的最小闭环：build 一次 → 点击改状态 → 直接改 DOM → 局部重绘。
 
 use weaveui::dom::{
-    DismissPolicy, Dom, Element, EventFlow, FontSpec, LayoutStyle, Length, NodeData, OverlaySpec, Placement,
-    PrimitiveState, RawCommand, Style, UiEvent, UiEventKind, VisualStyle, WidgetId,
+    DismissPolicy, Dom, Element, EventFlow, FontSpec, GridTrackSize, LayoutStyle, Length, NodeData, OverlaySpec,
+    Placement, PrimitiveState, RawCommand, Style, UiEvent, UiEventKind, VisualStyle, WidgetId,
 };
 use weaveui::runtime::{NoHost, Runtime};
 use weaveui::widget::ControlTone;
 use weaveui::widget::{
-    Button, Checkbox, Component, Ctx, Divider, InputNumber, List, Loading, MenuBar, MenuBarAction, MenuItem,
-    MenuItemAction, Message, Progress, RadioGroup, Scroll, Select, Slider, Switch, Tabs, TabsTheme, Tag, Text,
-    TextField, Tree, TreeNode, WidgetHandle,
+    Button, Checkbox, Column, Component, Ctx, Divider, Grid, InputNumber, List, Loading, MenuBar, MenuBarAction,
+    MenuItem, MenuItemAction, Message, Progress, RadioGroup, Row, Scroll, Select, Slider, Switch, Tabs, TabsTheme, Tag,
+    Text, TextField, Tree, TreeNode, WidgetHandle,
 };
 
 #[derive(Default)]
@@ -2499,4 +2499,79 @@ fn space_between_accounts_for_the_row_gap() {
     let b = runtime.store().get(b_id).unwrap().layout().bounds();
     assert!((a.x0 - 0.0).abs() < 0.5, "首项贴左边：{a:?}");
     assert!((b.x0 - 80.0).abs() < 0.5, "gap 不能把末项推出容器：{b:?}");
+}
+
+#[derive(Default)]
+struct GridHost {
+    cells: [Element; 3],
+}
+
+impl Component for GridHost {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        cx.edit_layout(root, |layout| layout.width = Length::px(200.0));
+        let grid = Grid::build(cx, root, &[GridTrackSize::Px(60.0), GridTrackSize::Fr(1.0)]).with_gap(cx, 8.0, 4.0);
+        for cell in &mut self.cells {
+            *cell = cx.create_child(grid.root, NodeData::Div);
+        }
+        Grid::span_all(cx, self.cells[2], 2);
+        root
+    }
+}
+
+#[test]
+fn grid_widget_places_and_spans_cells() {
+    let mut runtime = Runtime::new(240, 160);
+    let id = runtime.mount(GridHost::default()).id;
+    let mut host = NoHost::default();
+    runtime.run_frame(&mut host, 0.016);
+    let cells = runtime.component_mut::<GridHost>(id).unwrap().cells;
+    let bounds: Vec<_> = cells
+        .iter()
+        .map(|cell| runtime.store().get(*cell).unwrap().layout().bounds())
+        .collect();
+    assert!((bounds[0].x0 - 0.0).abs() < 0.5, "首列起点：{:?}", bounds[0]);
+    assert!((bounds[0].width() - 60.0).abs() < 0.5, "固定列宽");
+    assert!((bounds[1].x0 - 68.0).abs() < 0.5, "列间距必须计入起点");
+    assert!((bounds[1].width() - 132.0).abs() < 0.5, "fr 吃掉剩余宽度");
+    assert!((bounds[2].x0 - 0.0).abs() < 0.5, "跨列项回到首列");
+    assert!((bounds[2].width() - 200.0).abs() < 0.5, "跨列项占满整行");
+}
+
+#[derive(Default)]
+struct ChainedHost {
+    cells: [Element; 3],
+}
+
+impl Component for ChainedHost {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        let detached = cx.create(NodeData::Div);
+        self.cells[2] = detached;
+        Column::build(cx, root, 0.0)
+            .child(cx, |cx, column| {
+                self.cells[0] = cx.create_child(column, NodeData::Div);
+            })
+            .child(cx, |cx, column| {
+                self.cells[1] = Row::build(cx, column, 0.0).root;
+            })
+            .child_element(cx, detached);
+        root
+    }
+}
+
+#[test]
+fn containers_support_chained_child_building() {
+    let mut runtime = Runtime::new(200, 160);
+    let handle = runtime.mount(ChainedHost::default());
+    let id = handle.id;
+    let mut host = NoHost::default();
+    runtime.run_frame(&mut host, 0.016);
+    let column_root = runtime.store().children(handle.root)[0];
+    let children = runtime.store().children(column_root).to_vec();
+    let cells = runtime.component_mut::<ChainedHost>(id).unwrap().cells;
+    assert_eq!(
+        children, cells,
+        "链式 child 与 child_element 都按加入顺序挂载：{children:?} vs {cells:?}"
+    );
 }

@@ -11,12 +11,12 @@ use std::sync::Arc;
 use roxmltree::Node as Xml;
 
 use crate::dom::{
-    AlignItems, DismissPolicy, Element, FlexDirection, FontSpec, Icon, JustifyContent, NodeData, OverlaySpec,
+    AlignItems, DismissPolicy, Display, Element, FlexDirection, FontSpec, Icon, JustifyContent, NodeData, OverlaySpec,
     ScrollAxis, ScrollbarDecl, ScrollbarVisibility, Style, TextVerticalAnchor,
 };
 use crate::widget::{
     Alert, AlertTheme, Avatar, Badge, BgToken, BorderToken, Breadcrumb, Button, ButtonVariant, Card, Center, Checkbox,
-    Collapse, Column, ControlTone, Ctx, Divider, Empty, FontToken, InputNumber, Link, List, Loading, MiscToken,
+    Collapse, Column, ControlTone, Ctx, Divider, Empty, FontToken, Grid, InputNumber, Link, List, Loading, MiscToken,
     Pagination, Progress, RadioGroup, Row, Select, Slider, Statistic, Steps, Switch, Tabs, TabsTheme, Tag, Text,
     TextField, TextToken, TokenValue, UiTheme,
 };
@@ -76,7 +76,7 @@ fn missing(id: &str, nodes: &HashMap<String, Control>) -> String {
 
 /// 解析 XML 并在 `cx` 当前 Widget 名下物化整棵子树。
 ///
-/// 根元素必须是容器（`Div/Column/Row/Center/Scroll`）：`Widget::build` 没有父节点，
+/// 根元素必须是容器（`Div/Column/Row/Grid/Center/Scroll`）：`Widget::build` 没有父节点，
 /// 根只能 `create` 出来。
 ///
 /// # Panics
@@ -105,6 +105,11 @@ pub fn build(cx: &mut Ctx<'_>, xml: &str) -> Built {
             container_defaults(cx, node, "Row");
             Control::structural(node, attrs.clone(), Baseline::Row)
         }
+        "Grid" => {
+            let node = cx.create(NodeData::Div);
+            container_defaults(cx, node, "Grid");
+            Control::structural(node, attrs.clone(), Baseline::Grid)
+        }
         "Center" => {
             let node = cx.create(NodeData::Div);
             container_defaults(cx, node, "Center");
@@ -118,7 +123,7 @@ pub fn build(cx: &mut Ctx<'_>, xml: &str) -> Built {
             container_defaults(cx, node, "Scroll");
             Control::structural(node, attrs.clone(), Baseline::Scroll)
         }
-        other => panic!("XML 根元素必须是容器（Div/Column/Row/Center/Scroll），实际是 <{other}>"),
+        other => panic!("XML 根元素必须是容器（Div/Column/Row/Grid/Center/Scroll），实际是 <{other}>"),
     };
 
     let root_id = root_control.node();
@@ -188,6 +193,11 @@ fn element(cx: &mut Ctx<'_>, parent: Element, el: Xml<'_, '_>, nodes: &mut HashM
             let row = Row::build(cx, parent, 0.0);
             container_defaults(cx, row.root, "Row");
             Control::structural(row.root, attrs.clone(), Baseline::Row)
+        }
+        "Grid" => {
+            let grid = Grid::build(cx, parent, &[]);
+            container_defaults(cx, grid.root, "Grid");
+            Control::structural(grid.root, attrs.clone(), Baseline::Grid)
         }
         "Center" => {
             let center = Center::build(cx, parent);
@@ -434,7 +444,7 @@ fn is_deferred(tag: &str) -> bool {
 fn is_container(tag: &str) -> bool {
     matches!(
         tag,
-        "Div" | "Column" | "Row" | "Center" | "Scroll" | "Card" | "Collapse" | "if" | "for"
+        "Div" | "Column" | "Row" | "Grid" | "Center" | "Scroll" | "Card" | "Collapse" | "if" | "for"
     )
 }
 
@@ -482,6 +492,11 @@ pub(crate) fn container_defaults(cx: &mut Ctx<'_>, node: Element, tag: &str) {
         "Row" => {
             style.layout.direction = FlexDirection::Row;
             style.layout.align_items = AlignItems::Center;
+        }
+        "Grid" => {
+            style.layout.display = Display::Grid;
+            style.layout.align_items = AlignItems::Stretch;
+            style.visual.background = cx.theme().bg(BgToken::Container);
         }
         "Center" => {
             style.layout.direction = FlexDirection::Column;
@@ -683,10 +698,11 @@ fn scrollbar(theme: &UiTheme) -> ScrollbarDecl {
 pub(crate) fn rebase(cx: &mut Ctx<'_>, node: Element, baseline: &Baseline) {
     match baseline {
         Baseline::None => {}
-        Baseline::Div | Baseline::Column | Baseline::Row | Baseline::Center => {
+        Baseline::Div | Baseline::Column | Baseline::Row | Baseline::Grid | Baseline::Center => {
             let tag = match baseline {
                 Baseline::Column => "Column",
                 Baseline::Row => "Row",
+                Baseline::Grid => "Grid",
                 Baseline::Center => "Center",
                 _ => "Div",
             };

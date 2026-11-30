@@ -106,7 +106,7 @@ layout/scene/render/text/platform                     （不变）
 
 | 分组 | 标签 |
 |---|---|
-| 容器 | `Div` `Column` `Row` `Center` `Scroll` `Card`（子元素进 body） `Collapse`（子元素进 content） |
+| 容器 | `Div` `Column` `Row` `Grid` `Center` `Scroll` `Card`（子元素进 body） `Collapse`（子元素进 content） |
 | 文本 / 展示 | `Text` `Button` `Tag` `Badge` `Avatar` `Link` `Loading` `Progress` `Statistic` `Divider` |
 | 反馈 / 空态 | `Alert` `Empty` |
 | 复合 / 选择 | `Select` `Tabs` `List` `RadioGroup` `Steps` `Pagination` `Breadcrumb` |
@@ -127,6 +127,7 @@ layout/scene/render/text/platform                     （不变）
 | 浮层 | `open="{bool}"`（`<Dialog>`）`mask="true/false"` `dismiss="none/escape/outside/all"` `on-dismiss="Action"` | 见 §4.6 |
 | 样式 | `padding` `margin` `gap` `width` `height` `bg` `color` `radius` `font` `border-color` … | 构造后**合并**进 `Style` |
 | 自适应 | `fill="viewport"`（根节点填满视口） `grow` `align` `justify` | 见 §4.7 |
+| Grid | `columns="78 1fr auto"`（列轨道，最多 12 条） `span="2"` / `span="2x3"`（子项跨列/跨行） `display="grid"` | 见 `docs/WIDGET-DOM.md §4.5`；`gap` 同时给列距和行距 |
 | 绑定 | `text="{field}"` `value="{field}"` `current="{field}"` `page="{field}"` `selected="{field}"` `on="{field}"` `checked="{field}"` `disabled="{field}"` `test="{field}"` | 编译期展开 |
 | 事件 | `on-click="Action"` `on-change="Action"` | 生成动作枚举项 |
 | 提示 | `tooltip="..."` | `Dom::set_tooltip` |
@@ -134,6 +135,20 @@ layout/scene/render/text/platform                     （不变）
 `items` / `options` 用逗号分隔（`items="甲,乙,丙"`）。同一个属性名既是构造参数又是绑定名时，
 字面量走构造、`{字段}` 走绑定（`selected="0"` 是初始选中，`selected="{index}"` 是绑定）。
 把 `{...}` 写在**不可绑定**的属性上（例如 `placeholder="{x}"`）是**编译错误**，不会被静默忽略。
+
+`<Grid>` 用 `columns` 声明列轨道，子项按 DOM 顺序行优先放置：
+
+```xml
+<Grid id="form" width="480" columns="78 1fr" gap="8 6">
+  <Text span="2" text="连接信息" />
+  <Text text="主机" />
+  <TextField id="host" />
+  <Text span="2" text="端口默认 22" />
+</Grid>
+```
+
+`span="2"` 跨两列，写成 `span="2x3"` 则跨两列三行；轨道语法为 `px`（裸数字或 `px` 后缀）、
+`fr`、`auto`。详细求解规则见 `docs/WIDGET-DOM.md §4.5`。
 
 ### 4.3 绑定规则（由字段类型 + 属性名决定，不看标签）
 
@@ -350,7 +365,7 @@ impl<V: RowView> ListBinder<V> {
 }
 ```
 
-- **根元素必须是容器**（`Div/Column/Row/Center/Scroll`）：`Component::build` 没有父节点，
+- **根元素必须是容器**（`Div/Column/Row/Grid/Center/Scroll`）：`Component::build` 没有父节点，
   根必须被 `create` 出来而非 `create_child`。
 - 根元素的 `id` 由生成视图的 `view.root: Element` 承载，**不生成 `Control` 字段**，
   也不能承载绑定 / 动作（需要就包一层容器）。根节点的主题基线由
@@ -361,7 +376,7 @@ impl<V: RowView> ListBinder<V> {
 - 样式属性走"读-改-写"合并；组件面用 `cx.edit_visual` / `edit_layout`，
   `markup` 内部用同样的路径。直接 `cx.set_style(Style::default())` 会抹掉控件构造函数
   写好的默认样式。
-- 结构节点（`Div/Column/Row/Center/Scroll` / `Divider` / `Text`）没有 `Widget` 对象，
+- 结构节点（`Div/Column/Row/Grid/Center/Scroll` / `Divider` / `Text`）没有 `Widget` 对象，
   主题切换由 `Baseline` 重算：容器背景、滚动条 token 色、分割线颜色、默认字体与文字色。
 
 ## 6. `#[view_model]` 生成物

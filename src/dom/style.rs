@@ -60,14 +60,102 @@ impl Length {
     }
 }
 
-/// 参与布局的 display 类型。只有 flex 与"不渲染"。
+/// 参与布局的 display 类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Display {
     /// 参与 flex 布局。
     #[default]
     Flex,
+    /// 参与简易 Grid 布局（表单型二维对齐）。
+    Grid,
     /// 不参与布局与绘制（等同于 `display: none`）。
     None,
+}
+
+/// Grid 列轨道尺寸。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GridTrackSize {
+    /// 固定逻辑像素。
+    Px(f64),
+    /// 剩余空间权重。
+    Fr(f64),
+    /// 由占用该轨道的子项测量决定。
+    Auto,
+}
+
+/// Grid 列轨道表：内联定长数组，保持 `LayoutStyle: Copy`。
+#[derive(Debug, Clone, Copy)]
+pub struct GridTracks {
+    items: [GridTrackSize; Self::MAX],
+    len: usize,
+}
+
+impl GridTracks {
+    /// 最多支持的列轨道数。
+    pub const MAX: usize = 12;
+
+    /// 从切片构造；超出上限直接 panic（声明错误应在构建期暴露）。
+    #[must_use]
+    pub fn new(tracks: &[GridTrackSize]) -> Self {
+        assert!(tracks.len() <= Self::MAX, "Grid 列轨道数超过 {}", Self::MAX);
+        let mut items = [GridTrackSize::Auto; Self::MAX];
+        items[..tracks.len()].copy_from_slice(tracks);
+        Self {
+            items,
+            len: tracks.len(),
+        }
+    }
+
+    /// 轨道数。
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// 是否没有声明轨道（求解时视为一个 Auto 列）。
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// 取第 `index` 条轨道。
+    #[must_use]
+    pub fn get(&self, index: usize) -> GridTrackSize {
+        self.items.get(index).copied().unwrap_or(GridTrackSize::Auto)
+    }
+}
+
+impl Default for GridTracks {
+    fn default() -> Self {
+        Self {
+            items: [GridTrackSize::Auto; Self::MAX],
+            len: 0,
+        }
+    }
+}
+
+impl PartialEq for GridTracks {
+    fn eq(&self, other: &Self) -> bool {
+        self.len == other.len && self.items[..self.len] == other.items[..other.len]
+    }
+}
+
+/// Grid 子项在自动放置时的跨度。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GridItem {
+    /// 跨列数（至少 1）。
+    pub column_span: u16,
+    /// 跨行数（至少 1）。
+    pub row_span: u16,
+}
+
+impl Default for GridItem {
+    fn default() -> Self {
+        Self {
+            column_span: 1,
+            row_span: 1,
+        }
+    }
 }
 
 /// 主轴方向。默认 `Column`（与 Taitank 一致，不是 CSS 的 `row`）。
@@ -234,7 +322,12 @@ pub struct LayoutStyle {
     /// 边框厚度（计入盒子尺寸，不单独绘制）。
     pub border: Edges,
     /// 主轴间隙（`width`/`height` 分别对应行内与行间）。
+    /// Grid 下 `width` 是列间距，`height` 是行间距。
     pub gap: Size,
+    /// Grid 列轨道；仅在 `display == Grid` 时生效。
+    pub grid_columns: GridTracks,
+    /// Grid 子项跨度；仅在父节点 `display == Grid` 时生效。
+    pub grid_item: GridItem,
     /// 交叉轴对齐。
     pub align_items: AlignItems,
     /// 自身交叉轴对齐。
@@ -267,6 +360,8 @@ impl Default for LayoutStyle {
             margin: Edges::ZERO,
             border: Edges::ZERO,
             gap: Size::ZERO,
+            grid_columns: GridTracks::default(),
+            grid_item: GridItem::default(),
             align_items: AlignItems::Auto,
             align_self: AlignSelf::Auto,
             align_content: AlignContent::Auto,

@@ -299,6 +299,40 @@ fn command(&mut self, cmd: &RawCommand, cx: &mut Ctx<'_>) -> bool {
 
 ---
 
+### 4.5 布局：Flex 与简易 Grid
+
+布局层提供两种 `Display`：`Flex`（默认）与 `Grid`。Grid 是**表单型二维对齐能力**，
+不是完整 CSS Grid：它只实现行优先自动放置、`px / fr / auto` 列轨道、隐式行、
+行列 `gap`、跨列 / 跨行、轨道对齐；不做命名区域、subgrid、`minmax() / repeat()`、
+基线跨行。上限 12 列（`GridTracks::MAX`），覆盖表单与页面分栏的常见形态。
+
+声明面（`dom::LayoutStyle`）：
+
+- `grid_columns: GridTracks`：列轨道；空轨道视为一个 `Auto` 列。
+- `grid_item: GridItem`：子项 `column_span` / `row_span`（默认 1/1）。
+- `gap` 同时作为列间距（`width`）与行间距（`height`）。
+
+求解规则（唯一实现在 `layout::grid`）：
+
+1. 按 DOM 子节点顺序行优先自动放置，跳过已占用格；放不下就换行。
+2. `px` 轨道取定值，`auto` 轨道取占用它的子项测量最大宽，`fr` 轨道分剩余空间；
+   宽度未定时 `fr` 退化为 `auto`。
+3. 行高全部隐式：取行内子项测量最大高；跨行子项的高度均摊到覆盖的行。
+4. 剩余空间按 `justify_content` / `align_content` 的 Start / Center / End / Stretch
+   对齐；其余分配模式按 Start 处理。
+5. 子项在格内按 `align_items` / `align_self` 对齐，默认拉伸填满格子。
+
+Grid 与 Flex 共用同一棵 `FlexNode` 求解树和同一份 `write_back`：几何仍然只写回
+`Node.layout`，文本排版载荷仍由 `MeasureProvider` 产生后单向回流，绘制期不重新排版。
+`grid_columns` / `grid_item` 纳入 `invalidate::between` 的重排分类；脏边界仍由
+`layout::dirty::lift` 收敛，Grid 容器本身即边界。
+
+`Column` / `Row` / `Grid` 提供 `child(cx, |cx, parent| ...)`、`child_element` 链式语法糖，
+`Grid` 另有 `span_child`。它们只负责把子项挂到容器根，不保存子项列表、不改变归属与
+失效路径：DOM 仍是唯一真源，链式写法只是省掉手写 `parent` 参数。
+
+---
+
 ## 5. 关键机制
 
 ### 5.1 失效不可能被忘掉：四道闸
@@ -639,3 +673,9 @@ DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
   `FlexStyle` 中引擎零引用的 `content_width/height/show_scrollbar/line_space`。
   审查曾建议单行容器按 `align_content` 决定行交叉尺寸，实测会破坏
   `align-items: stretch`（CSS 中 `align-content` 对单行 flex 本就无效），该改动已回退。
+- 2026-12-01：**新增简易 Grid 与 `Grid` 容器控件**。它是表单型二维对齐能力，不是
+  完整 CSS Grid：只支持 `px / fr / auto` 列轨道、隐式行、`gap`、行优先自动放置、
+  跨列 / 跨行与基本对齐，列轨道上限 12。求解器复用 Taitank 风格 `FlexNode` 树，
+  在 `Display::Grid` 分支分派，写回仍只有 `Node.layout` 一个几何真源；文本测量继续
+  经 `MeasureProvider` 注入。`Grid` widget 只封装容器声明与子项跨度，不引入第二套
+  布局状态。未实现命名区域 / subgrid / `minmax()` / `repeat()`，按 §4.5 契约执行。

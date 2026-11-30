@@ -2,6 +2,9 @@
 //!
 //! 参考 Taitank::TaitankStyle
 
+use crate::dom::{GridItem, GridTracks};
+use crate::geom::Size;
+
 use super::types::*;
 
 const K_CSS_PROPS_COUNT: usize = 6;
@@ -53,6 +56,12 @@ pub struct FlexStyle {
 
     /// item 之间的间距（主轴方向）
     pub item_space: f64,
+    /// Grid 列 / 行间距（`item_space` 仍是 Flex 的主轴间距）。
+    pub grid_gap: Size,
+    /// Grid 列轨道。
+    pub grid_columns: GridTracks,
+    /// 作为 Grid 子项时的跨度。
+    pub grid_item: GridItem,
 }
 
 impl PartialEq for FlexStyle {
@@ -111,6 +120,10 @@ impl PartialEq for FlexStyle {
                 .zip(other.max_dim.iter())
                 .all(|(a, b)| float_is_equal(*a, *b))
             && float_is_equal(self.item_space, other.item_space)
+            && float_is_equal(self.grid_gap.width, other.grid_gap.width)
+            && float_is_equal(self.grid_gap.height, other.grid_gap.height)
+            && self.grid_columns == other.grid_columns
+            && self.grid_item == other.grid_item
     }
 }
 
@@ -148,6 +161,9 @@ impl Default for FlexStyle {
             flex_shrink: 1.0, // CSS 标准默认 1；Taitank 原默认 0 会导致 Row 溢出
             flex_basis: VALUE_AUTO,
             item_space: 0.0,
+            grid_gap: Size::ZERO,
+            grid_columns: GridTracks::default(),
+            grid_item: GridItem::default(),
         }
     }
 }

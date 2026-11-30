@@ -10,8 +10,8 @@
 //! 解析走 `UiTheme::tokens()` 的反查，**不维护第二套 token 词表**。
 
 use crate::dom::{
-    AlignContent, AlignItems, AlignSelf, Cursor, Display, Element, FlexDirection, FlexWrap, JustifyContent,
-    LayoutStyle, Length, PointerEvents, PositionType, TextAlign, TextVerticalAnchor, VisualStyle,
+    AlignContent, AlignItems, AlignSelf, Cursor, Display, Element, FlexDirection, FlexWrap, GridTrackSize, GridTracks,
+    JustifyContent, LayoutStyle, Length, PointerEvents, PositionType, TextAlign, TextVerticalAnchor, VisualStyle,
 };
 use crate::geom::{Color, Corners, Edges, Size};
 use crate::widget::{Ctx, TokenValue, UiTheme};
@@ -81,6 +81,25 @@ fn apply_one(layout: &mut LayoutStyle, visual: &mut VisualStyle, theme: &UiTheme
                 _ => panic!("样式属性 gap=\"{value}\" 需要 1 或 2 个数字"),
             };
         }
+        "columns" => layout.grid_columns = GridTracks::new(&tracks(value, name)),
+        "span" => {
+            let values: Vec<&str> = value.split(['x', 'X']).collect();
+            let columns = values
+                .first()
+                .map(|part| part.trim().parse::<u16>())
+                .and_then(Result::ok)
+                .unwrap_or_else(|| panic!("样式属性 span=\"{value}\" 的列数需要正整数"));
+            let rows = if values.len() == 1 {
+                1
+            } else {
+                values[1]
+                    .trim()
+                    .parse::<u16>()
+                    .unwrap_or_else(|_| panic!("样式属性 span=\"{value}\" 的行数需要正整数"))
+            };
+            layout.grid_item.column_span = columns.max(1);
+            layout.grid_item.row_span = rows.max(1);
+        }
         "grow" => layout.flex_grow = number(value, name),
         "shrink" => layout.flex_shrink = number(value, name),
         "direction" => layout.direction = direction(value),
@@ -93,8 +112,9 @@ fn apply_one(layout: &mut LayoutStyle, visual: &mut VisualStyle, theme: &UiTheme
         "display" => {
             layout.display = match value {
                 "flex" => Display::Flex,
+                "grid" => Display::Grid,
                 "none" => Display::None,
-                _ => panic!("display=\"{value}\" 只支持 flex / none"),
+                _ => panic!("display=\"{value}\" 只支持 flex / grid / none"),
             };
         }
         "bg" => visual.background = color(value, theme, name),
@@ -167,6 +187,30 @@ fn length(value: &str, name: &str) -> Length {
     } else {
         Length::px(number(value, name))
     }
+}
+
+/// `columns="78 1fr auto"` → Grid 列轨道；支持可选的 `px` 后缀。
+fn tracks(value: &str, name: &str) -> Vec<GridTrackSize> {
+    let out: Vec<GridTrackSize> = value
+        .split_whitespace()
+        .map(|part| {
+            if part == "auto" {
+                GridTrackSize::Auto
+            } else if let Some(weight) = part.strip_suffix("fr") {
+                GridTrackSize::Fr(number(weight, name))
+            } else {
+                let px = part.strip_suffix("px").unwrap_or(part);
+                GridTrackSize::Px(number(px, name))
+            }
+        })
+        .collect();
+    assert!(!out.is_empty(), "样式属性 {name}=\"{value}\" 至少要有一条轨道");
+    assert!(
+        out.len() <= GridTracks::MAX,
+        "样式属性 {name} 最多 {} 条轨道",
+        GridTracks::MAX
+    );
+    out
 }
 
 fn edges(value: &str, name: &str) -> Edges {

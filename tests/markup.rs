@@ -416,3 +416,55 @@ fn non_container_root_fails_fast_at_build_time() {
     let mut runtime = Runtime::new(200, 200);
     runtime.mount(Bad);
 }
+
+#[cfg(test)]
+mod grid_tag {
+    use super::*;
+
+    const GRID: &str = r#"<Grid width="200" columns="60 1fr" gap="8 4">
+  <Div id="a" width="10" height="10" />
+  <Div id="b" width="10" height="10" />
+  <Div id="c" span="2" width="10" height="10" />
+</Grid>"#;
+
+    #[derive(Default)]
+    struct GridApp;
+
+    impl Component for GridApp {
+        fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+            weaveui::markup::build(cx, GRID).root()
+        }
+    }
+
+    #[test]
+    fn grid_tag_builds_tracks_and_spans() {
+        let mut runtime = Runtime::new(240, 200);
+        let handle = runtime.mount(GridApp);
+        runtime.run_frame(&mut NoHost::default(), 0.016);
+        let grid = handle.root;
+        let style = runtime.store().get(grid).expect("网格存在").style();
+        assert_eq!(style.layout.display, Display::Grid);
+        assert_eq!(style.layout.grid_columns.len(), 2);
+
+        let children = runtime.store().children(grid).to_vec();
+        assert_eq!(children.len(), 3);
+        assert_eq!(
+            runtime
+                .store()
+                .get(children[2])
+                .expect("跨列项存在")
+                .style()
+                .layout
+                .grid_item
+                .column_span,
+            2
+        );
+        let a = runtime.store().get(children[0]).expect("a 存在").layout().bounds();
+        let b = runtime.store().get(children[1]).expect("b 存在").layout().bounds();
+        let c = runtime.store().get(children[2]).expect("c 存在").layout().bounds();
+        assert!((b.x0 - 68.0).abs() < 0.5, "列间距生效：{b:?}");
+        assert!((c.x0 - 0.0).abs() < 0.5, "跨列项换行：{c:?}");
+        assert!((c.y0 - 14.0).abs() < 0.5, "行高 10 + 行间距 4：{c:?}");
+        assert!(a.x0 < b.x0);
+    }
+}

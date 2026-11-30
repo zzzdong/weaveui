@@ -28,6 +28,18 @@ impl Column {
         Self { root, layout, visual }
     }
 
+    /// 链式加入一个子控件：`f` 拿到当前容器作为父节点。
+    pub fn child<T>(self, cx: &mut Ctx<'_>, f: impl FnOnce(&mut Ctx<'_>, Element) -> T) -> Self {
+        f(cx, self.root);
+        self
+    }
+
+    /// 链式加入一个已建好的节点。
+    pub fn child_element(self, cx: &mut Ctx<'_>, child: Element) -> Self {
+        cx.append(self.root, child);
+        self
+    }
+
     /// 主轴（纵向）间隙。
     pub fn with_gap(mut self, cx: &mut Ctx<'_>, gap: f64) -> Self {
         self.layout.gap = Size::new(0.0, gap);
@@ -45,6 +57,13 @@ impl Column {
     /// 固定高度；`None` 恢复自动。
     pub fn with_height(mut self, cx: &mut Ctx<'_>, height: Option<f64>) -> Self {
         self.layout.height = height.map_or(Length::Auto, Length::px);
+        self.apply(cx);
+        self
+    }
+
+    /// 内边距。
+    pub fn with_padding(mut self, cx: &mut Ctx<'_>, padding: Edges) -> Self {
+        self.layout.padding = padding;
         self.apply(cx);
         self
     }

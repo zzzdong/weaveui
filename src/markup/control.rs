@@ -26,6 +26,7 @@ pub(crate) enum Baseline {
     Div,
     Column,
     Row,
+    Grid,
     Center,
     Scroll,
     Divider,

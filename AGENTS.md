@@ -128,7 +128,7 @@ cargo run --example xml_counter --features markup # XML 视图样例（需图形
 **架构**：全 retained 单路径；用户面是 `Component` + `Ctx` + `Element`，运行时契约 `Widget`
 不导出，`NodeId` 只存在于 `Dom` 内部。分层由 `tests/architecture.rs` 守卫。
 
-**控件**（36 个，命名对齐 TDesign）：`Text` / `Button` / `Column` / `Row` / `Center` /
+**控件**（37 个，命名对齐 TDesign）：`Text` / `Button` / `Column` / `Row` / `Grid` / `Center` /
 `Space` / `Divider` / `Tag` / `Progress` / `Checkbox` / `Switch` / `RadioGroup` / `Tabs` /
 `List` / `VirtualList` / `Tree` / `Select` / `MenuItem` / `MenuBar` / `Slider` / `Scroll` /
 `Message` / `Loading` / `Alert` / `Avatar` / `Badge` / `Breadcrumb` / `Card` / `Collapse` /

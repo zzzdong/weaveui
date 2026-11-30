@@ -74,6 +74,8 @@ pub enum PositionType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisplayType {
     Flex,
+    /// 简易 Grid（表单型二维对齐）。
+    Grid,
     None,
 }
 

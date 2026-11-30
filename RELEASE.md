@@ -45,7 +45,7 @@ cargo package -p weaveui --list --allow-dirty   # 校验包内容（首次发布
   `NoHost` 可离屏跑完整链路。
 - 底座自带：`geom`（kurbo `f64` + RGBA8）、`text` / `editor`（独占 parley）、
   `render`（场景 IR + 区域光栅化，`Renderer` trait 预留 GPU 后端）。
-- 控件（命名对齐 TDesign，36 个）：`Text` / `Button` / `Column` / `Row` / `Center` /
+- 控件（命名对齐 TDesign，37 个）：`Text` / `Button` / `Column` / `Row` / `Grid` / `Center` /
   `Space` / `Divider` / `Tag` / `Progress` / `Checkbox` / `Switch` / `RadioGroup` /
   `Tabs` / `List` / `VirtualList` / `Tree` / `Select` / `MenuItem` / `MenuBar` / `Slider` /
   `Scroll` / `Message` / `Loading` / `Alert` / `Avatar` / `Badge` / `Breadcrumb` / `Card` /

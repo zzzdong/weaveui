@@ -23,6 +23,7 @@ use super::types::{CSSDirection, Direction, DisplayType, FlexAlign, FlexDirectio
 fn map_display(display: Display) -> DisplayType {
     match display {
         Display::Flex => DisplayType::Flex,
+        Display::Grid => DisplayType::Grid,
         Display::None => DisplayType::None,
     }
 }
@@ -124,6 +125,9 @@ pub fn to_flex_style(style: StyleRef<'_>) -> FlexStyle {
     } else {
         l.gap.height
     };
+    f.grid_gap = l.gap;
+    f.grid_columns = l.grid_columns;
+    f.grid_item = l.grid_item;
 
     apply_edges(&mut f, l);
     f

@@ -234,7 +234,7 @@ impl FlexNode {
         }
     }
 
-    fn resolve_direction(&self, pd: Direction) -> Direction {
+    pub(crate) fn resolve_direction(&self, pd: Direction) -> Direction {
         match self.style.direction {
             Direction::Inherit => match pd {
                 Direction::Inherit => Direction::Ltr,
@@ -244,7 +244,7 @@ impl FlexNode {
         }
     }
 
-    fn resolve_style_values(&mut self) {
+    pub(crate) fn resolve_style_values(&mut self) {
         let ma = self.resolve_main_axis();
         let ca = self.resolve_cross_axis();
         self.set_layout_start_margin(ma, self.get_start_margin(ma));
@@ -401,6 +401,17 @@ impl FlexNode {
         // 方向镜像后的边距 / 内边距 / 边框每次都从样式重算：持久复用 FlexNode 时
         // 运行中改样式不能靠"方向变化"这个巧合来触发。
         self.resolve_style_values();
+        if self.style.display_type == DisplayType::Grid {
+            super::grid::layout_grid(
+                self,
+                parent_width,
+                parent_height,
+                parent_direction,
+                layout_action,
+                measures,
+            );
+            return;
+        }
         let ma = self.style.flex_direction;
         let perform_layout = layout_action == LayoutAction::Layout;
 
