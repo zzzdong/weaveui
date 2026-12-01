@@ -100,19 +100,25 @@ pub enum NodeData {
 `Layout` 除 `origin / size / content_size` 外还带 `subtree: Rect`（自身与全部后代的
 布局盒并集），由布局写回时自底向上累加，供命中做空间剪枝。
 
-### 3.2 两棵树
+### 3.2 两棵树：视觉树与逻辑树
 
 ```text
-WidgetTree: Arena<WidgetSlot>
-  WidgetSlot { widget: Box<dyn Widget>, root: Element, parent: Option<WidgetId> }
-  子实例列表不存：DOM 的 owner + 父子关系是唯一真源，遍历时按 DOM 先序收集归属者。
-
-Dom
-  nodes: SlotMap<NodeId, Node>
+Dom（视觉树唯一真源）
+  Node { data / style / state / layout, parent / children, owner }
   root: Element               主树根（固定一个不可删除的 Div）
   overlays: Vec<OverlayEntry> 浮层栈（顺序即层级）
   pending: Invalidations      本帧累积的失效
+
+WidgetTree（逻辑树唯一真源）
+  WidgetSlot { widget: Box<dyn Widget>, root: Element, children: Vec<WidgetId> }
+  roots: Vec<WidgetId>
 ```
+
+- 视觉父子、绘制顺序、命中与几何只在 `Dom`。
+- 实例身份、生命周期与逻辑父子只在 `WidgetTree`；`children` 是逻辑边的唯一存储，
+  不另存 `parent`，向上查询由 `children` 反查。
+- `Node.owner` 是视觉节点到逻辑实例的绑定，不是第三棵树。
+- 结构删除的 `Removed.owners` 只负责报告「哪些实例的根没了」，不参与父子推导。
 
 没有第三棵树，没有中间表示，没有每帧 diff。
 
@@ -120,7 +126,9 @@ Dom
 
 | 数据 | 真相 | 写者 |
 |---|---|---|
-| 结构、样式、文本/图片/图标内容 | `Node.data` / `Node.style` | 归属实例（经 `Ctx`） |
+| 视觉结构（父子、顺序） | `Dom` 的 `parent / children` | 归属实例（经 `Ctx`，受逻辑作用域约束） |
+| 逻辑结构（实例组合） | `WidgetTree.children` | `Ctx::mount / unmount`，批末入表 |
+| 样式、文本/图片/图标内容 | `Node.data` / `Node.style` | 归属实例（经 `Ctx`） |
 | 视觉状态（hover/pressed/focused/disabled 的样式结果） | 实例字段 → `Node.style` | 实例（`on` / `sync`） |
 | 滚动偏移、输入文本/光标/选区、滑块值、排版缓存 | `Node.state` | 原语行为 + 窄写 API |
 | 几何 | `Node.layout` | 布局引擎（唯一写者） |
@@ -154,8 +162,8 @@ pub trait Component: Any + 'static {
 ```
 
 运行时只认内部契约 `Widget`（不导出，签名与 `Component` 同构）。`ComponentAdapter`
-逐方法转发，因此全库只有一套生命周期、一棵树。宿主用
-`Runtime::component_mut::<T>(id)` 取回业务状态。
+逐方法转发，因此全库只有一套生命周期；视觉结构归 `Dom`，逻辑实例树归 `WidgetTree`。
+宿主用 `Runtime::component_mut::<T>(id)` 取回业务状态。
 
 挂载入口：`Runtime::mount(component) -> WidgetHandle { id: WidgetId, root: Element }`；
 子组件用 `Ctx::mount(parent, component)`。
@@ -215,8 +223,14 @@ impl Ctx<'_> {
 }
 ```
 
-`Ctx::node`（只读 `&Node` 快照）是 **crate 内部**的：业务面用
+`Ctx::node`（只读 `&Node` 快照）、`tell`（向直接逻辑子实例发控件消息）与
+`mount_control`（挂载隐藏实例）都是 **crate 内部**的：业务面用
 `bounds` / `kind` / `value` / `slider` 这组窄读口。
+
+结构写入比属性写入宽一档：`append` / `insert_before` 的目标父节点必须属于当前实例的
+逻辑子树（自己或逻辑后代），因此宿主可以往 `Card::body` 这类插入点放节点；
+`remove` 只能删 `owner == self` 的节点，控件根必须走 `unmount`。
+属性写入仍是严格的 `owner == self`。
 
 修改已有节点只有三条路：`set_layout`（只重排）、`set_visual`（只重绘）、
 `edit_layout` / `edit_visual`（读-改-写）。`Style` 只是**构造值**——新建节点时一次性给
@@ -225,30 +239,40 @@ impl Ctx<'_> {
 
 ### 4.3 控件形态
 
-「控件」默认是**构造函数 + 句柄**，不是组件实例：
+控件的用户面仍是**构造函数 + 值句柄**；需要自动事件派发与主题同步的控件，在值句柄
+背后额外持有一个 `WidgetTree` 实例：
 
 ```rust
+// 用户面：轻量、可 Copy，不含状态机
 pub struct Button {
+    id: WidgetId,
     pub root: Element,
+}
+
+// 实例表：状态机 + 内部零件
+pub(crate) struct ButtonWidget {
+    root: Element,
     label: Element,
-    disabled: bool,
     hovered: bool,
     pressed: bool,
+    disabled: bool,
 }
 
 impl Button {
     pub fn build(cx: &mut Ctx, parent: Element, label: &str) -> Self;
-    pub fn on_event(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow;
-    pub fn sync(&mut self, cx: &mut Ctx);          // 从当前主题重建样式
-    pub fn set_label(&mut self, cx: &mut Ctx, text: &str);
-    pub fn set_disabled(&mut self, cx: &mut Ctx, disabled: bool);
+    pub fn set_label(&self, cx: &mut Ctx, text: &str);      // 内部走 Ctx::tell
+    pub fn set_disabled(&self, cx: &mut Ctx, disabled: bool);
 }
 ```
 
-控件自己持有 `hovered / pressed / focused / disabled` 等视觉状态，在 `on_event` 里写最终
-样式：只改颜色用 `cx.set_visual` / `cx.edit_visual`，改布局用 `cx.set_layout`；控件内部
-的构造与整份重建用 `pub(crate) cx.set_style`。DOM 不保存 `InteractionState`，绘制层
-不解析状态覆盖。
+视觉状态由实例持有，在 `on_event` 里写最终样式；控件内部节点归控件实例，属性写入
+仍然只允许 owner 自己。宿主 / markup 写控件根的样式走 `tell(StyleMsg)`，不再直写。
+`EventFlow::Handled` 表示「停止冒泡」，只写视觉态的控件返回 `Pass`。
+
+迁移状态：`B0a–B8` 已完成。`Button` / `Checkbox` / `Switch` / `Link` / `Tag` / `Badge` /
+`Loading` / `TextField` / `InputNumber` / `Slider` / `Tabs` / `List` / `RadioGroup` /
+`Breadcrumb` / `Collapse` / `Steps` / `Pagination` / `Select` / `MenuItem` / `MenuBar` /
+`VirtualList` / `Tree` 都是「值句柄 + 隐藏实例」；markup 不再生成事件 / 命令转发。
 
 有业务状态、生命周期或子组件的才实现 `Component`（等价 Qt / Win32 自定义控件）。
 
@@ -267,13 +291,14 @@ impl Button {
 
 ```text
 UiEvent（输入事实，可冒泡、可处理）
-  命中/捕获/焦点 → 沿 DOM 祖先链投递 → Component::on → Pass / Handled
-  → 组件在事件里显式写 DOM（例如 Button 写 hover/pressed 样式）
+  命中/捕获/焦点 → 沿 DOM 视觉祖先链投递 → 控件 / Component::on → Pass / Handled
+  → 实例在事件里显式写 DOM（Button 写 hover/pressed 样式）
 
-RawCommand（业务事实，单跳）
+RawCommand（业务事实，沿逻辑树冒泡）
   原语/运行时确认 → Click / TextChanged / SliderChanged / Timer …
-  → CommandRouter 按 target: WidgetId 投递 → 组件按 key: Element 认领
-  → 需要父级介入时，子组件显式 cx.post_to_parent(cmd)
+  → CommandRouter 从 target 投递
+  → 未消费时沿 WidgetTree 逻辑父链上行；target 永远是 origin
+  → 业务组件按 key / 当前接收者认领
 ```
 
 节点级事件种类见 `UiEventKind`：`PointerEnter` / `PointerLeave` / `PointerDown` /
@@ -283,18 +308,18 @@ RawCommand（业务事实，单跳）
 `EventFlow::Handled` 只停止实例链的继续投递；原语行为在组件之前已经派发完，
 组件无法用 Handled 取消原语已产生的事实。
 
-```rust
-fn on(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow {
-    if event.target == self.button.root {
-        return self.button.on_event(event, cx);
-    }
-    EventFlow::Pass
-}
+命令冒泡：
 
+- `RawCommand::target` 保持最初落点，冒泡不调用 `with_target` 改写事实；
+- 当前接收者由路由游标表示，实例里用 `cx.widget_id()` 判断「是否轮到我」；
+- `Component::command` 返回 `true` 表示「到此为止」，不再继续冒泡；
+- `Ctx::post_to_parent` 仍是显式重定向；普通命令不需要再手工转给父级。
+
+```rust
 fn command(&mut self, cmd: &RawCommand, cx: &mut Ctx<'_>) -> bool {
     let RawCommand::Click { key: Some(key), .. } = cmd else { return false; };
     if *key != self.button.root { return false; }
-    cx.set_text(self.label, "已提交");
+    self.button.set_label(cx, "已提交");
     true
 }
 ```
@@ -355,14 +380,17 @@ Grid 与 Flex 共用同一棵 `FlexNode` 求解树和同一份 `write_back`：�
   → reserver.reserve() 得到真 WidgetId
   → 立刻 build（Ctx 换 owner）→ 得到 root: Element
   → dom.attach(parent, root)，返回 WidgetHandle（id 与 root 均可用）
-批末 flush：insert_reserved(id, WidgetSlot { widget, root, parent })
+批末 flush：removed → unmounts → mounts → tells
+  → insert_reserved(id, WidgetSlot { widget, root, children: [] })
+  → 在父 slot 的 children 追加 id
+  → 应用构造期 tell（此时目标已入表）
 ```
 
-- **卸载**：`Ctx::unmount` / `WidgetTree::unmount_recursive` 删 DOM 子树并回收实例；
-  后代实例按 DOM 子树里的 `owner` 收集，不依赖实例表的子列表。
+- **卸载**：`Ctx::unmount` / `WidgetTree::unmount_recursive` 按**逻辑子树**递归回收实例，
+  再删 DOM 子树；浮层归属按逻辑子树筛选，并迭代到不再发现新的 owner。
 - **结构删除有两个入口，必须都闭环**：`Dom::remove_subtree` 返回
   `Removed { nodes, owners }`，`Ctx::remove` / `Ctx::close_overlay` 把「随结构消失的
-  其它实例」（排除自己）移交批末清理。否则控件自己删节点会在实例表里留下悬挂根。
+  其它实例」（排除自己）移交批末清理。`Removed.owners` 只报告实例消失，不反向推导父子。
 
 ### 5.3 浮层
 
@@ -375,15 +403,16 @@ Grid 与 Flex 共用同一棵 `FlexNode` 求解树和同一份 `write_back`：�
 
 ### 5.4 主题与 DPI
 
-`set_theme` / 字体变化：对每个实例 DFS 调 `sync`（结构节点在 `markup` 层有自己的
-`Baseline` 重算）。`build` 里不存主题，`sync` 从 `cx.theme()` 取，杜绝缓存旧值。
-DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
+`set_theme` / 字体变化：按 `WidgetTree` 逻辑先序遍历，先对所有实例调 `sync`
+（结构节点在 `markup` 层有自己的 `Baseline` 重算），再统一应用宿主 / XML 发出的
+`tell`，最后重放 XML 样式与显隐。`build` 里不存主题，`sync` 从 `cx.theme()` 取，
+杜绝缓存旧值。DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
 
 ### 5.5 帧流水线
 
 ```text
-事件 → 命中/原语 → 命令路由（DOM 祖先冒泡）→ 组件写入 DOM（即时上报）
-    → 批末 flush 挂载/卸载 → tick → drain 失效 → 布局 → 渲染
+事件 → 命中/原语 → 命令路由（逻辑树冒泡）→ 组件写入 DOM（即时上报）
+    → 批末 flush 挂载/卸载/消息 → tick → drain 失效 → 布局 → 渲染
 ```
 
 没有「重建」阶段：失效在写入那一刻产生，帧末只 drain；静止帧是「无失效 + 无活跃 tick
@@ -453,13 +482,16 @@ DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
 
 ## 8. 已定决策
 
-1. **控件形态**：构造函数 + 句柄为主；只有有状态 / 生命周期的业务单元才实现 `Component`。
+1. **控件形态**：构造函数 + 值句柄为主；需要自动派发 / 同步的控件在句柄背后持有隐藏实例。
+   只有有状态 / 生命周期的业务单元才实现 `Component`。
 2. **事件交付**：命令 + `Element` 比较；不引入节点级闭包。
 3. **`Widget` 不导出**：用户面只有 `Component`，运行时契约藏在 `widget` 内部。
 4. **`sync` 保留**：主题 / 外部改动的唯一兜底。
 5. **句柄不透明**：业务面只出现 `Element`，`NodeId` 是 crate 内部类型。
 6. **无 `Mount` 类型**：`Ctx` 的参数/返回已全是 `Element`，再加一层只会多一个借用层。
 7. **原地替换**：不做兼容层；破坏性改动同步更新调用点、测试与文档。
+8. **视觉树与逻辑树分离**：视觉结构归 `Dom`，实例组合归 `WidgetTree`；两边各自只有一份，
+   `Node.owner` 只是绑定。`Widget` 不承担 measure / arrange / paint / hit。
 
 ---
 
@@ -467,7 +499,7 @@ DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
 
 **已具备**：
 
-- 全 retained 单路径；`Component` + `Ctx` + `Element`；实例表与 DOM 两棵树。
+- 全 retained 单路径；`Component` + `Ctx` + `Element`；`WidgetTree` 逻辑树 + `Dom` 视觉树。
 - 控件（命名对齐 TDesign）：`Text` / `Button` / `Column` / `Row` / `Center` / `Space` /
   `Divider` / `Tag` / `Progress` / `Checkbox` / `Switch` / `RadioGroup` / `Tabs` / `List` /
   `VirtualList` / `Tree` / `Select` / `MenuItem` / `MenuBar` / `Slider` / `Scroll` / `Message` /
@@ -489,6 +521,13 @@ DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
 - 损伤是单矩形并集：相距很远的两处同时变化会退化为一次较大的重画。
 - 布局脏边界内是整棵子树重建（`FlexNode` 不复用）。
 - 控件层仍有一部分同构样板（hover 状态机、行样式）。
+- 控件迁移：`Button` / `Checkbox` / `Switch` / `Link` / `Tag` / `Badge` / `Loading` /
+  `TextField` / `InputNumber` / `Slider` / `Tabs` / `List` / `RadioGroup` / `Breadcrumb` /
+  `Collapse` / `Steps` / `Pagination` / `Select` / `MenuItem` / `MenuBar` / `VirtualList` /
+  `Tree` / `Progress` / `Alert` / `Avatar` / `Statistic` / `Empty` / `Divider` / `Card` /
+  `Row` / `Column` / `Center` / `Space` / `Grid` / `Scroll` / `Text` / `Message`
+  已是 Widget 实例（自动事件 / 主题同步 / 属性消息）；
+  `B0a–B8` 已完成，markup 不再生成转发。
 
 ---
 
@@ -681,3 +720,89 @@ DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
   在 `Display::Grid` 分支分派，写回仍只有 `Node.layout` 一个几何真源；文本测量继续
   经 `MeasureProvider` 注入。`Grid` widget 只封装容器声明与子项跨度，不引入第二套
   布局状态。未实现命名区域 / subgrid / `minmax()` / `repeat()`，按 §4.5 契约执行。
+- 2026-12-01：**逻辑树与视觉树分工（B0a/B0b）**。`WidgetTree` 改为只存
+  `children`，删除 `WidgetSlot.parent`；主题同步、卸载级联、命令冒泡都改走逻辑树，
+  DOM 扫描只用于 `Removed.owners` 报告。`flush` 顺序固定为
+  `removed → unmounts → mounts → tells`；`tell` 只允许发给直接逻辑子实例。
+  命令冒泡保持 `RawCommand::target` 为 origin，路由游标单独表示接收者，避免
+  `Scroll` / `Timer` / `OverlayDismiss` 被父控件误认领。定时器绑定请求实例，
+  不再由顶层挂载者代收。结构写入的目标父节点限制为当前实例的逻辑子树。
+- 2026-12-01：**Button 迁移为隐藏 Widget 实例（B1）**。`Button` 只保留
+  `id + root`，视觉状态与内部标签节点移到 `ButtonWidget`；`set_label` /
+  `set_disabled` / `set_variant` / `set_active` 走 `Ctx::tell`。Button 的视觉事件
+  返回 `Pass`，宿主仍能观察同一事件。markup 对控件根的样式覆盖改发
+  `StyleMsg`，不再直写控件节点。
+- 2026-12-01：**B2 叶子控件迁移**。`Checkbox` / `Switch` 的勾选与开关状态改由宿主持有，
+  控件值句柄只提供 `set_checked` / `set_on`，`is_checked` / `is_on` / `toggle` 删除；
+  宿主点击后先改自己的状态，再发消息。`Link` 的悬停态、`Tag` / `Badge` 文本更新、
+  `Loading` 的相位与帧预约都移入实例；`Loading` 消费自己的 `Timer`，宿主不再 tick。
+  markup 对 `Checkbox` / `Switch` 的事件转发与 `sync` 分发删除，样式仍走 `StyleMsg`。
+- 2026-12-01：**B3 原语控件迁移**。`TextField` / `Slider` 的值仍在 DOM 原语状态里，
+  句柄提供 `value(cx)` 读回；写值、宽度、禁用、密码模式走 `tell`。
+  `InputNumber` 的数值状态移入 `InputNumberWidget`，对外 `value(cx)` 从输入框文本解析；
+  内部 `TextField` 通过 `mount_control` 成为逻辑子实例，`set_width` / `set_value` 由
+  父控件发消息。`InputNumber` 仍由宿主把 `Click` / `TextChanged` 翻译成 `step` / `commit`
+  （B4 复合控件再统一收口）。
+- 2026-12-01：**清理与架构守卫**。删除无调用的控件事件 / 主题转发样板；新增
+  `widget_contract_stays_logical` 守卫，禁止 `Widget` trait 出现
+  measure / arrange / paint / hit_test / layout 等视觉协议。所有公开控件与容器均已是
+  Widget 实例，markup 只做属性绑定、样式重放与动作映射。
+- 2026-12-01：**markup `<Scroll>` 统一到实例路径**。新增 `Scroll::build_auto`，宽高默认
+  `Auto`，由 XML 的 `width` / `height` / `grow` 通过 `StyleMsg` 覆盖；markup 不再手建
+  `NodeData::Scroll` 结构节点。`Baseline::Scroll` 在控件实例上跳过直写。
+- 2026-12-01：**Message 迁移**。Message 改为隐藏 Widget 实例：主树里只挂零尺寸隐藏根，
+  浮层由实例自己打开并持有；到期 `Timer` 由实例消费并关闭浮层，再
+  `notify_parent(MessageAction::Closed)`。宿主收到动作后用 `cx.unmount(message.handle())`
+  回收实例。`is_timer` / `close` 的手动轮询路径删除。
+- 2026-12-01：**Text 原语迁移**。`Text` 成为 Widget 实例，内容与字体移入实例，
+  `set_text` 走 `tell`。文本内容没有独立状态机，`Ctx::set_text` 对 `Kind::Text` 放宽为
+  逻辑子树校验：宿主仍可把 Text 句柄只存成 `root` 直接改写，控件 `sync` 不重写文本，
+  不会出现两份内容打架。
+- 2026-12-01：**容器迁移（Scroll）**。Scroll 成为 Widget 实例，宽高与主题样式归实例；
+  滚动偏移仍由 `ScrollState` 原语保存，`Scroll::offset(cx)` 读回；`Scroll` 命令按 target
+  由容器自己消费，不再冒泡给宿主。markup 的 `<Scroll>` 仍走结构节点路径（尺寸由 XML
+  属性决定），不强行实例化。
+- 2026-12-01：**容器迁移（Row / Column / Center / Space / Grid）**。共享
+  `ContainerWidget` 持有布局与视觉状态，链式 setter 改为 `ContainerDelta` 消息；
+  宿主仍通过 `child` / `child_element` 往 root 写结构。`Grid::configure` 是改造既有
+  节点的工具路径，不进入 WidgetTree，其余 `Grid` 实例仍自动同步。
+  结构写入放宽为“目标父节点在逻辑子树内”，`mount_any` / `insert_before` / `remove`
+  统一按逻辑子树校验，支持宿主在容器内挂载、重排、删除控件实例。
+- 2026-12-01：**容器迁移（Card）**。Card 成为 Widget 实例，标题与 body 归实例；
+  宿主仍可向 body 注入子树（父节点在逻辑子树内，结构规则允许）。`sync` 只重写
+  卡片与 body 自身样式，不改写注入子节点；markup 的 `content_parent` 继续指向 body。
+- 2026-12-01：**静态叶子控件迁移（Empty / Divider）**。空状态文案走 `tell`，
+  分隔线与空状态都补 `sync` / `StyleMsg`，主题切换自动更新。
+- 2026-12-01：**静态叶子控件迁移（Alert / Avatar / Statistic）**。语义色、首字符、
+  标签与数值文本移入各自实例；`set_text` / `set_value` 走 `tell`，`sync` 重写主题样式。
+- 2026-12-01：**静态叶子控件迁移（Progress）**。比例移入 `ProgressWidget`，
+  `set_value` 走 `tell`；值句柄保留 `fill_root`，`value(cx)` 从填充段 `flex_grow` 读回。
+  `Progress` 现在有主题同步与 `StyleMsg` 支持。
+- 2026-12-01：**B7 markup 转发清理**。删除 `Control::on_event` / `Control::on_command`，
+  宏生成的事件与命令转发全部移除：控件实例自动接收事件，命令沿逻辑树冒泡。
+  markup 只保留 `Control::sync`（结构基线与 XML 样式重放）与 `action_of`（业务动作映射）。
+- 2026-12-01：**B6 `Tree` 迁移**。按全部节点建固定行，展开/收起只改 `display` 与
+  DOM 顺序，不再删建行节点；行映射按节点 id 保存在句柄。展开、选中态移入实例，
+  点击箭头 / 行通过 `notify_parent(TreeAction::{Toggled,Selected})` 上报。
+  `visible_rows` / `arrow_node` / `row_node` / `row_id_at` / `arrow_id_at` 删除，
+  测试改读 DOM 可见性与 `row_of` / `arrow_of`。
+- 2026-12-01：**B6 `VirtualList` 迁移**。窗口、选中态移入实例；行池固定，值句柄只保留
+  池槽位与数据长度。滚动命令按 `RawCommand::Scroll.target == cx.widget_id()` 由列表自己
+  消费并重绑窗口；点击行时列表选中并通过 `notify_parent(VirtualListAction::Selected(index))`
+  上报逻辑下标。删除 `visible_range` / `selected` / `row_root` / `index_of`，测试改读
+  占位块高度、池槽位与 DOM 文本。
+- 2026-12-01：**B5 菜单迁移与向上动作通道**。新增 `Ctx::notify_parent` / `Widget::on_child_action` /
+  `Component::on_child_action`，flush 时按逻辑父链投递类型化动作，可继续向上冒泡。
+  `MenuItem` 用固定行池迁移，选项点击不再由宿主映射，控件直接 `notify_parent(Selected)`；
+  `MenuBar` 持有菜单子实例，收到子动作后关闭其它菜单并上报 `Selected { menu, item }`。
+  `MenuItemAction` / `MenuBarAction` 改为纯动作枚举，不再是同步返回。
+- 2026-12-01：**B5 `Select` 迁移**。选项行改为固定池：挂在控件持有的隐藏 holder 上，
+  打开时移入锚定浮层、关闭时先移回 holder 再销毁浮层，所以 `option_at` / `option_root`
+  在关闭状态仍可寻址。触发器点击与 `OverlayDismiss` 由控件自己消费；选项点击继续冒泡，
+  宿主用 `option_at(key)` 映射后调用 `select`。`value(cx)` / `selected(cx)` 从标签文本读回。
+- 2026-12-01：**B4 复合控件迁移**。`Tabs` / `List` / `RadioGroup` / `Breadcrumb` /
+  `Collapse` / `Steps` / `Pagination` 的选中态、悬停态移入实例，行/标记仍是普通节点；
+  值句柄只保留行句柄与 `index_of`。`Collapse` 自己消费标题点击；`is_expanded` 改为从
+  `Dom` 读内容显示态。宿主不再转发事件与主题。`Control::selected_index` 对已迁移控件
+  不再可用，测试改读宿主状态或 DOM 样式。`Pagination` 的 `page_root` / `index_of`
+  接受当前页参数；markup `Control` 保存视图级页缓存，仅服务无 `Ctx` 的动作映射。

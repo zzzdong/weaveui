@@ -611,9 +611,7 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
             let node = &action.node;
             quote! { actions.insert(built.node(#node), #row_action_ident::#variant); }
         });
-        let row_event_fields = row_idents.values();
         let row_sync_fields = row_idents.values();
-        let row_command_fields = row_idents.values();
         let root_field = &row_idents[&spec.root_id];
         let template_xml = &spec.template_xml;
 
@@ -705,30 +703,19 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
                     self.actions.get(&node).copied()
                 }
 
-                /// 行内控件自管的命令（行里放折叠面板时）。
                 fn on_command(
                     &mut self,
-                    command: &::weaveui::dom::RawCommand,
-                    cx: &mut ::weaveui::widget::Ctx<'_>,
+                    _command: &::weaveui::dom::RawCommand,
+                    _cx: &mut ::weaveui::widget::Ctx<'_>,
                 ) -> bool {
-                    #(
-                        if self.#row_command_fields.on_command(command, cx) {
-                            return true;
-                        }
-                    )*
                     false
                 }
 
                 fn on_event(
                     &mut self,
-                    event: &::weaveui::dom::UiEvent,
-                    cx: &mut ::weaveui::widget::Ctx<'_>,
+                    _event: &::weaveui::dom::UiEvent,
+                    _cx: &mut ::weaveui::widget::Ctx<'_>,
                 ) -> ::weaveui::dom::EventFlow {
-                    #(
-                        if self.#row_event_fields.on_event(event, cx) == ::weaveui::dom::EventFlow::Handled {
-                            return ::weaveui::dom::EventFlow::Handled;
-                        }
-                    )*
                     ::weaveui::dom::EventFlow::Pass
                 }
 
@@ -778,8 +765,6 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
         let inner_takes = inner_idents
             .iter()
             .map(|(id, field)| quote! { #field: built.take(#id) });
-        let inner_events = inner_idents.values();
-        let inner_commands = inner_idents.values();
         let inner_syncs = inner_idents.values();
 
         let applies = bindings.iter().map(apply_tokens);
@@ -924,14 +909,7 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
                     event: &::weaveui::dom::UiEvent,
                     cx: &mut ::weaveui::widget::Ctx<'_>,
                 ) -> ::weaveui::dom::EventFlow {
-                    if self.panel.on_event(event, cx) == ::weaveui::dom::EventFlow::Handled {
-                        return ::weaveui::dom::EventFlow::Handled;
-                    }
-                    #(
-                        if self.#inner_events.on_event(event, cx) == ::weaveui::dom::EventFlow::Handled {
-                            return ::weaveui::dom::EventFlow::Handled;
-                        }
-                    )*
+                    let _ = (event, cx);
                     ::weaveui::dom::EventFlow::Pass
                 }
 
@@ -940,11 +918,7 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
                     command: &::weaveui::dom::RawCommand,
                     cx: &mut ::weaveui::widget::Ctx<'_>,
                 ) -> bool {
-                    #(
-                        if self.#inner_commands.on_command(command, cx) {
-                            return true;
-                        }
-                    )*
+                    let _ = (command, cx);
                     false
                 }
 
@@ -1229,9 +1203,6 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
         }
     });
 
-    let event_fields = idents.values();
-    let command_fields = idents.values();
-    let dispatch_fields = idents.values();
     let dispatch_binders = binder_idents.iter().map(|binder| {
         quote! {
             for row in self.#binder.iter_mut() {
@@ -1256,15 +1227,6 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
             for row in self.#binder.iter_mut() {
                 if row.on_command(command, cx) {
                     return ::weaveui::markup::CommandFlow::Consumed;
-                }
-            }
-        }
-    });
-    let row_forward = binder_idents.iter().map(|binder| {
-        quote! {
-            for row in self.#binder.iter_mut() {
-                if row.on_event(event, cx) == ::weaveui::dom::EventFlow::Handled {
-                    return ::weaveui::dom::EventFlow::Handled;
                 }
             }
         }
@@ -1414,11 +1376,6 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
                 cx: &mut ::weaveui::widget::Ctx<'_>,
                 vm: &mut M,
             ) -> bool {
-                #(
-                    if self.#dispatch_fields.on_command(command, cx) {
-                        return true;
-                    }
-                )*
                 #(#dispatch_binders)*
                 #(#dispatch_dialogs)*
                 #dispatch_tail
@@ -1432,11 +1389,6 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
                 command: &::weaveui::dom::RawCommand,
                 cx: &mut ::weaveui::widget::Ctx<'_>,
             ) -> ::weaveui::markup::CommandFlow<#action_ident> {
-                #(
-                    if self.#command_fields.on_command(command, cx) {
-                        return ::weaveui::markup::CommandFlow::Consumed;
-                    }
-                )*
                 #(#command_binders)*
                 #(#dialog_commands)*
                 match self.action_of(command) {
@@ -1469,13 +1421,7 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
                 event: &::weaveui::dom::UiEvent,
                 cx: &mut ::weaveui::widget::Ctx<'_>,
             ) -> ::weaveui::dom::EventFlow {
-                #(
-                    if self.#event_fields.on_event(event, cx) == ::weaveui::dom::EventFlow::Handled {
-                        return ::weaveui::dom::EventFlow::Handled;
-                    }
-                )*
-                #(#row_forward)*
-                #(#dialog_events)*
+                let _ = (event, cx);
                 ::weaveui::dom::EventFlow::Pass
             }
 

@@ -187,11 +187,14 @@ fn control_managed_commands_do_not_go_through_the_trait() {
     runtime.pointer_up(x, y);
     frame(&mut runtime);
 
-    let app = runtime.component_mut::<App>(handle.id).unwrap();
-    assert_eq!(app.vm.last, "", "没走 trait");
-    assert_eq!(
-        app.view.as_ref().unwrap().panel.is_expanded(),
-        Some(true),
+    let content = {
+        let app = runtime.component_mut::<App>(handle.id).unwrap();
+        assert_eq!(app.vm.last, "", "没走 trait");
+        app.view.as_ref().unwrap().panel.content_parent()
+    };
+    assert_ne!(
+        runtime.store().get(content).unwrap().style().layout.display,
+        weaveui::dom::Display::None,
         "控件自己处理了"
     );
 }

@@ -1,15 +1,18 @@
 //! `button` 控件。
+//!
+//! 用户面是轻量值句柄；视觉状态机住在 `WidgetTree` 里的 `ButtonWidget`。
 
-use super::ctx::Ctx;
+use super::ctx::{Ctx, StyleMsg, Widget};
 use super::theme::{
     BgToken, BorderToken, ControlHeight, ControlTone, FontToken, PaddingLr, RadiusToken, Shade, SizeToken, TextToken,
 };
 use super::util::font_spec;
 use crate::dom::{
     AlignItems, Cursor, Element, EventFlow, FlexDirection, JustifyContent, LayoutStyle, Length, NodeData,
-    PointerButton, PointerEvents, Style, TextVerticalAnchor, UiEvent, UiEventKind, VisualStyle,
+    PointerButton, PointerEvents, Style, TextVerticalAnchor, UiEvent, UiEventKind, VisualStyle, WidgetId,
 };
 use crate::geom::{Color, Corners, Edges};
+use std::any::Any;
 use std::sync::Arc;
 
 /// 按钮外观；与 TDesign `variant` 对齐（当前控件固定 primary 语义色档）。
@@ -28,13 +31,27 @@ pub enum ButtonVariant {
     Icon,
 }
 
-/// 按钮句柄：视觉状态由控件自己响应节点事件后写入 DOM。
-#[derive(Debug, Clone)]
+/// 按钮值句柄：身份 + 根节点，不含视觉状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Button {
+    id: WidgetId,
     /// 根节点。
     pub root: Element,
-    /// 文本子节点。
-    pub label: Element,
+}
+
+/// 控制消息。
+enum ButtonMsg {
+    Label(Arc<str>),
+    Variant(ButtonVariant),
+    Disabled(bool),
+    Active(bool),
+}
+
+/// 实例表里的按钮状态机。
+pub(crate) struct ButtonWidget {
+    root: Element,
+    label: Element,
+    text: Arc<str>,
     disabled: bool,
     hovered: bool,
     pressed: bool,
@@ -43,31 +60,48 @@ pub struct Button {
 }
 
 impl Button {
-    /// 切到指定外观（保持禁用 / 悬停状态）。
-    pub fn set_variant(&mut self, cx: &mut Ctx<'_>, variant: ButtonVariant) {
-        self.variant = variant;
-        self.apply_style(cx);
+    /// 切到指定外观。
+    pub fn set_variant(&self, cx: &mut Ctx<'_>, variant: ButtonVariant) {
+        cx.tell(self.id, ButtonMsg::Variant(variant));
     }
 
     /// 切换按钮的激活态（用于工具栏开关）。
-    pub fn set_active(&mut self, cx: &mut Ctx<'_>, active: bool) {
-        if self.active == active {
-            return;
+    pub fn set_active(&self, cx: &mut Ctx<'_>, active: bool) {
+        cx.tell(self.id, ButtonMsg::Active(active));
+    }
+
+    /// 在父节点下建一个按钮。
+    pub fn build(cx: &mut Ctx<'_>, parent: Element, text: impl Into<Arc<str>>) -> Self {
+        let handle = cx.mount_control(parent, ButtonWidget::new(text.into()));
+        Self {
+            id: handle.id,
+            root: handle.root,
         }
-        self.active = active;
-        self.apply_style(cx);
     }
 
-    /// 当前激活态。
-    #[must_use]
-    pub const fn is_active(&self) -> bool {
-        self.active
+    /// 换文案。
+    pub fn set_label(&self, cx: &mut Ctx<'_>, text: impl Into<Arc<str>>) {
+        cx.tell(self.id, ButtonMsg::Label(text.into()));
     }
 
-    /// 当前外观。
-    #[must_use]
-    pub const fn variant(&self) -> ButtonVariant {
-        self.variant
+    /// 禁用（不参与命中、换成禁用色）。
+    pub fn set_disabled(&self, cx: &mut Ctx<'_>, disabled: bool) {
+        cx.tell(self.id, ButtonMsg::Disabled(disabled));
+    }
+}
+
+impl ButtonWidget {
+    fn new(text: Arc<str>) -> Self {
+        Self {
+            root: Element::default(),
+            label: Element::default(),
+            text,
+            disabled: false,
+            hovered: false,
+            pressed: false,
+            active: false,
+            variant: ButtonVariant::Base,
+        }
     }
 
     /// 用当前主题与视觉状态生成完整样式。
@@ -188,42 +222,51 @@ impl Button {
         Style { layout, visual }
     }
 
-    /// 在父节点下建一个按钮。
-    pub fn build(cx: &mut Ctx<'_>, parent: Element, text: impl Into<Arc<str>>) -> Self {
-        let root = cx.create_child(parent, NodeData::Div);
-        {
-            let parts = Self::style(cx, ButtonVariant::Base, false, false, false, false);
-            cx.set_layout(root, parts.layout);
-            cx.set_visual(root, parts.visual);
+    fn apply_style(&self, cx: &mut Ctx<'_>) {
+        let parts = Self::style(cx, self.variant, self.disabled, self.hovered, self.pressed, self.active);
+        cx.set_layout(self.root, parts.layout);
+        cx.set_visual(self.root, parts.visual);
+    }
+
+    fn set_disabled(&mut self, disabled: bool) {
+        if self.disabled == disabled {
+            return;
         }
+        self.disabled = disabled;
+        if disabled {
+            self.hovered = false;
+            self.pressed = false;
+        }
+    }
+}
+
+impl Widget for ButtonWidget {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        let parts = Self::style(cx, self.variant, self.disabled, self.hovered, self.pressed, self.active);
+        cx.set_layout(root, parts.layout);
+        cx.set_visual(root, parts.visual);
 
         let font = font_spec(cx.theme().font(FontToken::BodyMedium));
-        let label_layout = LayoutStyle::default();
         let mut label_visual = VisualStyle::default();
         label_visual.inherit_color = true;
         label_visual.text_vertical_anchor = TextVerticalAnchor::Cap;
         let label = cx.create_child(
             root,
             NodeData::Text {
-                content: text.into(),
+                content: Arc::clone(&self.text),
                 font,
             },
         );
-        cx.set_layout(label, label_layout);
-        cx.set_visual(label, label_visual.clone());
-        Self {
-            root,
-            label,
-            disabled: false,
-            hovered: false,
-            pressed: false,
-            active: false,
-            variant: ButtonVariant::Base,
-        }
+        cx.set_layout(label, LayoutStyle::default());
+        cx.set_visual(label, label_visual);
+
+        self.root = root;
+        self.label = label;
+        root
     }
 
-    /// 处理节点级指针事件；只认领自己的根节点。
-    pub fn on_event(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow {
+    fn on_event(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow {
         if event.target != self.root {
             return EventFlow::Pass;
         }
@@ -245,35 +288,43 @@ impl Button {
             _ => return EventFlow::Pass,
         }
         self.apply_style(cx);
-        EventFlow::Handled
+        // 视觉态不阻止宿主继续观察同一事件；Handled 只表示「到此为止」。
+        EventFlow::Pass
     }
 
-    /// 把当前视觉状态重新写回 DOM。
-    pub fn sync(&mut self, cx: &mut Ctx<'_>) {
+    fn sync(&mut self, cx: &mut Ctx<'_>) {
         self.apply_style(cx);
     }
 
-    fn apply_style(&self, cx: &mut Ctx<'_>) {
-        let parts = Self::style(cx, self.variant, self.disabled, self.hovered, self.pressed, self.active);
-        cx.set_layout(self.root, parts.layout);
-        cx.set_visual(self.root, parts.visual);
-    }
-
-    /// 换文案。
-    pub fn set_label(&mut self, cx: &mut Ctx<'_>, text: impl Into<Arc<str>>) {
-        cx.set_text(self.label, text);
-    }
-
-    /// 禁用（不参与命中、换成禁用色）。
-    pub fn set_disabled(&mut self, cx: &mut Ctx<'_>, disabled: bool) {
-        if self.disabled == disabled {
-            return;
+    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
+        if let Some(style) = msg.downcast_ref::<StyleMsg>() {
+            cx.set_layout(self.root, style.layout);
+            cx.set_visual(self.root, style.visual.clone());
+            return true;
         }
-        self.disabled = disabled;
-        if disabled {
-            self.hovered = false;
-            self.pressed = false;
+        let Some(msg) = msg.downcast_ref::<ButtonMsg>() else {
+            return false;
+        };
+        match msg {
+            ButtonMsg::Label(text) => {
+                self.text = Arc::clone(text);
+                cx.set_text(self.label, Arc::clone(text));
+            }
+            ButtonMsg::Variant(variant) => {
+                self.variant = *variant;
+                self.apply_style(cx);
+            }
+            ButtonMsg::Disabled(disabled) => {
+                self.set_disabled(*disabled);
+                self.apply_style(cx);
+            }
+            ButtonMsg::Active(active) => {
+                if self.active != *active {
+                    self.active = *active;
+                    self.apply_style(cx);
+                }
+            }
         }
-        self.apply_style(cx);
+        true
     }
 }

@@ -7,7 +7,7 @@
 
 use std::error::Error;
 
-use weaveui::dom::{Element, EventFlow, FlexDirection, FontSpec, Length, RawCommand, UiEvent};
+use weaveui::dom::{Element, FlexDirection, FontSpec, Length, RawCommand};
 use weaveui::geom::{Edges, Size};
 use weaveui::platform::{WindowOptions, run};
 use weaveui::runtime::Runtime;
@@ -40,21 +40,6 @@ impl Component for NestedCounter {
         self.button = Some(Button::build(cx, self.root, "内嵌 +1"));
         self.label = Text::build(cx, self.root, "0", FontSpec::default()).root;
         self.root
-    }
-
-    fn on(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow {
-        if let Some(button) = &mut self.button
-            && event.target == button.root
-        {
-            return button.on_event(event, cx);
-        }
-        EventFlow::Pass
-    }
-
-    fn sync(&mut self, cx: &mut Ctx<'_>) {
-        if let Some(button) = &mut self.button {
-            button.sync(cx);
-        }
     }
 
     fn command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> bool {
@@ -92,7 +77,9 @@ struct Demo {
     slider: Option<Slider>,
     progress: Option<Progress>,
     check: Option<Checkbox>,
+    checked: bool,
     switch: Option<Switch>,
+    switched: bool,
     loading: Option<Loading>,
     toast_button: Option<Button>,
     toast: Option<Message>,
@@ -144,8 +131,9 @@ impl Component for Demo {
         self.slider = Some(Slider::build(cx, root, 0.0, 100.0, 20.0));
         self.progress = Some(Progress::build(cx, root, 0.2));
 
-        self.check = Some(Checkbox::build(cx, root, "启用提示", true));
-        self.switch = Some(Switch::build(cx, root, false));
+        self.checked = true;
+        self.check = Some(Checkbox::build(cx, root, "启用提示", self.checked));
+        self.switch = Some(Switch::build(cx, root, self.switched));
         Tag::build(cx, root, "widget", ControlTone::Primary);
 
         self.loading = Some(Loading::build(cx, root, "加载中"));
@@ -154,95 +142,7 @@ impl Component for Demo {
         root
     }
 
-    fn on(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow {
-        if let Some(button) = &mut self.count_button
-            && event.target == button.root
-        {
-            return button.on_event(event, cx);
-        }
-        if let Some(button) = &mut self.toast_button
-            && event.target == button.root
-        {
-            return button.on_event(event, cx);
-        }
-        if let Some(tabs) = &mut self.tabs {
-            let flow = tabs.on_event(event, cx);
-            if flow == EventFlow::Handled {
-                return flow;
-            }
-        }
-        if let Some(number) = &mut self.number {
-            let flow = number.on_event(event, cx);
-            if flow == EventFlow::Handled {
-                return flow;
-            }
-        }
-        if let Some(select) = &mut self.select {
-            let flow = select.on_event(event, cx);
-            if flow == EventFlow::Handled {
-                return flow;
-            }
-        }
-        if let Some(menu) = &mut self.menu {
-            let flow = menu.on_event(event, cx);
-            if flow == EventFlow::Handled {
-                return flow;
-            }
-        }
-        if let Some(check) = &mut self.check {
-            let flow = check.on_event(event, cx);
-            if flow == EventFlow::Handled {
-                return flow;
-            }
-        }
-        if let Some(switch) = &mut self.switch {
-            let flow = switch.on_event(event, cx);
-            if flow == EventFlow::Handled {
-                return flow;
-            }
-        }
-        EventFlow::Pass
-    }
-
-    fn sync(&mut self, cx: &mut Ctx<'_>) {
-        if let Some(button) = &mut self.count_button {
-            button.sync(cx);
-        }
-        if let Some(button) = &mut self.toast_button {
-            button.sync(cx);
-        }
-        if let Some(tabs) = &mut self.tabs {
-            tabs.sync(cx);
-        }
-        if let Some(number) = &mut self.number {
-            number.sync(cx);
-        }
-        if let Some(select) = &mut self.select {
-            select.sync(cx);
-        }
-        if let Some(menu) = &mut self.menu {
-            menu.sync(cx);
-        }
-        if let Some(check) = &mut self.check {
-            check.sync(cx);
-        }
-        if let Some(switch) = &mut self.switch {
-            switch.sync(cx);
-        }
-    }
-
     fn command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> bool {
-        if let Some(menu) = &mut self.menu {
-            match menu.on_command(command, cx) {
-                MenuItemAction::Selected(index) => {
-                    let label = MENU_ITEMS.get(index).copied().unwrap_or("?");
-                    cx.set_text(self.menu_status, format!("菜单：{label}"));
-                    return true;
-                }
-                MenuItemAction::Ignored => {}
-                _ => return true,
-            }
-        }
         match command {
             RawCommand::Click { key: Some(key), .. } => {
                 if self.count_button.as_ref().is_some_and(|button| *key == button.root) {
@@ -252,7 +152,7 @@ impl Component for Demo {
                 }
                 if self.toast_button.as_ref().is_some_and(|button| *key == button.root) {
                     if let Some(old) = self.toast.take() {
-                        old.close(cx);
+                        cx.unmount(old.handle());
                     }
                     self.toast = Some(Message::show(cx, "已保存", 2.0));
                     return true;
@@ -276,29 +176,27 @@ impl Component for Demo {
                     }
                     return true;
                 }
-                if let Some(select) = &mut self.select {
-                    if select.is_trigger(*key) {
-                        select.toggle(cx);
-                        return true;
-                    }
-                    if let Some(index) = select.option_at(*key) {
-                        select.select(cx, index);
-                        if let Some(value) = select.value() {
-                            cx.set_text(self.select_status, format!("选择：{value}"));
-                        }
-                        return true;
-                    }
-                }
-                if let Some(check) = &mut self.check
-                    && *key == check.root
+                if let Some(select) = &self.select
+                    && let Some(index) = select.option_at(*key)
                 {
-                    check.toggle(cx);
+                    select.select(cx, index);
+                    if let Some(value) = OPTIONS.get(index) {
+                        cx.set_text(self.select_status, format!("选择：{value}"));
+                    }
                     return true;
                 }
-                if let Some(switch) = &mut self.switch
+                if let Some(check) = &self.check
+                    && *key == check.root
+                {
+                    self.checked = !self.checked;
+                    check.set_checked(cx, self.checked);
+                    return true;
+                }
+                if let Some(switch) = &self.switch
                     && *key == switch.root
                 {
-                    switch.toggle(cx);
+                    self.switched = !self.switched;
+                    switch.set_on(cx, self.switched);
                     return true;
                 }
                 false
@@ -327,20 +225,28 @@ impl Component for Demo {
                 }
                 false
             }
-            other if self.toast.as_ref().is_some_and(|toast| toast.is_timer(other)) => {
-                if let Some(toast) = self.toast.take() {
-                    toast.close(cx);
-                }
-                true
-            }
             _ => false,
         }
     }
 
-    fn tick(&mut self, dt: f64, cx: &mut Ctx<'_>) {
-        if let Some(loading) = &mut self.loading {
-            loading.tick(cx, dt);
+    fn on_child_action(
+        &mut self,
+        _from: weaveui::dom::WidgetId,
+        action: &mut dyn std::any::Any,
+        cx: &mut Ctx<'_>,
+    ) -> bool {
+        if action.downcast_ref::<weaveui::widget::MessageAction>().is_some() {
+            if let Some(toast) = self.toast.take() {
+                cx.unmount(toast.handle());
+            }
+            return true;
         }
+        let Some(MenuItemAction::Selected(index)) = action.downcast_ref::<MenuItemAction>() else {
+            return false;
+        };
+        let label = MENU_ITEMS.get(*index).copied().unwrap_or("?");
+        cx.set_text(self.menu_status, format!("菜单：{label}"));
+        true
     }
 }
 

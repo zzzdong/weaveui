@@ -6,7 +6,7 @@
 //! `Control` 自己记住两件事：**XML 的样式声明**（主题切换后要重放）与**显隐状态**
 //! （`<if>` 的 `test` 绑定写在这里，不能被 `sync` 抹掉）。
 
-use crate::dom::{Display, Element, EventFlow, RawCommand, Style, UiEvent};
+use crate::dom::{Display, Dom, Element, Style};
 use crate::widget::{
     Alert, Avatar, Badge, Breadcrumb, Button, Card, Checkbox, Collapse, Ctx, Empty, InputNumber, Link, List, Loading,
     Pagination, Progress, RadioGroup, Select, Slider, Statistic, Steps, Switch, Tabs, Tag, Text, TextField,
@@ -69,6 +69,8 @@ pub struct Control {
     visible: Option<bool>,
     /// 结构节点的主题基线。
     baseline: Baseline,
+    /// 分页器当前页的视图缓存（帮助 `index_of` / `page_root` 在无 `Ctx` 的上下文里工作）。
+    page: usize,
 }
 
 pub(crate) enum Inner {
@@ -107,7 +109,13 @@ impl Control {
             style,
             visible: None,
             baseline: Baseline::None,
+            page: 1,
         }
+    }
+
+    pub(crate) fn with_page(mut self, page: usize) -> Self {
+        self.page = page.max(1);
+        self
     }
 
     /// 结构节点（无控件对象，但有主题基线要重算）。
@@ -117,6 +125,7 @@ impl Control {
             style,
             visible: None,
             baseline,
+            page: 1,
         }
     }
 
@@ -185,7 +194,7 @@ impl Control {
             Inner::Avatar(avatar) => avatar.set_text(cx, value),
             Inner::Loading(loading) => loading.set_message(cx, Some(value)),
             Inner::Statistic(statistic) => statistic.set_value(cx, value),
-            Inner::Alert(alert) => cx.set_text(alert.message, value),
+            Inner::Alert(alert) => alert.set_text(cx, value),
             Inner::Link(_) => panic!("<Link> 不支持 text 绑定（文案只在构造期生效）"),
             other => panic!("{} 不支持 text 绑定", kind_of(other)),
         }
@@ -214,7 +223,10 @@ impl Control {
             Inner::Progress(progress) => progress.set_value(cx, value),
             Inner::InputNumber(number) => number.set_value(cx, value),
             Inner::Steps(steps) => steps.set_current(cx, index(value)),
-            Inner::Pagination(pagination) => pagination.set_page(cx, index(value).max(1)),
+            Inner::Pagination(pagination) => {
+                self.page = index(value).max(1);
+                pagination.set_page(cx, self.page);
+            }
             // `selected="{index}"`：把"该选第几个"也走同一条数值写入
             Inner::Tabs(tabs) => tabs.select(cx, index(value)),
             Inner::Select(select) => select.select(cx, index(value)),
@@ -259,40 +271,11 @@ impl Control {
         self.write_display(cx);
     }
 
-    /// 节点级事件转发：悬停 / 按下样式仍由控件自己实现。
-    pub fn on_event(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow {
-        match &mut self.inner {
-            Inner::Button(button) => button.on_event(event, cx),
-            Inner::Checkbox(checkbox) => checkbox.on_event(event, cx),
-            Inner::Switch(switch) => switch.on_event(event, cx),
-            Inner::TextField(field) => field.on_event(event, cx),
-            Inner::InputNumber(number) => number.on_event(event, cx),
-            Inner::Select(select) => select.on_event(event, cx),
-            Inner::Tabs(tabs) => tabs.on_event(event, cx),
-            Inner::List(list) => list.on_event(event, cx),
-            Inner::RadioGroup(group) => group.on_event(event, cx),
-            Inner::Pagination(pagination) => pagination.on_event(event, cx),
-            Inner::Breadcrumb(breadcrumb) => breadcrumb.on_event(event, cx),
-            Inner::Collapse(collapse) => collapse.on_event(event, cx),
-            _ => EventFlow::Pass,
-        }
-    }
-
-    /// 控件自管的命令（折叠面板的展开/收起）。
-    ///
-    /// 返回 `true` 表示控件已经处理，宿主不应再把它当成业务动作。
-    pub fn on_command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> bool {
-        match &mut self.inner {
-            Inner::Collapse(collapse) => collapse.on_command(command, cx),
-            _ => false,
-        }
-    }
-
     /// 折叠面板当前是否展开（其它控件返回 `None`）。
     #[must_use]
-    pub fn is_expanded(&self) -> Option<bool> {
+    pub fn is_expanded(&self, store: &Dom) -> Option<bool> {
         match &self.inner {
-            Inner::Collapse(collapse) => Some(collapse.is_expanded()),
+            Inner::Collapse(collapse) => Some(collapse.is_expanded(store)),
             _ => None,
         }
     }
@@ -302,22 +285,7 @@ impl Control {
     pub fn sync(&mut self, cx: &mut Ctx<'_>) {
         let node = self.node();
         build::rebase(cx, node, &self.baseline);
-        match &mut self.inner {
-            Inner::Button(button) => button.sync(cx),
-            Inner::Checkbox(checkbox) => checkbox.sync(cx),
-            Inner::Switch(switch) => switch.sync(cx),
-            Inner::TextField(field) => field.sync(cx),
-            Inner::InputNumber(number) => number.sync(cx),
-            Inner::Select(select) => select.sync(cx),
-            Inner::Tabs(tabs) => tabs.sync(cx),
-            Inner::List(list) => list.sync(cx),
-            Inner::RadioGroup(group) => group.sync(cx),
-            Inner::Collapse(collapse) => collapse.sync(cx),
-            Inner::Steps(steps) => steps.sync(cx),
-            Inner::Pagination(pagination) => pagination.sync(cx),
-            Inner::Breadcrumb(breadcrumb) => breadcrumb.sync(cx),
-            _ => {}
-        }
+        let _ = cx;
         style::apply(cx, node, self.style.as_slice());
         self.write_display(cx);
     }
@@ -330,7 +298,7 @@ impl Control {
             Inner::Select(select) => select.option_at(node),
             Inner::List(list) => list.index_of(node),
             Inner::RadioGroup(group) => group.index_of(node),
-            Inner::Pagination(pagination) => pagination.index_of(node),
+            Inner::Pagination(pagination) => pagination.index_of(node, self.page),
             _ => None,
         }
     }
@@ -339,12 +307,16 @@ impl Control {
     #[must_use]
     pub fn selected_index(&self) -> Option<usize> {
         match &self.inner {
-            Inner::Tabs(tabs) => Some(tabs.selected()),
-            Inner::Select(select) => select.selected(),
-            Inner::List(list) => list.selected(),
-            Inner::RadioGroup(group) => Some(group.selected()),
-            Inner::Steps(steps) => Some(steps.current()),
-            Inner::Pagination(pagination) => Some(pagination.page()),
+            Inner::Pagination(_) => Some(self.page),
+            _ => None,
+        }
+    }
+
+    /// 步骤条第 `index` 个标记节点。
+    #[must_use]
+    pub fn mark_root(&self, index: usize) -> Option<Element> {
+        match &self.inner {
+            Inner::Steps(steps) => steps.mark_root(index),
             _ => None,
         }
     }
@@ -357,7 +329,7 @@ impl Control {
             Inner::Select(select) => select.option_root(index),
             Inner::List(list) => list.row_root(index),
             Inner::RadioGroup(group) => group.row_root(index),
-            Inner::Pagination(pagination) => pagination.page_root(index),
+            Inner::Pagination(pagination) => pagination.page_root(index, self.page),
             _ => None,
         }
     }
@@ -379,6 +351,10 @@ impl Control {
             Inner::Select(select) => select.select(cx, index),
             Inner::RadioGroup(group) => group.select(cx, index),
             Inner::List(list) => list.select(cx, Some(index)),
+            Inner::Pagination(pagination) => {
+                self.page = index.max(1);
+                pagination.set_page(cx, self.page);
+            }
             other => panic!("{} 不支持选择", kind_of(other)),
         }
     }

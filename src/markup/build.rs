@@ -204,18 +204,10 @@ fn element(cx: &mut Ctx<'_>, parent: Element, el: Xml<'_, '_>, nodes: &mut HashM
             container_defaults(cx, center.root, "Center");
             Control::structural(center.root, attrs.clone(), Baseline::Center)
         }
-        // 不走 `Scroll::build`：它要求显式宽高（固定 200×120），而 XML 里的滚动容器
-        // 应当由 `width` / `height` / `grow` 属性决定尺寸，缺省是 Auto（跟随父容器）。
         "Scroll" => {
-            let node = cx.create_child(
-                parent,
-                NodeData::Scroll {
-                    axis: ScrollAxis::Vertical,
-                    scrollbar: scrollbar(cx.theme()),
-                },
-            );
-            container_defaults(cx, node, "Scroll");
-            Control::structural(node, attrs.clone(), Baseline::Scroll)
+            let scroll = crate::widget::Scroll::build_auto(cx, parent);
+            container_defaults(cx, scroll.root, "Scroll");
+            Control::structural(scroll.root, attrs.clone(), Baseline::Scroll)
         }
         "Text" => {
             let font = attr(&attrs, "font").map(str::to_owned);
@@ -274,7 +266,7 @@ fn element(cx: &mut Ctx<'_>, parent: Element, el: Xml<'_, '_>, nodes: &mut HashM
         }
         "TextField" => {
             let placeholder = attr(&attrs, "placeholder").and_then(plain).unwrap_or("");
-            let mut field = TextField::build(cx, parent, placeholder);
+            let field = TextField::build(cx, parent, placeholder);
             // 初值必须走原语写值：`NodeData::TextInput.initial` 只是种子，不产生失效。
             if let Some(value) = attr(&attrs, "value").and_then(plain) {
                 field.set_value(cx, value);
@@ -383,11 +375,10 @@ fn element(cx: &mut Ctx<'_>, parent: Element, el: Xml<'_, '_>, nodes: &mut HashM
         }
         "Pagination" => {
             let total = usize_attr(&attrs, "total").unwrap_or(1).max(1);
-            let mut pagination = Pagination::build(cx, parent, total);
-            if let Some(page) = usize_attr(&attrs, "page") {
-                pagination.set_page(cx, page.max(1));
-            }
-            Control::new(Inner::Pagination(pagination), attrs.clone())
+            let pagination = Pagination::build(cx, parent, total);
+            let page = usize_attr(&attrs, "page").unwrap_or(1).max(1);
+            pagination.set_page(cx, page);
+            Control::new(Inner::Pagination(pagination), attrs.clone()).with_page(page)
         }
         "Breadcrumb" => {
             let items = item_list(&attrs);
@@ -461,7 +452,7 @@ fn text_control(cx: &mut Ctx<'_>, parent: Element, el: Xml<'_, '_>, attrs: &[(St
 
 fn button_control(cx: &mut Ctx<'_>, parent: Element, el: Xml<'_, '_>, attrs: &[(String, String)]) -> Button {
     let label = inline_text(el, attrs);
-    let mut button = Button::build(cx, parent, label);
+    let button = Button::build(cx, parent, label);
     if let Some(variant) = attr(attrs, "variant") {
         button.set_variant(cx, button_variant(variant));
     }
@@ -509,10 +500,17 @@ pub(crate) fn container_defaults(cx: &mut Ctx<'_>, node: Element, tag: &str) {
         }
         _ => {}
     }
-    {
-        let parts = style;
-        cx.set_layout(node, parts.layout);
-        cx.set_visual(node, parts.visual);
+    if let Some(owner) = cx.owner_of(node).filter(|owner| *owner != cx.widget_id()) {
+        cx.tell(
+            owner,
+            crate::widget::StyleMsg {
+                layout: style.layout,
+                visual: style.visual,
+            },
+        );
+    } else {
+        cx.set_layout(node, style.layout);
+        cx.set_visual(node, style.visual);
     }
 }
 
@@ -696,6 +694,10 @@ fn scrollbar(theme: &UiTheme) -> ScrollbarDecl {
 /// 这是结构节点的「`sync` 基线」：它们没有 `Widget` 对象，主题切换只能由这里重写。
 /// 先基线、后 XML 重放（调用方负责顺序），保持「XML 覆盖值 > 主题默认值」。
 pub(crate) fn rebase(cx: &mut Ctx<'_>, node: Element, baseline: &Baseline) {
+    // 控件实例拥有的根节点由控件自己的 `sync` 重建基线；markup 只负责重放覆盖样式。
+    if cx.owner_of(node).is_some_and(|owner| owner != cx.widget_id()) {
+        return;
+    }
     match baseline {
         Baseline::None => {}
         Baseline::Div | Baseline::Column | Baseline::Row | Baseline::Grid | Baseline::Center => {

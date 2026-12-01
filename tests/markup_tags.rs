@@ -174,12 +174,16 @@ fn clicking_a_list_row_selects_it_in_the_control() {
     runtime.pointer_up(x, y);
     frame(&mut runtime);
 
-    let app = runtime.component_mut::<App>(handle.id).unwrap();
-    assert_eq!(app.picked, vec![2], "点击载荷是行下标");
-    assert_eq!(
-        app.view.as_ref().unwrap().list.selected_index(),
-        Some(2),
-        "宿主 choose 之后控件状态跟着变"
+    let (row0, row2) = {
+        let app = runtime.component_mut::<App>(handle.id).unwrap();
+        assert_eq!(app.picked, vec![2], "点击载荷是行下标");
+        let list = &app.view.as_ref().unwrap().list;
+        (list.row_node(0).unwrap(), list.row_node(2).unwrap())
+    };
+    assert_ne!(
+        runtime.store().get(row2).unwrap().style().visual.background,
+        runtime.store().get(row0).unwrap().style().visual.background,
+        "宿主 choose 之后选中行样式跟着变"
     );
 }
 
@@ -188,15 +192,23 @@ fn steps_and_pagination_bind_numbers() {
     let (mut runtime, handle) = mount();
     {
         let app = runtime.component_mut::<App>(handle.id).unwrap();
-        app.vm.set_step(2);
+        app.vm.set_step(1);
         app.vm.set_page(4);
     }
     frame(&mut runtime);
 
+    let (mark0, mark2) = {
+        let app = runtime.component_mut::<App>(handle.id).unwrap();
+        let steps = &app.view.as_ref().unwrap().steps;
+        (steps.mark_root(0).unwrap(), steps.mark_root(2).unwrap())
+    };
+    assert_ne!(
+        runtime.store().get(mark2).unwrap().style().visual.background,
+        runtime.store().get(mark0).unwrap().style().visual.background,
+        "当前步标记应与未完成步不同"
+    );
     let app = runtime.component_mut::<App>(handle.id).unwrap();
-    let view = app.view.as_ref().unwrap();
-    assert_eq!(view.steps.selected_index(), Some(2));
-    assert_eq!(view.pages.selected_index(), Some(4));
+    assert_eq!(app.view.as_ref().unwrap().pages.selected_index(), Some(4));
 }
 
 #[test]
@@ -223,18 +235,10 @@ fn collapse_toggles_itself_and_reports_consumed() {
         (view.panel.node(), view.panel.content_parent())
     };
     assert_eq!(
-        runtime
-            .component_mut::<App>(handle.id)
-            .unwrap()
-            .view
-            .as_ref()
-            .unwrap()
-            .panel
-            .is_expanded(),
-        Some(false),
+        runtime.store().get(body).unwrap().style().layout.display,
+        Display::None,
         "默认收起"
     );
-    assert_eq!(runtime.store().get(body).unwrap().style().layout.display, Display::None);
 
     // 点标题行（面板顶部）
     let bounds = runtime.store().get(panel).unwrap().layout().bounds();
@@ -245,14 +249,15 @@ fn collapse_toggles_itself_and_reports_consumed() {
     runtime.pointer_up(x, y);
     frame(&mut runtime);
 
-    let app = runtime.component_mut::<App>(handle.id).unwrap();
+    {
+        let app = runtime.component_mut::<App>(handle.id).unwrap();
+        assert!(app.picked.is_empty(), "不该被当成业务动作");
+    }
     assert_eq!(
-        app.view.as_ref().unwrap().panel.is_expanded(),
-        Some(true),
+        runtime.store().get(body).unwrap().style().layout.display,
+        Display::Flex,
         "控件自己处理了 Click，不需要 VM 动作"
     );
-    assert!(app.picked.is_empty(), "不该被当成业务动作");
-    assert_eq!(runtime.store().get(body).unwrap().style().layout.display, Display::Flex);
 }
 
 #[test]

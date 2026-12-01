@@ -6,6 +6,7 @@
 //! 所有节点参数与返回值都是 [`Element`]（不透明句柄）：业务代码拿不到 `Element`，
 //! 也就不会绕过 `Ctx` 去操作节点表。
 
+use std::any::Any;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -17,12 +18,14 @@ use crate::dom::{
 use super::arena::Reserver;
 use super::component::{Component, ComponentAdapter};
 use super::theme::UiTheme;
-use super::tree::{PendingMount, PendingUnmount};
+use super::tree::{PendingAction, PendingMount, PendingTell, PendingUnmount, TimerRequest};
 
-/// 命令与定时器的写入通道。
+/// 命令、定时器、控制消息与向上动作的写入通道。
 pub(crate) struct EffectSink<'a> {
     pub(crate) posted: &'a mut Vec<RawCommand>,
-    pub(crate) timers: &'a mut Vec<(f64, u64)>,
+    pub(crate) timers: &'a mut Vec<TimerRequest>,
+    pub(crate) tells: &'a mut Vec<PendingTell>,
+    pub(crate) actions: &'a mut Vec<PendingAction>,
 }
 
 /// 挂载 / 卸载请求与 id 发号器。
@@ -39,11 +42,15 @@ pub struct Ctx<'a> {
     dom: &'a mut Dom,
     owner: WidgetId,
     parent: Option<WidgetId>,
+    /// 结构写入允许的目标父节点 owner 集合（自己 + 逻辑后代）。
+    structure_owners: Vec<WidgetId>,
     /// 主题是共享只读句柄：控件在跨 `&mut self` 借用时用 [`Ctx::theme_shared`] 克隆，
     /// 不做整张 token 表的深拷贝。
     theme: Rc<UiTheme>,
     posted: &'a mut Vec<RawCommand>,
-    timers: &'a mut Vec<(f64, u64)>,
+    timers: &'a mut Vec<TimerRequest>,
+    tells: &'a mut Vec<PendingTell>,
+    actions: &'a mut Vec<PendingAction>,
     mounts: &'a mut Vec<PendingMount>,
     unmounts: &'a mut Vec<PendingUnmount>,
     removed: &'a mut Vec<WidgetId>,
@@ -55,6 +62,7 @@ impl<'a> Ctx<'a> {
         dom: &'a mut Dom,
         owner: WidgetId,
         parent: Option<WidgetId>,
+        structure_owners: Vec<WidgetId>,
         theme: Rc<UiTheme>,
         effects: EffectSink<'a>,
         mounts: MountSink<'a>,
@@ -63,9 +71,12 @@ impl<'a> Ctx<'a> {
             dom,
             owner,
             parent,
+            structure_owners,
             theme,
             posted: effects.posted,
             timers: effects.timers,
+            tells: effects.tells,
+            actions: effects.actions,
             mounts: mounts.mounts,
             unmounts: mounts.unmounts,
             removed: mounts.removed,
@@ -111,8 +122,18 @@ impl<'a> Ctx<'a> {
 
     /// 挂到父节点末尾。
     pub fn append(&mut self, parent: Element, child: Element) {
+        self.assert_structure_parent(parent);
         self.assert_owned(child);
         self.dom.attach(parent, child);
+    }
+
+    /// 结构写入只允许进入自己的逻辑子树（宿主可往 Card body 放节点）。
+    fn assert_structure_parent(&self, parent: Element) {
+        let owner = self.dom.owner_of(parent);
+        debug_assert!(
+            owner == Some(self.owner) || owner.is_some_and(|owner| self.structure_owners.contains(&owner)),
+            "Widget 只能往自己的逻辑子树里写结构"
+        );
     }
 
     /// 删除子树。
@@ -120,7 +141,7 @@ impl<'a> Ctx<'a> {
     /// 子树里可能挂着别的 Widget（`Ctx::mount` 的产物）：它们随结构一起消失，
     /// 实例身份交回批末清理。自己拥有的节点不在此列——重建自己的子节点不该卸载自己。
     pub fn remove(&mut self, node: Element) {
-        self.assert_owned(node);
+        self.assert_structure_parent(node);
         let removed = self.dom.remove_subtree(node);
         self.take_owners(removed.owners);
     }
@@ -145,7 +166,17 @@ impl<'a> Ctx<'a> {
 
     /// 写文本内容（只对 `Text` 节点生效）。
     pub fn set_text(&mut self, node: Element, text: impl Into<Arc<str>>) {
-        self.assert_owned(node);
+        // 文本内容没有独立状态机，宿主把 Text 句柄只存成 `root` 时允许直接改写；
+        // 控件自己的 `sync` 不会重写文本，因此不会出现两份内容打架。
+        let is_text = self
+            .dom
+            .get(node)
+            .is_some_and(|node| node.data().kind() == crate::dom::Kind::Text);
+        if is_text {
+            self.assert_structure_parent(node);
+        } else {
+            self.assert_owned(node);
+        }
         self.dom.set_text(node, text);
     }
 
@@ -165,11 +196,9 @@ impl<'a> Ctx<'a> {
     ///
     /// 已挂载的节点会被先摘再插，因此同一个方法兼顾插入、移动与列表重排。
     pub fn insert_before(&mut self, parent: Element, child: Element, before: Option<Element>) {
-        self.assert_owned(parent);
-        self.assert_owned(child);
-        if let Some(before) = before {
-            self.assert_owned(before);
-        }
+        self.assert_structure_parent(parent);
+        // 子节点可以是本实例创建的普通节点，也可以是已挂在本实例逻辑子树里的控件根；
+        // 只校验目标容器归属，避免把 reorder 误判成跨实例写入。
         self.dom.insert_before(parent, child, before);
     }
 
@@ -216,6 +245,23 @@ impl<'a> Ctx<'a> {
         self.posted.push(command);
     }
 
+    /// 向直接逻辑父实例上报一条类型化动作；批末统一投递。
+    pub(crate) fn notify_parent(&mut self, action: impl Any) {
+        self.actions.push(PendingAction {
+            from: self.owner,
+            action: Box::new(action),
+        });
+    }
+
+    /// 给直接逻辑子实例发一条控制消息；批末、目标入表后统一应用。
+    pub(crate) fn tell(&mut self, target: WidgetId, msg: impl Any) {
+        self.tells.push(PendingTell {
+            from: self.owner,
+            target,
+            msg: Box::new(msg),
+        });
+    }
+
     /// 把命令重定向给逻辑父 Widget；顶层 Widget 没有父，调用无效。
     pub fn post_to_parent(&mut self, command: RawCommand) {
         if let Some(parent) = self.parent {
@@ -231,22 +277,43 @@ impl<'a> Ctx<'a> {
     }
 
     /// 挂载任意运行时单元（框架内部：`Ctx::mount` 之外没有第二个入口）。
+    pub(crate) fn mount_control(&mut self, parent: Element, widget: impl Widget) -> WidgetHandle {
+        self.mount_any(parent, widget)
+    }
+
+    /// 挂载一个只持有浮层 / 定时器的实例；主树里只留一个零尺寸隐藏根。
+    pub(crate) fn mount_hidden(&mut self, widget: impl Widget) -> WidgetHandle {
+        let holder = self.create(crate::dom::NodeData::Div);
+        let mut layout = crate::dom::LayoutStyle::default();
+        layout.display = crate::dom::Display::None;
+        self.set_layout(holder, layout);
+        let root = self.dom.root();
+        self.dom.attach(root, holder);
+        self.mount_any(holder, widget)
+    }
+
+    /// 挂载任意运行时单元（框架内部：`Ctx::mount` 之外没有第二个入口）。
     pub(crate) fn mount_any(&mut self, parent: Element, mut widget: impl Widget) -> WidgetHandle {
-        self.assert_owned(parent);
+        self.assert_structure_parent(parent);
         let id = self.reserver.reserve();
         let mut posted = Vec::new();
         let mut timers = Vec::new();
         let mut mounts = Vec::new();
         let mut unmounts = Vec::new();
+        let mut tells = Vec::new();
+        let mut actions = Vec::new();
         let root = {
             let mut child = Ctx::new(
                 self.dom,
                 id,
                 Some(self.owner),
+                vec![id],
                 Rc::clone(&self.theme),
                 EffectSink {
                     posted: &mut posted,
                     timers: &mut timers,
+                    tells: &mut tells,
+                    actions: &mut actions,
                 },
                 MountSink {
                     mounts: &mut mounts,
@@ -258,8 +325,14 @@ impl<'a> Ctx<'a> {
             widget.build(&mut child)
         };
         self.dom.attach(parent, root);
+        // 子实例是本实例的逻辑后代：挂载后父级可以继续往它的容器里写结构。
+        if !self.structure_owners.contains(&id) {
+            self.structure_owners.push(id);
+        }
         self.posted.extend(posted);
         self.timers.extend(timers);
+        self.tells.extend(tells);
+        self.actions.extend(actions);
         self.unmounts.extend(unmounts);
         // 先登记自己，再登记 build 期间产生的孙辈：flush 时父实例先入表。
         self.mounts.push(PendingMount {
@@ -282,8 +355,14 @@ impl<'a> Ctx<'a> {
     }
 
     /// 请求 delay 秒后收到一条 RawCommand::Timer { tag }（同 tag 重复请求会覆盖到期时刻）。
+    ///
+    /// 到期命令始终回到请求它的实例，不会被外层挂载者接管。
     pub fn wake_in(&mut self, delay: f64, tag: u64) {
-        self.timers.push((delay.max(0.0), tag));
+        self.timers.push(TimerRequest {
+            target: self.owner,
+            delay: delay.max(0.0),
+            tag,
+        });
     }
 
     /// 开一层浮层：独立根（已归属当前 Widget），内容由调用方往 root 里建。
@@ -339,6 +418,16 @@ pub trait Widget: std::any::Any + 'static {
     /// 每帧推进（动画 / 轮询）。
     fn tick(&mut self, _dt: f64, _cx: &mut Ctx<'_>) {}
 
+    /// 解释一条控制消息；返回是否消费。业务组件保持默认拒绝。
+    fn apply_msg(&mut self, _msg: &mut dyn Any, _cx: &mut Ctx<'_>) -> bool {
+        false
+    }
+
+    /// 处理直接逻辑子实例上报的动作；返回是否消费。
+    fn on_child_action(&mut self, _from: WidgetId, _action: &mut dyn Any, _cx: &mut Ctx<'_>) -> bool {
+        false
+    }
+
     /// 这个节点能否作为拖动源；返回负载即可拖。
     fn drag_payload_at(&self, _node: Element) -> Option<crate::dom::DragPayload> {
         None
@@ -348,6 +437,13 @@ pub trait Widget: std::any::Any + 'static {
     fn accepts_drop_at(&self, _node: Element, _payload: &crate::dom::DragPayload) -> bool {
         false
     }
+}
+
+/// 宿主 / markup 对控件根节点的样式覆盖消息。
+#[derive(Debug, Clone)]
+pub(crate) struct StyleMsg {
+    pub(crate) layout: LayoutStyle,
+    pub(crate) visual: VisualStyle,
 }
 
 /// 子控件的句柄：id 用于命令寻址，root 用于插入 DOM。

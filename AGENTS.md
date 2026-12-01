@@ -50,10 +50,21 @@ geom / text / render / platform
 
 用户实现 `widget::Component`（`build` 一次 / `on` 路由事件 / `sync` 幂等 /
 `command` / `tick`），经 `Ctx` 直写 DOM；运行时内部契约是 `widget::Widget`（**不导出**），
-`ComponentAdapter` 把每个组件包成一个运行时单元——只有一套生命周期、一棵树。
-浮层用 `Ctx::open_overlay / close_overlay`，定时用 `Ctx::wake_in`。节点级 `UiEvent`
-沿 DOM 祖先链路由，按实例去重，`EventFlow::Handled` 停止冒泡；内置控件都在 `on_event`
-里显式写样式，DOM 不再保存 `InteractionState`，绘制层也不再解析状态覆盖。
+`ComponentAdapter` 把每个组件包成一个运行时单元——只有一套生命周期；视觉结构归
+`Dom`，逻辑实例树归 `WidgetTree`。浮层用 `Ctx::open_overlay / close_overlay`，
+定时用 `Ctx::wake_in`（绑定请求实例）。节点级 `UiEvent` 沿 DOM 视觉祖先链路由，
+按实例去重，`EventFlow::Handled` 停止冒泡；命令从 origin 沿逻辑树冒泡。
+内置控件在 `on_event` 里显式写样式，DOM 不再保存 `InteractionState`，绘制层也不再解析状态覆盖。
+已迁移为 Widget 实例的控件：`Button` / `Checkbox` / `Switch` / `Link` / `Tag` / `Badge` /
+`Loading` / `TextField` / `InputNumber` / `Slider` / `Tabs` / `List` / `RadioGroup` /
+`Breadcrumb` / `Collapse` / `Steps` / `Pagination` / `Select` / `MenuItem` / `MenuBar` /
+`VirtualList` / `Tree` / `Progress` / `Alert` / `Avatar` / `Statistic` / `Empty` / `Divider` /
+`Card` / `Row` / `Column` / `Center` / `Space` / `Grid` / `Scroll` / `Text` / `Message`
+（值句柄 + 隐藏实例），事件与主题同步自动派发。
+勾选 / 开关 / 选中状态由宿主持有并通过对应 setter 写入；文本与滑块值以 DOM 原语为
+唯一真相，经 `value(cx)` 读回；`InputNumber` 内部的 `TextField` 是逻辑子实例；
+`Loading` 自己 tick 与预约帧；`Collapse` 自己消费标题点击。
+其余控件按 `docs/CONTROL-AS-WIDGET.md` 继续迁移，迁移后宿主不再手动转发。
 挂载入口是 `Runtime::mount(component)`，返回 `WidgetHandle { id, root: Element }`；
 子组件用 `Ctx::mount(parent, component)` 内嵌，递归卸载、主题 `sync` 与事件路由都走
 `WidgetTree`（结构与归属的唯一真源仍是 DOM）；子级可用 `Ctx::post_to_parent` 显式通知父级，
@@ -108,7 +119,8 @@ cargo run --example xml_counter --features markup # XML 视图样例（需图形
 
 ## 关键不变量
 
-- **三条数据流**：事件（platform → `hit_scene` → 原语 `on_event` → `Effect` / `UiEvent` 祖先冒泡 → `Component::on`）、命令（`CommandRouter` → `Component::command` → `Ctx` 直写 DOM）、tick（活跃节点 → `Wake` → `frame_delay`）。无旁路。
+- **三条数据流**：事件（platform → `hit_scene` → 原语 `on_event` → `Effect` / `UiEvent` 视觉祖先冒泡 → 控件实例 / `Component::on`）、命令（`CommandRouter` 从 target 开始，未消费沿 `WidgetTree` 逻辑父链冒泡 → `Ctx` 直写 DOM）、tick（活跃节点 → `Wake` → `frame_delay`）。无旁路。
+- **向上动作**：子控件用 `Ctx::notify_parent(action)` 上报业务动作，父实例 `on_child_action` 可继续 `notify_parent`；`ComponentAdapter` 转发给 `Component::on_child_action`。不要把动作编码进 `RawCommand`。
 - **状态归属**：`InputState` / `ScrollState`（含惯性）/ `SliderState` / `shape` 随 `Node` 跨帧保留；`Component::build` 只跑一次，之后由 `sync` 幂等重写。焦点与悬停的“旧目标”由 Runtime 直接派发离开事件收尾。
 - **帧流水线**：事件 → 命令 → tick → 布局 → 渲染，顺序不可换。`Damage::take() == None` 时静止帧零开销。
 - **几何单一来源**：`layout.bounds()`；损伤矩形、命中、绘制都读它。`Node` 没有独立的 `bounds` 字段；`Layout.subtree` 只是供命中剪枝的派生包围盒。`scrollbar` / `slider` 的公式只在各自模块里写一遍。
@@ -153,6 +165,7 @@ markup 未支持 `Menu` / `Tree` / `Message` / `Image` 标签。
 ## 避坑清单
 
 - `Runtime::run_frame` 只做编排；交互策略归 `runtime/overlay.rs` 与原语行为，失效判定由改变状态的一方直接报告（原语 `Effect` 与 `dom::invalidate` 的 `Invalidations` 汇入同一 `Damage` / `layout_dirty`）。
+- **不要再写控件事件 / 主题转发**：`Button`、`TextField`、`Tabs`、`VirtualList` 等已迁移控件由框架自动派发；宿主只维护业务状态并调用 setter。markup 也不生成 `on_event` / `on_command` 转发。
 - `ctx.mount` 返回的是**预留** `WidgetId`（发号与入表解耦）：发号当场可得，入表在本批派发收尾（卸载 → 挂载 → 投递），因此同一批里不要用 `WidgetTree::component_mut` 读刚挂上的实例；卸载后 id 因代际提升而失效，用 `WidgetTree::contains` 判定。`WidgetId` 只能由 `widget::Arena` 发号，不要在外面构造。
 - 派发产物是**所有副作用通道的并集**（`CommandOutcome` 的 `commands` / `timers` / `mounts` / `unmounts`）：`handle_command` / `handle_event` / `sync_one` / `tick` 四处都要同步收口，新增通道必须同步，否则批末的挂载与投递会被静默丢弃。
 - `Ctx` 只能在派发期由 `WidgetTree` 构造（没有 `Default` / 公开构造函数）；向下驱动只有两条通道：`ctx.post(cmd)` 投给自己（下一轮路由），`ctx.post_to_parent(cmd)` 显式通知直接父级。子组件按 `ctx.mount` 内嵌，不要试图直接改别人的节点（`set_*` 有 owner 校验）。

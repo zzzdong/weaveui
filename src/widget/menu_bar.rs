@@ -1,136 +1,165 @@
 //! `menu_bar` 控件：横排菜单标题 + 各自的下拉浮层，互斥开合。
 
-use super::ctx::Ctx;
+use std::any::Any;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use super::ctx::{Ctx, StyleMsg, Widget};
+use super::menu_item::{MenuItem, MenuItemAction};
 use super::theme::{BgToken, BorderToken, ControlHeight, PaddingLr, RadiusToken, SizeToken, TextToken};
-use crate::dom::{Element, EventFlow, LayoutStyle, Length, NodeData, RawCommand, Style, UiEvent, VisualStyle};
+use crate::dom::{AlignItems, Element, FlexDirection, LayoutStyle, Length, NodeData, Style, VisualStyle, WidgetId};
 use crate::geom::{Corners, Edges, Size};
 
-use super::menu_item::{MenuItem, MenuItemAction};
-
-/// 菜单栏向宿主报告的语义结果。
+/// 菜单栏向宿主报告的动作。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuBarAction {
-    /// 与本控件无关。
-    Ignored,
-    /// 开合 / 关闭已由菜单栏处理（含打开一个时关掉另一个）。
-    Handled,
     /// 选中了第 `menu` 个标题下的第 `item` 项。
     Selected { menu: usize, item: usize },
 }
 
-/// 菜单栏：自身占满父容器宽度，标题按内容宽度靠左聚合。
+/// 菜单栏值句柄。
+#[derive(Debug, Clone)]
 pub struct MenuBar {
     /// 菜单栏根节点。
     pub root: Element,
-    menus: Vec<MenuItem>,
+    menus: Rc<RefCell<Vec<MenuItem>>>,
+}
+
+pub(crate) struct MenuBarWidget {
+    root: Element,
+    height: f64,
+    entries: Vec<(Arc<str>, Vec<Arc<str>>)>,
+    menus: Rc<RefCell<Vec<MenuItem>>>,
 }
 
 impl MenuBar {
-    /// 在父节点下建一个菜单栏；`height` 是整条的高度，标题按主题取较小高度。
+    /// 在父节点下建一个菜单栏；`height` 是整条高度。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, height: f64, entries: &[(&str, &[&str])]) -> Self {
+        let entries: Vec<(Arc<str>, Vec<Arc<str>>)> = entries
+            .iter()
+            .map(|(label, items)| (Arc::from(*label), items.iter().map(|item| Arc::from(*item)).collect()))
+            .collect();
+        let menus = Rc::new(RefCell::new(Vec::new()));
+        let handle = cx.mount_control(parent, MenuBarWidget::new(height, entries, Rc::clone(&menus)));
+        Self {
+            root: handle.root,
+            menus,
+        }
+    }
+
+    /// 第 `index` 个标题的根节点。
+    #[must_use]
+    pub fn title_root(&self, index: usize) -> Option<Element> {
+        self.menus.borrow().get(index).map(|menu| menu.root)
+    }
+
+    /// 第 `menu` 个标题下第 `item` 项的根节点。
+    #[must_use]
+    pub fn item_root(&self, menu: usize, item: usize) -> Option<Element> {
+        self.menus.borrow().get(menu)?.item_root(item)
+    }
+
+    /// 收起全部下拉。
+    pub fn close(&self, cx: &mut Ctx<'_>) {
+        for menu in self.menus.borrow().iter() {
+            menu.close(cx);
+        }
+    }
+}
+
+impl MenuBarWidget {
+    fn new(height: f64, entries: Vec<(Arc<str>, Vec<Arc<str>>)>, menus: Rc<RefCell<Vec<MenuItem>>>) -> Self {
+        Self {
+            root: Element::default(),
+            height,
+            entries,
+            menus,
+        }
+    }
+
+    fn close_others(&self, keep: usize, cx: &mut Ctx<'_>) {
+        for (index, menu) in self.menus.borrow().iter().enumerate() {
+            if index != keep {
+                menu.close(cx);
+            }
+        }
+    }
+}
+
+impl Widget for MenuBarWidget {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
         let theme = cx.theme_shared();
-        let root = cx.create_child(parent, NodeData::Div);
+        let root = cx.create(NodeData::Div);
         let mut bar_layout = LayoutStyle::default();
         let mut bar_visual = VisualStyle::default();
-        bar_layout.direction = crate::dom::FlexDirection::Row;
-        bar_layout.align_items = crate::dom::AlignItems::Center;
-        bar_layout.height = Length::px(height);
+        bar_layout.direction = FlexDirection::Row;
+        bar_layout.align_items = AlignItems::Center;
+        bar_layout.height = Length::px(self.height);
         bar_layout.padding = Edges::symmetric(0.0, theme.px(SizeToken::PaddingLr(PaddingLr::S)));
         bar_layout.gap = Size::new(2.0, 0.0);
         bar_layout.border = Edges::new(0.0, 0.0, 1.0, 0.0);
         bar_visual.background = theme.bg(BgToken::Container);
         bar_visual.border_color = theme.border(BorderToken::Level2);
         cx.set_layout(root, bar_layout);
-        cx.set_visual(root, bar_visual.clone());
+        cx.set_visual(root, bar_visual);
 
-        let title_height = theme.px(SizeToken::Comp(ControlHeight::S)).min(height - 4.0);
+        let title_height = theme.px(SizeToken::Comp(ControlHeight::S)).min(self.height - 4.0);
         let padding = theme.px(SizeToken::PaddingLr(PaddingLr::M));
         let text_color = theme.text(TextToken::Primary);
         let hover = theme.bg(BgToken::ContainerHover);
         let radius = theme.radius(RadiusToken::Default);
-        let mut menus = Vec::with_capacity(entries.len());
-        for (label, items) in entries {
-            let mut menu = MenuItem::build(cx, root, *label, items);
+        for (label, items) in &self.entries {
+            let item_refs: Vec<&str> = items.iter().map(|item| &**item).collect();
+            let menu = MenuItem::build(cx, root, Arc::clone(label), &item_refs);
             let mut trigger = Style::default();
-            trigger.layout.direction = crate::dom::FlexDirection::Row;
-            trigger.layout.align_items = crate::dom::AlignItems::Center;
+            trigger.layout.direction = FlexDirection::Row;
+            trigger.layout.align_items = AlignItems::Center;
             trigger.layout.height = Length::px(title_height);
             trigger.layout.padding = Edges::new(0.0, padding, 0.0, padding);
             trigger.visual.corner_radius = Corners::all(radius);
             trigger.visual.color = text_color;
             menu.set_trigger_style(cx, trigger, Some(hover));
-            menus.push(menu);
+            self.menus.borrow_mut().push(menu);
         }
-        Self { root, menus }
+        self.root = root;
+        root
     }
 
-    /// 第 `index` 个标题的根节点（锚定 / 测试用）。
-    #[must_use]
-    pub fn title_root(&self, index: usize) -> Option<Element> {
-        self.menus.get(index).map(|menu| menu.root)
-    }
-
-    /// 第 `menu` 个标题下第 `item` 项的根节点（锚定 / 测试用）。
-    #[must_use]
-    pub fn item_root(&self, menu: usize, item: usize) -> Option<Element> {
-        self.menus.get(menu)?.item_root(item)
-    }
-
-    /// 当前展开的标题下标。
-    #[must_use]
-    pub fn open_menu(&self) -> Option<usize> {
-        self.menus.iter().position(MenuItem::is_open)
-    }
-
-    /// 收起全部下拉。
-    pub fn close(&mut self, cx: &mut Ctx<'_>) {
-        for menu in &mut self.menus {
-            menu.close(cx);
-        }
-    }
-
-    /// 处理节点级事件（标题悬停与菜单项悬停）。
-    pub fn on_event(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow {
-        for menu in &mut self.menus {
-            if menu.on_event(event, cx) == EventFlow::Handled {
-                return EventFlow::Handled;
+    fn on_child_action(&mut self, from: WidgetId, action: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
+        let Some(action) = action.downcast_ref::<MenuItemAction>() else {
+            return false;
+        };
+        let index = self.menus.borrow().iter().position(|menu| menu.id == from);
+        let Some(index) = index else {
+            return false;
+        };
+        match action {
+            MenuItemAction::Toggled => {
+                self.close_others(index, cx);
+                true
+            }
+            MenuItemAction::Selected(item) => {
+                self.close_others(index, cx);
+                cx.notify_parent(MenuBarAction::Selected {
+                    menu: index,
+                    item: *item,
+                });
+                true
             }
         }
-        EventFlow::Pass
     }
 
-    /// 认领命令：一个标题打开时先关掉其它标题的下拉。
-    pub fn on_command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> MenuBarAction {
-        for (index, menu) in self.menus.iter_mut().enumerate() {
-            match menu.on_command(command, cx) {
-                MenuItemAction::Selected(item) => {
-                    self.close_others(index, cx);
-                    return MenuBarAction::Selected { menu: index, item };
-                }
-                MenuItemAction::Toggled | MenuItemAction::Dismissed => {
-                    if menu.is_open() {
-                        self.close_others(index, cx);
-                    }
-                    return MenuBarAction::Handled;
-                }
-                MenuItemAction::Ignored => {}
-            }
-        }
-        MenuBarAction::Ignored
+    fn sync(&mut self, cx: &mut Ctx<'_>) {
+        let _ = cx;
     }
 
-    /// 从当前主题重建标题与已展开菜单项的样式。
-    pub fn sync(&mut self, cx: &mut Ctx<'_>) {
-        for menu in &mut self.menus {
-            menu.sync(cx);
-        }
-    }
-
-    fn close_others(&mut self, keep: usize, cx: &mut Ctx<'_>) {
-        for (index, menu) in self.menus.iter_mut().enumerate() {
-            if index != keep {
-                menu.close(cx);
-            }
-        }
+    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
+        let Some(style) = msg.downcast_ref::<StyleMsg>() else {
+            return false;
+        };
+        cx.set_layout(self.root, style.layout);
+        cx.set_visual(self.root, style.visual.clone());
+        true
     }
 }

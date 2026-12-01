@@ -1,15 +1,15 @@
 //! 保留式 Component 的最小闭环：build 一次 → 点击改状态 → 直接改 DOM → 局部重绘。
 
 use weaveui::dom::{
-    DismissPolicy, Dom, Element, EventFlow, FontSpec, GridTrackSize, LayoutStyle, Length, NodeData, OverlaySpec,
-    Placement, PrimitiveState, RawCommand, Style, UiEvent, UiEventKind, VisualStyle, WidgetId,
+    DismissPolicy, Display, Dom, Element, EventFlow, FontSpec, GridTrackSize, LayoutStyle, Length, NodeData,
+    OverlaySpec, Placement, PrimitiveState, RawCommand, Style, UiEvent, UiEventKind, VisualStyle, WidgetId,
 };
 use weaveui::runtime::{NoHost, Runtime};
 use weaveui::widget::ControlTone;
 use weaveui::widget::{
     Button, Checkbox, Column, Component, Ctx, Divider, Grid, InputNumber, List, Loading, MenuBar, MenuBarAction,
-    MenuItem, MenuItemAction, Message, Progress, RadioGroup, Row, Scroll, Select, Slider, Switch, Tabs, TabsTheme, Tag,
-    Text, TextField, Tree, TreeNode, WidgetHandle,
+    MenuItem, MenuItemAction, Message, MessageAction, Progress, RadioGroup, Row, Scroll, Select, Slider, Switch, Tabs,
+    TabsTheme, Tag, Text, TextField, Tree, TreeNode, WidgetHandle,
 };
 
 #[derive(Default)]
@@ -88,6 +88,12 @@ fn input_value(store: &Dom, node: Element) -> Option<String> {
         PrimitiveState::TextInput(input) => Some(input.value()),
         _ => None,
     }
+}
+
+fn number_value(runtime: &Runtime, input: Element) -> f64 {
+    input_value(runtime.store(), input)
+        .and_then(|text| text.trim().parse().ok())
+        .expect("数字输入框文本可解析")
 }
 
 fn find_text(store: &Dom, root: Element) -> Option<String> {
@@ -176,7 +182,9 @@ impl Component for Toolbar {
 #[derive(Default)]
 struct Panel {
     progress: Option<Progress>,
+    progress_value: f64,
     check: Option<Checkbox>,
+    checked: bool,
     tag: Option<Tag>,
 }
 
@@ -194,8 +202,9 @@ impl Component for Panel {
 
         self.tag = Some(Tag::build(cx, root, "TDesign", ControlTone::Primary));
         Divider::build(cx, root);
-        self.progress = Some(Progress::build(cx, root, 0.25));
-        self.check = Some(Checkbox::build(cx, root, "启用", false));
+        self.progress_value = 0.25;
+        self.progress = Some(Progress::build(cx, root, self.progress_value));
+        self.check = Some(Checkbox::build(cx, root, "启用", self.checked));
         root
     }
 
@@ -203,14 +212,18 @@ impl Component for Panel {
         let RawCommand::Click { key: Some(key), .. } = command else {
             return false;
         };
-        let (Some(check), Some(progress)) = (&mut self.check, &mut self.progress) else {
+        let Some(check) = &self.check else {
             return false;
         };
         if *key != check.root {
             return false;
         }
-        check.toggle(cx);
-        progress.set_value(cx, if check.is_checked() { 0.75 } else { 0.25 });
+        self.checked = !self.checked;
+        check.set_checked(cx, self.checked);
+        if let Some(progress) = &self.progress {
+            self.progress_value = if self.checked { 0.75 } else { 0.25 };
+            progress.set_value(cx, self.progress_value);
+        }
         true
     }
 }
@@ -230,7 +243,9 @@ fn count_icons(store: &Dom, root: Element) -> usize {
 #[derive(Default)]
 struct Settings {
     switch: Option<Switch>,
+    switched: bool,
     radios: Option<RadioGroup>,
+    selected_radio: usize,
 }
 
 impl Component for Settings {
@@ -244,7 +259,7 @@ impl Component for Settings {
         layout.gap = weaveui::geom::Size::new(8.0, 8.0);
         cx.set_layout(root, layout);
         cx.set_visual(root, visual);
-        self.switch = Some(Switch::build(cx, root, false));
+        self.switch = Some(Switch::build(cx, root, self.switched));
         self.radios = Some(RadioGroup::build(cx, root, &["甲", "乙", "丙"], 0));
         root
     }
@@ -253,15 +268,17 @@ impl Component for Settings {
         let RawCommand::Click { key: Some(key), .. } = command else {
             return false;
         };
-        if let Some(switch) = &mut self.switch
+        if let Some(switch) = &self.switch
             && *key == switch.root
         {
-            switch.toggle(cx);
+            self.switched = !self.switched;
+            switch.set_on(cx, self.switched);
             return true;
         }
-        if let Some(radios) = &mut self.radios
+        if let Some(radios) = &self.radios
             && let Some(index) = radios.index_of(*key)
         {
+            self.selected_radio = index;
             radios.select(cx, index);
             return true;
         }
@@ -272,7 +289,9 @@ impl Component for Settings {
 #[derive(Default)]
 struct Nav {
     tabs: Option<Tabs>,
+    selected_tab: usize,
     list: Option<List>,
+    selected_list: Option<usize>,
 }
 
 impl Component for Nav {
@@ -295,15 +314,17 @@ impl Component for Nav {
         let RawCommand::Click { key: Some(key), .. } = command else {
             return false;
         };
-        if let Some(tabs) = &mut self.tabs
+        if let Some(tabs) = &self.tabs
             && let Some(index) = tabs.index_of(*key)
         {
+            self.selected_tab = index;
             tabs.select(cx, index);
             return true;
         }
-        if let Some(list) = &mut self.list
+        if let Some(list) = &self.list
             && let Some(index) = list.index_of(*key)
         {
+            self.selected_list = Some(index);
             list.select(cx, Some(index));
             return true;
         }
@@ -314,6 +335,8 @@ impl Component for Nav {
 #[derive(Default)]
 struct Explorer {
     tree: Option<Tree>,
+    expanded: std::collections::HashSet<u64>,
+    selected: Option<u64>,
 }
 
 impl Component for Explorer {
@@ -336,22 +359,25 @@ impl Component for Explorer {
         root
     }
 
-    fn command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> bool {
-        let RawCommand::Click { key: Some(key), .. } = command else {
-            return false;
-        };
-        let Some(tree) = &mut self.tree else {
-            return false;
-        };
-        if let Some(id) = tree.arrow_id_at(*key) {
-            tree.toggle(cx, id);
-            return true;
+    fn on_child_action(
+        &mut self,
+        _from: weaveui::dom::WidgetId,
+        action: &mut dyn std::any::Any,
+        _cx: &mut Ctx<'_>,
+    ) -> bool {
+        match action.downcast_ref::<weaveui::widget::TreeAction>() {
+            Some(weaveui::widget::TreeAction::Toggled(id)) => {
+                if !self.expanded.remove(id) {
+                    self.expanded.insert(*id);
+                }
+                true
+            }
+            Some(weaveui::widget::TreeAction::Selected(id)) => {
+                self.selected = Some(*id);
+                true
+            }
+            None => false,
         }
-        if let Some(id) = tree.row_id_at(*key) {
-            tree.select(cx, Some(id));
-            return true;
-        }
-        false
     }
 }
 
@@ -619,16 +645,7 @@ fn input_number_steps_and_clamps() {
     assert_eq!(input_value(runtime.store(), input).as_deref(), Some("5"));
 
     click_node(&mut runtime, &mut host, inc);
-    assert_eq!(
-        runtime
-            .component_mut::<Quantity>(id)
-            .unwrap()
-            .number
-            .as_ref()
-            .unwrap()
-            .value(),
-        6.0
-    );
+    assert_eq!(number_value(&runtime, input), 6.0);
     assert_eq!(
         input_value(runtime.store(), input).as_deref(),
         Some("6"),
@@ -637,31 +654,13 @@ fn input_number_steps_and_clamps() {
 
     click_node(&mut runtime, &mut host, dec);
     click_node(&mut runtime, &mut host, dec);
-    assert_eq!(
-        runtime
-            .component_mut::<Quantity>(id)
-            .unwrap()
-            .number
-            .as_ref()
-            .unwrap()
-            .value(),
-        4.0
-    );
+    assert_eq!(number_value(&runtime, input), 4.0);
 
     // 连点到底：夹在上限。
     for _ in 0..10 {
         click_node(&mut runtime, &mut host, inc);
     }
-    assert_eq!(
-        runtime
-            .component_mut::<Quantity>(id)
-            .unwrap()
-            .number
-            .as_ref()
-            .unwrap()
-            .value(),
-        10.0
-    );
+    assert_eq!(number_value(&runtime, input), 10.0);
     assert_eq!(input_value(runtime.store(), input).as_deref(), Some("10"));
 }
 
@@ -680,12 +679,6 @@ impl Component for Spinner {
         cx.set_visual(root, visual);
         self.loading = Some(Loading::build(cx, root, "加载中"));
         root
-    }
-
-    fn tick(&mut self, dt: f64, cx: &mut Ctx<'_>) {
-        if let Some(loading) = &mut self.loading {
-            loading.tick(cx, dt);
-        }
     }
 
     fn command(&mut self, _command: &RawCommand, _cx: &mut Ctx<'_>) -> bool {
@@ -741,18 +734,27 @@ impl Component for Toaster {
             && *key == self.button
         {
             if let Some(old) = self.message.take() {
-                old.close(cx);
+                cx.unmount(old.handle());
             }
             self.message = Some(Message::show(cx, "已保存", 1.0));
             return true;
         }
-        if self.message.as_ref().is_some_and(|message| message.is_timer(command)) {
-            if let Some(message) = self.message.take() {
-                message.close(cx);
-            }
-            return true;
-        }
         false
+    }
+
+    fn on_child_action(
+        &mut self,
+        _from: weaveui::dom::WidgetId,
+        action: &mut dyn std::any::Any,
+        cx: &mut Ctx<'_>,
+    ) -> bool {
+        if action.downcast_ref::<MessageAction>().is_none() {
+            return false;
+        }
+        if let Some(message) = self.message.take() {
+            cx.unmount(message.handle());
+        }
+        true
     }
 }
 
@@ -852,6 +854,7 @@ fn slider_drags_the_primitive_and_reports_the_value() {
 #[derive(Default)]
 struct Picker {
     select: Option<Select>,
+    selected: Option<usize>,
 }
 
 impl Component for Picker {
@@ -863,32 +866,24 @@ impl Component for Picker {
         layout.padding = weaveui::geom::Edges::all(10.0);
         cx.set_layout(root, layout);
         cx.set_visual(root, visual);
-        self.select = Some(Select::build(cx, root, &["甲", "乙", "丙"], Some(0)));
+        self.selected = Some(0);
+        self.select = Some(Select::build(cx, root, &["甲", "乙", "丙"], self.selected));
         root
     }
 
     fn command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> bool {
-        let Some(select) = &mut self.select else {
+        let Some(select) = &self.select else {
             return false;
         };
-        match command {
-            RawCommand::Click { key: Some(key), .. } => {
-                if select.is_trigger(*key) {
-                    select.toggle(cx);
-                    return true;
-                }
-                if let Some(index) = select.option_at(*key) {
-                    select.select(cx, index);
-                    return true;
-                }
-                false
-            }
-            RawCommand::OverlayDismiss { key, .. } if select.overlay_key() == Some(*key) => {
-                select.close(cx);
-                true
-            }
-            _ => false,
-        }
+        let RawCommand::Click { key: Some(key), .. } = command else {
+            return false;
+        };
+        let Some(index) = select.option_at(*key) else {
+            return false;
+        };
+        self.selected = Some(index);
+        select.select(cx, index);
+        true
     }
 }
 
@@ -900,15 +895,16 @@ fn select_drops_down_and_commits_a_value() {
     runtime.run_frame(&mut host, 0.016);
 
     assert!(runtime.store().overlays().is_empty());
+    let trigger = runtime
+        .component_mut::<Picker>(id)
+        .unwrap()
+        .select
+        .as_ref()
+        .expect("选择器存在")
+        .root;
     assert_eq!(
-        runtime
-            .component_mut::<Picker>(id)
-            .unwrap()
-            .select
-            .as_ref()
-            .unwrap()
-            .value(),
-        Some("甲")
+        find_text(runtime.store(), runtime.store().children(trigger)[0]),
+        Some("甲".into())
     );
 
     // 点触发器：锚定浮层展开，三项都是真实行节点。
@@ -981,10 +977,18 @@ fn select_drops_down_and_commits_a_value() {
     runtime.pointer_up(center.x, center.y);
     runtime.run_frame(&mut host, 0.016);
 
-    let select = runtime.component_mut::<Picker>(id).unwrap().select.as_ref().unwrap();
-    assert_eq!(select.value(), Some("乙"));
-    assert_eq!(select.selected(), Some(1));
-    assert!(!select.is_open());
+    assert_eq!(runtime.component_mut::<Picker>(id).unwrap().selected, Some(1));
+    let trigger = runtime
+        .component_mut::<Picker>(id)
+        .unwrap()
+        .select
+        .as_ref()
+        .expect("选择器存在")
+        .root;
+    assert_eq!(
+        find_text(runtime.store(), runtime.store().children(trigger)[0]),
+        Some("乙".into())
+    );
     assert!(runtime.store().overlays().is_empty());
     assert!(runtime.store().get(menu_root).is_none());
 
@@ -1012,9 +1016,18 @@ fn select_drops_down_and_commits_a_value() {
     runtime.pointer_up(5.0, 5.0);
     runtime.run_frame(&mut host, 0.016);
 
-    let select = runtime.component_mut::<Picker>(id).unwrap().select.as_ref().unwrap();
-    assert!(!select.is_open());
-    assert_eq!(select.value(), Some("乙"), "外部点击只收起");
+    assert!(runtime.store().overlays().is_empty());
+    let trigger = runtime
+        .component_mut::<Picker>(id)
+        .unwrap()
+        .select
+        .as_ref()
+        .expect("选择器存在")
+        .root;
+    assert_eq!(
+        find_text(runtime.store(), runtime.store().children(trigger)[0]),
+        Some("乙".into())
+    );
 }
 
 #[derive(Default)]
@@ -1112,44 +1125,50 @@ fn tree_expands_collapses_and_selects() {
     let mut host = NoHost::default();
     runtime.run_frame(&mut host, 0.016);
 
-    assert_eq!(
+    let root = runtime
+        .component_mut::<Explorer>(id)
+        .unwrap()
+        .tree
+        .as_ref()
+        .unwrap()
+        .root;
+    let visible = |runtime: &Runtime| {
         runtime
-            .component_mut::<Explorer>(id)
-            .unwrap()
-            .tree
-            .as_ref()
-            .unwrap()
-            .visible_rows(),
-        2
-    );
+            .store()
+            .children(root)
+            .iter()
+            .filter(|node| runtime.store().get(**node).unwrap().style().layout.display != Display::None)
+            .count()
+    };
+    assert_eq!(visible(&runtime), 2);
 
-    // 点 A 的展开箭头：插入 A1 / A2 两行。
     let arrow = runtime
         .component_mut::<Explorer>(id)
         .unwrap()
         .tree
         .as_ref()
         .unwrap()
-        .arrow_node(0)
+        .arrow_of(1)
         .expect("分支有箭头");
     let center = runtime.store().get(arrow).expect("箭头存在").layout().bounds().center();
     runtime.pointer_down(center.x, center.y);
     runtime.pointer_up(center.x, center.y);
     runtime.run_frame(&mut host, 0.016);
 
-    let tree = runtime.component_mut::<Explorer>(id).unwrap().tree.as_ref().unwrap();
-    assert_eq!(tree.visible_rows(), 4, "展开后多出两个子行");
-    assert!(tree.is_expanded(1));
-    let child = tree.row_node(1).expect("第一子行存在");
+    let child = {
+        let tree = runtime.component_mut::<Explorer>(id).unwrap().tree.as_ref().unwrap();
+        tree.row_of(2).expect("第一子行存在")
+    };
+    assert_eq!(visible(&runtime), 4, "展开后多出两个子行");
+    assert!(runtime.component_mut::<Explorer>(id).unwrap().expanded.contains(&1));
 
     // 点子行：只选中，不改变展开态。
     let center = runtime.store().get(child).expect("子行存在").layout().bounds().center();
     runtime.pointer_down(center.x, center.y);
     runtime.pointer_up(center.x, center.y);
     runtime.run_frame(&mut host, 0.016);
-    let tree = runtime.component_mut::<Explorer>(id).unwrap().tree.as_ref().unwrap();
-    assert_eq!(tree.selected(), Some(2));
-    assert_eq!(tree.visible_rows(), 4);
+    assert_eq!(runtime.component_mut::<Explorer>(id).unwrap().selected, Some(2));
+    assert_eq!(visible(&runtime), 4);
 
     // 再点箭头：收起后回到两行。
     let arrow = runtime
@@ -1158,22 +1177,13 @@ fn tree_expands_collapses_and_selects() {
         .tree
         .as_ref()
         .unwrap()
-        .arrow_node(0)
+        .arrow_of(1)
         .expect("分支有箭头");
     let center = runtime.store().get(arrow).expect("箭头存在").layout().bounds().center();
     runtime.pointer_down(center.x, center.y);
     runtime.pointer_up(center.x, center.y);
     runtime.run_frame(&mut host, 0.016);
-    assert_eq!(
-        runtime
-            .component_mut::<Explorer>(id)
-            .unwrap()
-            .tree
-            .as_ref()
-            .unwrap()
-            .visible_rows(),
-        2
-    );
+    assert_eq!(visible(&runtime), 2);
 }
 
 #[test]
@@ -1198,10 +1208,7 @@ fn tabs_and_list_select_the_clicked_row() {
     runtime.pointer_up(center.x, center.y);
     runtime.run_frame(&mut host, 0.016);
 
-    let tabs = runtime.component_mut::<Nav>(id).unwrap().tabs.as_ref().unwrap();
-    assert_eq!(tabs.selected(), 2);
-    assert!(tabs.is_selected(2));
-    assert!(!tabs.is_selected(0));
+    assert_eq!(runtime.component_mut::<Nav>(id).unwrap().selected_tab, 2);
 
     // 点列表第 2 行。
     let row = runtime
@@ -1217,9 +1224,7 @@ fn tabs_and_list_select_the_clicked_row() {
     runtime.pointer_up(center.x, center.y);
     runtime.run_frame(&mut host, 0.016);
 
-    let list = runtime.component_mut::<Nav>(id).unwrap().list.as_ref().unwrap();
-    assert_eq!(list.selected(), Some(1));
-    assert!(list.is_selected(1));
+    assert_eq!(runtime.component_mut::<Nav>(id).unwrap().selected_list, Some(1));
 }
 
 #[test]
@@ -1239,17 +1244,8 @@ fn switch_and_radio_group_follow_clicks() {
         )
     };
 
-    assert!(!runtime.component_mut::<Settings>(id).unwrap().switch.unwrap().is_on());
-    assert_eq!(
-        runtime
-            .component_mut::<Settings>(id)
-            .unwrap()
-            .radios
-            .as_ref()
-            .unwrap()
-            .selected(),
-        0
-    );
+    assert!(!runtime.component_mut::<Settings>(id).unwrap().switched);
+    assert_eq!(runtime.component_mut::<Settings>(id).unwrap().selected_radio, 0);
 
     // 开关：点一次开、再点一次关。
     for expected in [true, false] {
@@ -1263,10 +1259,7 @@ fn switch_and_radio_group_follow_clicks() {
         runtime.pointer_down(center.x, center.y);
         runtime.pointer_up(center.x, center.y);
         runtime.run_frame(&mut host, 0.016);
-        assert_eq!(
-            runtime.component_mut::<Settings>(id).unwrap().switch.unwrap().is_on(),
-            expected
-        );
+        assert_eq!(runtime.component_mut::<Settings>(id).unwrap().switched, expected);
     }
 
     // 单选项组：点第 2 行只切选中项，圆点跟着搬。
@@ -1276,10 +1269,7 @@ fn switch_and_radio_group_follow_clicks() {
     runtime.pointer_up(center.x, center.y);
     runtime.run_frame(&mut host, 0.016);
 
-    let radios = runtime.component_mut::<Settings>(id).unwrap().radios.as_ref().unwrap();
-    assert_eq!(radios.selected(), 1);
-    assert!(radios.is_selected(1));
-    assert!(!radios.is_selected(0));
+    assert_eq!(runtime.component_mut::<Settings>(id).unwrap().selected_radio, 1);
 }
 
 #[test]
@@ -1310,8 +1300,8 @@ fn progress_and_checkbox_react_to_a_click() {
     runtime.run_frame(&mut host, 0.016);
 
     let panel = runtime.component_mut::<Panel>(id).expect("实例存在");
-    assert!(panel.check.expect("复选框").is_checked());
-    assert!((panel.progress.expect("进度条").value() - 0.75).abs() < 1e-9);
+    assert!(panel.checked);
+    assert!((panel.progress_value - 0.75).abs() < 1e-9);
     assert_eq!(count_icons(runtime.store(), root), 1, "勾选后插入勾号");
 
     let center = runtime
@@ -1324,14 +1314,7 @@ fn progress_and_checkbox_react_to_a_click() {
     runtime.pointer_down(center.x, center.y);
     runtime.pointer_up(center.x, center.y);
     runtime.run_frame(&mut host, 0.016);
-    assert!(
-        !runtime
-            .component_mut::<Panel>(id)
-            .expect("实例存在")
-            .check
-            .expect("复选框")
-            .is_checked()
-    );
+    assert!(!runtime.component_mut::<Panel>(id).expect("实例存在").checked);
     assert_eq!(count_icons(runtime.store(), root), 0, "反选移除勾号");
 }
 
@@ -1545,7 +1528,7 @@ fn nested_widgets_mount_beneath_parent_and_notify_parent() {
         runtime.ui_mut().widget_chain(grandchild.id),
         vec![grandchild.id, child.id, host.id]
     );
-    assert_eq!(runtime.ui_mut().len(), 3);
+    assert_eq!(runtime.ui_mut().len(), 4, "宿主 + 子 + 孙 + 按钮控件实例");
 
     let button = runtime
         .component_mut::<NestedChild>(child.id)
@@ -1601,7 +1584,7 @@ fn removing_a_node_that_carries_a_widget_cleans_the_instance() {
     let (child, grandchild, slot, _) = nested_handles(&mut runtime, host.id);
     let mut no_host = NoHost::default();
     runtime.run_frame(&mut no_host, 0.016);
-    assert_eq!(runtime.ui_mut().len(), 3);
+    assert_eq!(runtime.ui_mut().len(), 4, "宿主 + 子 + 孙 + 按钮控件实例");
 
     runtime
         .component_mut::<NestedHost>(host.id)
@@ -1636,12 +1619,7 @@ impl Component for EventButtonHost {
         self.root
     }
 
-    fn on(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow {
-        if let Some(button) = &mut self.button
-            && event.target == button.root
-        {
-            return button.on_event(event, cx);
-        }
+    fn on(&mut self, event: &UiEvent, _cx: &mut Ctx<'_>) -> EventFlow {
         if matches!(event.kind, UiEventKind::PointerEnter { .. }) {
             self.other_enters += 1;
         }
@@ -1690,8 +1668,8 @@ fn routed_pointer_events_drive_button_style() {
             .component_mut::<EventButtonHost>(host.id)
             .expect("宿主存在")
             .other_enters,
-        0,
-        "按钮处理过的事件不再 ascent 到宿主的其它分支"
+        1,
+        "按钮写视觉态后仍把事件放行给宿主"
     );
 
     runtime.pointer_down(center.x, center.y);
@@ -1706,6 +1684,164 @@ fn routed_pointer_events_drive_button_style() {
     runtime.pointer_move(190.0, 70.0);
     runtime.run_frame(&mut no_host, 0.016);
     assert_eq!(background(&runtime), base, "PointerLeave 应回到默认样式");
+}
+
+#[derive(Default)]
+struct ButtonMessageHost {
+    root: Element,
+    button: Option<Button>,
+    clicks: usize,
+}
+
+impl Component for ButtonMessageHost {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        self.root = cx.create(NodeData::Div);
+        let layout = LayoutStyle {
+            width: Length::px(200.0),
+            height: Length::px(80.0),
+            ..LayoutStyle::default()
+        };
+        cx.set_layout(self.root, layout);
+        self.button = Some(Button::build(cx, self.root, "初始"));
+        self.root
+    }
+
+    fn command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> bool {
+        let RawCommand::Click { key: Some(key), .. } = command else {
+            return false;
+        };
+        let Some(button) = self.button else {
+            return false;
+        };
+        if *key != button.root {
+            return false;
+        }
+        self.clicks += 1;
+        button.set_label(cx, "已保存");
+        true
+    }
+}
+
+#[test]
+fn button_click_bubbles_to_host_and_label_message_applies() {
+    let mut runtime = Runtime::new(240, 120);
+    let host = runtime.mount(ButtonMessageHost::default());
+    let mut no_host = NoHost::default();
+    runtime.run_frame(&mut no_host, 0.016);
+
+    let button_root = runtime
+        .component_mut::<ButtonMessageHost>(host.id)
+        .expect("宿主存在")
+        .button
+        .expect("按钮存在")
+        .root;
+    let center = runtime
+        .store()
+        .get(button_root)
+        .expect("按钮节点存在")
+        .layout()
+        .bounds()
+        .center();
+    runtime.pointer_down(center.x, center.y);
+    runtime.pointer_up(center.x, center.y);
+    runtime.run_frame(&mut no_host, 0.016);
+
+    let host_state = runtime.component_mut::<ButtonMessageHost>(host.id).expect("宿主存在");
+    assert_eq!(host_state.clicks, 1, "Click 应沿逻辑树冒泡到宿主");
+    let label = runtime.store().children(button_root)[0];
+    let text = match runtime.store().get(label).expect("标签节点存在").data() {
+        NodeData::Text { content, .. } => content.clone(),
+        other => panic!("按钮标签应为文本，实际是 {other:?}"),
+    };
+    assert_eq!(&*text, "已保存", "set_label 应在批末应用到控件实例");
+}
+
+#[test]
+fn button_theme_sync_is_automatic() {
+    let mut runtime = Runtime::new(240, 120);
+    let host = runtime.mount(ButtonMessageHost::default());
+    let mut no_host = NoHost::default();
+    runtime.run_frame(&mut no_host, 0.016);
+    let button_root = runtime
+        .component_mut::<ButtonMessageHost>(host.id)
+        .expect("宿主存在")
+        .button
+        .expect("按钮存在")
+        .root;
+    let light = runtime
+        .store()
+        .get(button_root)
+        .expect("按钮节点存在")
+        .style()
+        .visual
+        .background;
+    runtime.ui_mut().set_theme(weaveui::widget::UiTheme::dark());
+    runtime.run_frame(&mut no_host, 0.016);
+    let dark = runtime
+        .store()
+        .get(button_root)
+        .expect("按钮节点存在")
+        .style()
+        .visual
+        .background;
+    assert_ne!(light, dark, "宿主 sync 为空时，Button 实例仍应随主题重写样式");
+}
+
+#[derive(Default)]
+struct TimerChild {
+    fired: bool,
+}
+
+impl Component for TimerChild {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        cx.wake_in(0.0, 7);
+        root
+    }
+
+    fn command(&mut self, command: &RawCommand, _cx: &mut Ctx<'_>) -> bool {
+        let RawCommand::Timer { tag, .. } = command else {
+            return false;
+        };
+        if *tag != 7 {
+            return false;
+        }
+        self.fired = true;
+        true
+    }
+}
+
+#[derive(Default)]
+struct TimerHost {
+    root: Element,
+    child: Option<WidgetHandle>,
+}
+
+impl Component for TimerHost {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        self.root = cx.create(NodeData::Div);
+        self.child = Some(cx.mount(self.root, TimerChild::default()));
+        self.root
+    }
+}
+
+#[test]
+fn nested_widget_timer_returns_to_the_requesting_instance() {
+    let mut runtime = Runtime::new(120, 80);
+    let host = runtime.mount(TimerHost::default());
+    let child = runtime
+        .component_mut::<TimerHost>(host.id)
+        .expect("宿主存在")
+        .child
+        .expect("子实例存在");
+    let mut no_host = NoHost::default();
+    for _ in 0..3 {
+        runtime.run_frame(&mut no_host, 0.016);
+    }
+    assert!(
+        runtime.component_mut::<TimerChild>(child.id).expect("子实例存在").fired,
+        "子实例 build 期登记的定时器应回到子实例"
+    );
 }
 
 #[derive(Default)]
@@ -1810,45 +1946,11 @@ impl Component for MigratedControlsHost {
         if matches!(event.kind, UiEventKind::PointerEnter { .. }) {
             self.seen_enters.push(event.target);
         }
-        macro_rules! forward {
-            ($ctrl:ident) => {
-                if let Some(ctrl) = &mut self.$ctrl
-                    && ctrl.on_event(event, cx) == EventFlow::Handled
-                {
-                    return EventFlow::Handled;
-                }
-            };
-        }
-        forward!(field);
-        forward!(switch);
-        forward!(tabs);
-        forward!(checkbox);
-        forward!(radios);
-        forward!(list);
-        forward!(tree);
-        forward!(select);
-        forward!(number);
+        let _ = cx;
         EventFlow::Pass
     }
 
-    fn sync(&mut self, cx: &mut Ctx<'_>) {
-        macro_rules! sync_one {
-            ($ctrl:ident) => {
-                if let Some(ctrl) = &mut self.$ctrl {
-                    ctrl.sync(cx);
-                }
-            };
-        }
-        sync_one!(field);
-        sync_one!(switch);
-        sync_one!(tabs);
-        sync_one!(checkbox);
-        sync_one!(radios);
-        sync_one!(list);
-        sync_one!(tree);
-        sync_one!(select);
-        sync_one!(number);
-    }
+    fn sync(&mut self, _cx: &mut Ctx<'_>) {}
 }
 
 #[test]
@@ -1907,7 +2009,7 @@ fn migrated_controls_write_hover_styles_from_events() {
             ),
             (
                 "Tree",
-                widget.tree.as_ref().expect("树存在").row_node(0).expect("首行存在"),
+                widget.tree.as_ref().expect("树存在").row_of(1).expect("首行存在"),
                 |style| style.visual.background,
             ),
             ("Select", widget.select.as_ref().expect("下拉存在").root, |style| {
@@ -2074,36 +2176,27 @@ impl Component for PopupMenuItemHost {
         root
     }
 
-    fn on(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow {
-        self.menu
-            .as_mut()
-            .map_or(EventFlow::Pass, |menu| menu.on_event(event, cx))
-    }
-
-    fn sync(&mut self, cx: &mut Ctx<'_>) {
-        if let Some(menu) = &mut self.menu {
-            menu.sync(cx);
-        }
-    }
-
     fn command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> bool {
         if let RawCommand::ContextClick { x, y, .. } = command
-            && let Some(menu) = &mut self.menu
+            && let Some(menu) = &self.menu
         {
             menu.open_at(cx, *x, *y);
             return true;
         }
-        let Some(menu) = &mut self.menu else {
+        false
+    }
+
+    fn on_child_action(
+        &mut self,
+        _from: weaveui::dom::WidgetId,
+        action: &mut dyn std::any::Any,
+        _cx: &mut Ctx<'_>,
+    ) -> bool {
+        let Some(MenuItemAction::Selected(index)) = action.downcast_ref::<MenuItemAction>() else {
             return false;
         };
-        match menu.on_command(command, cx) {
-            MenuItemAction::Selected(index) => {
-                self.picked = Some(index);
-                true
-            }
-            MenuItemAction::Ignored => false,
-            _ => true,
-        }
+        self.picked = Some(*index);
+        true
     }
 }
 
@@ -2134,15 +2227,6 @@ fn popup_menu_opens_selects_and_dismisses() {
     runtime.pointer_down(center.x, center.y);
     runtime.pointer_up(center.x, center.y);
     runtime.run_frame(&mut no_host, 0.016);
-    assert!(
-        runtime
-            .component_mut::<PopupMenuItemHost>(id)
-            .unwrap()
-            .menu
-            .as_ref()
-            .unwrap()
-            .is_open()
-    );
     assert_eq!(runtime.store().overlays().len(), 1);
     assert!(matches!(
         runtime.store().overlays()[0].spec.placement,
@@ -2177,15 +2261,6 @@ fn popup_menu_opens_selects_and_dismisses() {
     runtime.pointer_up(center.x, center.y);
     runtime.run_frame(&mut no_host, 0.016);
     assert_eq!(runtime.component_mut::<PopupMenuItemHost>(id).unwrap().picked, Some(1));
-    assert!(
-        !runtime
-            .component_mut::<PopupMenuItemHost>(id)
-            .unwrap()
-            .menu
-            .as_ref()
-            .unwrap()
-            .is_open()
-    );
     assert!(runtime.store().overlays().is_empty());
 
     // 右键：在指针位置打开菜单（Placement::At）。
@@ -2202,15 +2277,6 @@ fn popup_menu_opens_selects_and_dismisses() {
     runtime.pointer_down(4.0, 232.0);
     runtime.pointer_up(4.0, 232.0);
     runtime.run_frame(&mut no_host, 0.016);
-    assert!(
-        !runtime
-            .component_mut::<PopupMenuItemHost>(id)
-            .unwrap()
-            .menu
-            .as_ref()
-            .unwrap()
-            .is_open()
-    );
     assert!(runtime.store().overlays().is_empty());
     assert_eq!(runtime.component_mut::<PopupMenuItemHost>(id).unwrap().picked, Some(1));
 }
@@ -2350,19 +2416,17 @@ impl Component for MenuBarHost {
         root
     }
 
-    fn on(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow {
-        self.bar.as_mut().map_or(EventFlow::Pass, |bar| bar.on_event(event, cx))
-    }
-
-    fn command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> bool {
-        match self.bar.as_mut().expect("菜单栏存在").on_command(command, cx) {
-            MenuBarAction::Selected { menu, item } => {
-                self.picked = Some((menu, item));
-                true
-            }
-            MenuBarAction::Handled => true,
-            MenuBarAction::Ignored => false,
-        }
+    fn on_child_action(
+        &mut self,
+        _from: weaveui::dom::WidgetId,
+        action: &mut dyn std::any::Any,
+        _cx: &mut Ctx<'_>,
+    ) -> bool {
+        let Some(MenuBarAction::Selected { menu, item }) = action.downcast_ref::<MenuBarAction>() else {
+            return false;
+        };
+        self.picked = Some((*menu, *item));
+        true
     }
 }
 
@@ -2408,16 +2472,6 @@ fn menu_bar_groups_titles_left_and_opens_one_menu_at_a_time() {
     runtime.pointer_up(center.x, center.y);
     runtime.run_frame(&mut host, 0.016);
     assert_eq!(runtime.store().overlays().len(), 1, "打开一个标题应关掉另一个");
-    assert_eq!(
-        runtime
-            .component_mut::<MenuBarHost>(id)
-            .expect("宿主存在")
-            .bar
-            .as_ref()
-            .expect("菜单栏存在")
-            .open_menu(),
-        Some(1)
-    );
 
     let item = runtime
         .component_mut::<MenuBarHost>(id)
@@ -2475,13 +2529,14 @@ impl Component for ReversedNumber {
 fn input_number_accepts_a_reversed_range_without_panicking() {
     let mut runtime = Runtime::new(200, 200);
     let id = runtime.mount(ReversedNumber::default()).id;
-    let number = runtime
+    let input = runtime
         .component_mut::<ReversedNumber>(id)
         .unwrap()
         .number
         .as_ref()
-        .unwrap();
-    assert_eq!(number.value(), 10.0, "反向量程按升序夹取");
+        .unwrap()
+        .input_root();
+    assert_eq!(number_value(&runtime, input), 10.0, "反向量程按升序夹取");
 }
 
 #[derive(Default)]
@@ -2505,10 +2560,12 @@ impl Component for GapRow {
             width: Length::px(20.0),
             ..LayoutStyle::default()
         };
-        self.a = Button::build(cx, root, "A").root;
-        self.b = Button::build(cx, root, "B").root;
+        self.a = cx.div_in(root);
+        self.b = cx.div_in(root);
         cx.set_layout(self.a, item);
         cx.set_layout(self.b, item);
+        Button::build(cx, self.a, "A");
+        Button::build(cx, self.b, "B");
         root
     }
 }
@@ -2618,7 +2675,7 @@ fn select_probe_png() {
                 layout.height = Length::px(120.0);
                 layout.padding = weaveui::geom::Edges::all(20.0);
             });
-            let mut select = Select::build(cx, root, &["Alpha option", "Beta option"], Some(0));
+            let select = Select::build(cx, root, &["Alpha option", "Beta option"], Some(0));
             select.open(cx);
             root
         }
@@ -2645,11 +2702,7 @@ impl Component for SizedPicker {
         root
     }
 
-    fn sync(&mut self, cx: &mut Ctx<'_>) {
-        if let Some(select) = &mut self.select {
-            select.sync(cx);
-        }
-    }
+    fn sync(&mut self, _cx: &mut Ctx<'_>) {}
 }
 
 #[test]

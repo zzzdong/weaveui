@@ -34,6 +34,16 @@ pub trait Component: std::any::Any + 'static {
     /// 每帧推进（动画 / 轮询）。
     fn tick(&mut self, _dt: f64, _cx: &mut Ctx<'_>) {}
 
+    /// 处理直接子控件上报的类型化动作；返回是否消费。
+    fn on_child_action(
+        &mut self,
+        _from: crate::dom::WidgetId,
+        _action: &mut dyn std::any::Any,
+        _cx: &mut Ctx<'_>,
+    ) -> bool {
+        false
+    }
+
     /// 这个节点能否作为拖动源；返回负载即可拖。
     fn drag_payload(&self, _el: Element) -> Option<DragPayload> {
         None
@@ -80,6 +90,15 @@ impl<T: Component> Widget for ComponentAdapter<T> {
 
     fn tick(&mut self, dt: f64, cx: &mut Ctx<'_>) {
         self.component.tick(dt, cx);
+    }
+
+    fn on_child_action(
+        &mut self,
+        from: crate::dom::WidgetId,
+        action: &mut dyn std::any::Any,
+        cx: &mut Ctx<'_>,
+    ) -> bool {
+        self.component.on_child_action(from, action, cx)
     }
 
     fn drag_payload_at(&self, node: Element) -> Option<DragPayload> {

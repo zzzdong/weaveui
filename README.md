@@ -35,7 +35,8 @@ geom / layout / text / render / scene / platform
 没有 `ViewTree`、没有 `Reconciler`、没有 key 派生：`Element` 就是节点句柄（内部是带代际
 的 `NodeId`），组件在 `build` 里建一次结构，之后在命令 / tick 里直接改节点。
 运行时只认内部契约 `Widget`，框架用 `ComponentAdapter` 把每个 `Component` 包成
-`Widget`——只有一套生命周期、一棵树。
+`Widget`——只有一套生命周期；视觉结构归 `Dom`，逻辑实例树归 `WidgetTree`，
+两者各自只有一份真源。
 
 ## 最小用法
 
@@ -93,10 +94,14 @@ fn main() {
 `cx.mount(parent, component)` 内嵌到自己的节点下；子实例由父级生命周期托管，
 可用 `cx.post_to_parent(cmd)` 显式通知父级，`cx.unmount(handle)` 在批末卸载。
 
-节点级输入事件（`UiEvent`：进入/离开、按下/抬起、移动、滚轮、焦点等）沿 DOM 祖先链
-路由到 `Component::on`，`target` 是不透明的 `Element`，返回 `EventFlow::Handled` 可停止冒泡。
-内置控件都在事件里显式写回 hover/pressed/focused 样式；DOM 不再保存交互状态，绘制层也
-不再做状态联动。
+节点级输入事件（`UiEvent`：进入/离开、按下/抬起、移动、滚轮、焦点等）沿 DOM 视觉祖先链
+路由到控件实例或 `Component::on`，`target` 是不透明的 `Element`，返回
+`EventFlow::Handled` 可停止冒泡。内置控件自己写 hover/pressed/focused 样式，宿主不需要
+再手动转发；DOM 不保存交互状态，绘制层也不做状态联动。
+
+命令从 `target` 指向的实例开始，未消费时沿 `WidgetTree` 逻辑父链冒泡；
+`RawCommand::target` 始终保持最初落点，父级不会被误当成来源。控件需要向宿主上报业务
+动作时走 `Component::on_child_action`，不把载荷塞进 `RawCommand`。
 
 需要自绘（终端、画布、图表）时用 `Ctx::create` / `set_data` 这组原语写面，
 `Ctx` 仍然只接受 `Element`，不会把节点表暴露给业务。
@@ -153,8 +158,11 @@ cargo run --example xml_counter --features markup
 - **单一写入路径**：`Dom` 的属性写方法内部用同一张失效分类表判定 `layout` / `visual` /
   `shape`，并累积到 `Invalidations`；帧末 Runtime 取走，静止帧零开销。
 - **句柄即身份**：命令带 `target: WidgetId` 与 `key: Element`；复合控件把行存成 `Vec<Element>`，
-  点击直接比较句柄，不再有 `child_key` / 槽位算术。`NodeId` 只存在于 `Dom` 内部的
-  slotmap 里，业务面只出现不透明的 `Element`。
+  点击直接比较句柄，不再有 `child_key` / 槽位算术。`target` 是 origin，冒泡时由路由游标
+  表示当前接收者。`NodeId` 只存在于 `Dom` 内部的 slotmap 里，业务面只出现不透明的 `Element`。
+- **控件自动派发**：全部公开控件（含 `Button` / `TextField` / `Tabs` / `Select` / `MenuBar` /
+  `VirtualList` / `Tree` / `Message`，以及 `Card` / `Row` / `Column` / `Grid` / `Scroll` 等容器）
+  都是 `WidgetTree` 实例，事件与主题同步由框架派发；宿主只维护业务状态并调用 setter。
 - **原地改，不重建**：展开/收起、增删行都是 `Ctx` 的结构变更，DOM 在写入点记损伤。
 - **底座职责单一**：`layout`（Taitank flex）、`text` / `editor`（独占 Parley）、
   `render`（场景 IR + vello_cpu 区域渲染）、`scene`（DOM → 场景）、`platform`（窗口与上屏）。

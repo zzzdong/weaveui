@@ -320,11 +320,10 @@ pub struct Control { /* inner + style + visible: Option<bool> + baseline */ }
 impl Control {
     pub fn node(&self) -> Element;
     pub fn content_parent(&self) -> Element; // 子节点挂哪（Card 是 body）
-    pub fn selected_index(&self) -> Option<usize>; // 读复合控件当前选中项
+    pub fn selected_index(&self) -> Option<usize>; // 仅 Pagination 的视图级页缓存
     pub fn row_node(&self, index: usize) -> Option<Element>; // 复合控件的行节点
     pub fn choose(&mut self, cx: &mut Ctx<'_>, index: Option<usize>);
-    pub fn on_command(&mut self, cmd: &RawCommand, cx: &mut Ctx<'_>) -> bool; // 控件自管（Collapse）
-    pub fn is_expanded(&self) -> Option<bool>;
+    pub fn is_expanded(&self, store: &Dom) -> Option<bool>;
     pub fn set_text(&mut self, cx: &mut Ctx<'_>, value: &str);
     pub fn set_str(&mut self, cx: &mut Ctx<'_>, value: &str);
     pub fn set_number(&mut self, cx: &mut Ctx<'_>, value: f64);
@@ -332,9 +331,14 @@ impl Control {
     pub fn set_enabled(&mut self, cx: &mut Ctx<'_>, enabled: bool);
     pub fn set_visible(&mut self, cx: &mut Ctx<'_>, visible: bool);
     pub fn set_value<V: ControlValue>(&mut self, cx: &mut Ctx<'_>, value: V); // 行模板用
-    pub fn on_event(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow;
     pub fn sync(&mut self, cx: &mut Ctx<'_>);
 }
+```
+
+控件事件与命令不再由 markup 转发：已迁移控件由框架直接派发，命令沿逻辑树冒泡。
+`Control` 只剩属性绑定、样式重放、显隐与动作映射。
+
+```rust
 
 /// 一条命令的处理结果：业务动作 / 控件自管 / 无关。
 pub enum CommandFlow<A> {
@@ -463,15 +467,14 @@ impl CounterVmView {
     pub fn handle_command(&mut self, cmd: &RawCommand, cx: &mut Ctx<'_>) -> CommandFlow<CounterVmAction>;
     /// 纯映射，不含控件自管。测试 / 特殊场合用。
     pub fn action_of(&self, cmd: &RawCommand) -> Option<CounterVmAction>;
-    pub fn on_event(&mut self, e: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow;
-    pub fn sync(&mut self, cx: &mut Ctx<'_>);                 // 主题：控件 sync + 重放样式
+    pub fn sync(&mut self, cx: &mut Ctx<'_>);                 // 主题：重放样式
 }
 ```
 
 约定：
 
 - 字段名 = `id` 把 `-` 换 `_`；重名 / 非法标识符是编译错误。
-- **每个 `id` 都生成一个 `Control` 字段**（根元素除外），结构节点也能在 `on_event` / `sync` 里被统一驱动。
+- **每个 `id` 都生成一个 `Control` 字段**（根元素除外）；`sync` 统一重放样式与显隐。
 - 动作名必须能转成 `PascalCase` 枚举项（`"Increment"` → `Increment`）。
 - `on-change` 在 `TextField` 上等价于 `TextChanged` 命令；在 `Switch/Checkbox` 上是 `Click`。
 - 复合控件（`Tabs`/`Select`）的点击 key 是行节点，`action_of` 用 `index_of` 解析成
@@ -635,10 +638,10 @@ cx.set_text(self.view.count.node(), "3"); // 逃生门
 8. XML 依赖追踪靠生成代码里的 `include_str!`（改 XML 触发重编译）。
 9. 根元素必须是容器（`Component::build` 无父节点）。
 10. 宿主的 `on_command` 要接 `view.dispatch`（或 `handle_command`），别只接 `action_of`：
-    后者是纯映射，`Collapse` 这类"控件自己消费命令"的标签会完全不响应。
+    `Collapse` / `Select` / 菜单这类自管命令由控件消费，不会再到达宿主。
 11. `dispatch` 之后必须 `apply_all`（见 §8.1）：漏了这一步不会报错，只是界面不动。
-12. 控件的自管状态（`Collapse` 展开、`Select` 下拉、`Tabs` 选中）不进 VM；VM 只存业务值，
-    要读控件状态用 `is_expanded` / `selected_index`。两边都存一份必然打架。
+12. 控件的自管状态（`Collapse` 展开、`Select` 下拉、`Tabs` 选中）不进 VM；VM 只存业务值。
+    宿主自己维护选中态并通过 setter 写入；`Collapse` 展开态用 `is_expanded(store)` 读。
 
 ## 10. 实现状态
 

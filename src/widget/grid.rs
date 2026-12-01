@@ -1,47 +1,47 @@
 //! `grid` 容器：简易 Grid 的 retained 控件封装。
 
+use super::container::{ContainerDelta, ContainerMsg, ContainerWidget, patch_existing};
 use super::ctx::Ctx;
 use super::theme::BgToken;
 use crate::dom::{
-    AlignItems, Display, Element, GridTrackSize, GridTracks, JustifyContent, LayoutStyle, Length, NodeData, VisualStyle,
+    AlignItems, Element, GridTrackSize, GridTracks, JustifyContent, LayoutStyle, Length, VisualStyle, WidgetId,
 };
 use crate::geom::{Color, Edges, Size};
 
-/// Grid 容器句柄：只持有根节点与当前声明，子项仍由组件经 `Ctx` 直接创建。
-#[derive(Debug, Clone)]
+/// Grid 容器句柄。
+#[derive(Debug, Clone, Copy)]
 pub struct Grid {
+    id: Option<WidgetId>,
     /// 根节点。
     pub root: Element,
-    layout: LayoutStyle,
-    visual: VisualStyle,
 }
 
 impl Grid {
-    /// 在父节点下建一个 Grid 容器；列轨道用 `px / fr / auto` 声明。
+    /// 在父节点下建一个 Grid 容器。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, columns: &[GridTrackSize]) -> Self {
-        let root = cx.create_child(parent, NodeData::Div);
-        let mut grid = Self::configure(cx, root, columns);
-        grid.visual.background = cx.theme().bg(BgToken::Container);
-        grid.apply(cx);
-        grid
-    }
-
-    /// 把已有节点配置成 Grid 容器（retained 表单常需要复用固定根节点）。
-    ///
-    /// 读-改-写：保留调用方已经设好的宽高 / 内边距 / gap / 背景，只改 display 与轨道。
-    pub fn configure(cx: &mut Ctx<'_>, root: Element, columns: &[GridTrackSize]) -> Self {
-        let (mut layout, visual) = cx
-            .node(root)
-            .map(|node| (*node.layout_style(), node.visual().clone()))
-            .unwrap_or((LayoutStyle::default(), VisualStyle::default()));
-        layout.display = Display::Grid;
+        let mut layout = LayoutStyle::default();
+        layout.display = crate::dom::Display::Grid;
         layout.grid_columns = GridTracks::new(columns);
-        cx.set_layout(root, layout);
-        cx.set_visual(root, visual.clone());
-        Self { root, layout, visual }
+        let mut visual = VisualStyle::default();
+        visual.background = cx.theme().bg(BgToken::Container);
+        let (id, root) = ContainerWidget::new(layout, visual).mount(cx, parent);
+        Self { id: Some(id), root }
     }
 
-    /// 链式加入一个子控件：`f` 拿到当前 Grid 作为父节点。
+    /// 把已有节点配置成 Grid 容器（工具路径，不进入 `WidgetTree`）。
+    pub fn configure(cx: &mut Ctx<'_>, root: Element, columns: &[GridTrackSize]) -> Self {
+        patch_existing(
+            cx,
+            root,
+            &ContainerDelta {
+                grid_columns: Some(GridTracks::new(columns)),
+                ..ContainerDelta::default()
+            },
+        );
+        Self { id: None, root }
+    }
+
+    /// 链式加入一个子控件。
     pub fn child<T>(self, cx: &mut Ctx<'_>, f: impl FnOnce(&mut Ctx<'_>, Element) -> T) -> Self {
         f(cx, self.root);
         self
@@ -53,69 +53,116 @@ impl Grid {
         self
     }
 
+    fn apply(self, cx: &mut Ctx<'_>, delta: ContainerDelta) -> Self {
+        if let Some(id) = self.id {
+            cx.tell(id, ContainerMsg::Apply(delta));
+        } else {
+            patch_existing(cx, self.root, &delta);
+        }
+        self
+    }
+
     /// 替换列轨道。
     pub fn set_columns(&mut self, cx: &mut Ctx<'_>, columns: &[GridTrackSize]) {
-        self.layout.grid_columns = GridTracks::new(columns);
-        self.apply(cx);
+        let me = *self;
+        me.apply(
+            cx,
+            ContainerDelta {
+                grid_columns: Some(GridTracks::new(columns)),
+                ..ContainerDelta::default()
+            },
+        );
     }
 
-    /// 行列间距：`width` 是列间距，`height` 是行间距。
-    pub fn with_gap(mut self, cx: &mut Ctx<'_>, column: f64, row: f64) -> Self {
-        self.layout.gap = Size::new(column, row);
-        self.apply(cx);
-        self
+    /// 行列间距。
+    pub fn with_gap(self, cx: &mut Ctx<'_>, column: f64, row: f64) -> Self {
+        self.apply(
+            cx,
+            ContainerDelta {
+                gap: Some(Size::new(column, row)),
+                ..ContainerDelta::default()
+            },
+        )
     }
 
-    /// 固定宽度；`None` 恢复自动。
-    pub fn with_width(mut self, cx: &mut Ctx<'_>, width: Option<f64>) -> Self {
-        self.layout.width = width.map_or(Length::Auto, Length::px);
-        self.apply(cx);
-        self
+    /// 固定宽度。
+    pub fn with_width(self, cx: &mut Ctx<'_>, width: Option<f64>) -> Self {
+        self.apply(
+            cx,
+            ContainerDelta {
+                width: Some(width.map_or(Length::Auto, Length::px)),
+                ..ContainerDelta::default()
+            },
+        )
     }
 
-    /// 固定高度；`None` 恢复自动。
-    pub fn with_height(mut self, cx: &mut Ctx<'_>, height: Option<f64>) -> Self {
-        self.layout.height = height.map_or(Length::Auto, Length::px);
-        self.apply(cx);
-        self
+    /// 固定高度。
+    pub fn with_height(self, cx: &mut Ctx<'_>, height: Option<f64>) -> Self {
+        self.apply(
+            cx,
+            ContainerDelta {
+                height: Some(height.map_or(Length::Auto, Length::px)),
+                ..ContainerDelta::default()
+            },
+        )
     }
 
     /// 内边距。
-    pub fn with_padding(mut self, cx: &mut Ctx<'_>, padding: Edges) -> Self {
-        self.layout.padding = padding;
-        self.apply(cx);
-        self
+    pub fn with_padding(self, cx: &mut Ctx<'_>, padding: Edges) -> Self {
+        self.apply(
+            cx,
+            ContainerDelta {
+                padding: Some(padding),
+                ..ContainerDelta::default()
+            },
+        )
     }
 
-    /// 格内交叉轴对齐；默认拉伸填满格子。
-    pub fn with_align(mut self, cx: &mut Ctx<'_>, align: AlignItems) -> Self {
-        self.layout.align_items = align;
-        self.apply(cx);
-        self
+    /// 格内交叉轴对齐。
+    pub fn with_align(self, cx: &mut Ctx<'_>, align: AlignItems) -> Self {
+        self.apply(
+            cx,
+            ContainerDelta {
+                align_items: Some(align),
+                ..ContainerDelta::default()
+            },
+        )
     }
 
-    /// 轨道整体在容器内的对齐。
-    pub fn with_justify(mut self, cx: &mut Ctx<'_>, justify: JustifyContent) -> Self {
-        self.layout.justify_content = justify;
-        self.apply(cx);
-        self
+    /// 轨道整体对齐。
+    pub fn with_justify(self, cx: &mut Ctx<'_>, justify: JustifyContent) -> Self {
+        self.apply(
+            cx,
+            ContainerDelta {
+                justify_content: Some(justify),
+                ..ContainerDelta::default()
+            },
+        )
     }
 
-    /// 在父容器中的放大系数。
-    pub fn with_grow(mut self, cx: &mut Ctx<'_>, grow: f64) -> Self {
-        self.layout.flex_grow = grow;
-        self.apply(cx);
-        self
+    /// 放大系数。
+    pub fn with_grow(self, cx: &mut Ctx<'_>, grow: f64) -> Self {
+        self.apply(
+            cx,
+            ContainerDelta {
+                flex_grow: Some(grow),
+                ..ContainerDelta::default()
+            },
+        )
     }
 
     /// 背景色。
-    pub fn with_background(mut self, cx: &mut Ctx<'_>, color: Color) -> Self {
-        self.visual.background = color;
-        self.apply(cx);
-        self
+    pub fn with_background(self, cx: &mut Ctx<'_>, color: Color) -> Self {
+        self.apply(
+            cx,
+            ContainerDelta {
+                background: Some(color),
+                ..ContainerDelta::default()
+            },
+        )
     }
 
-    /// 设置直接子项的跨度；行优先自动放置时会跳过已占用格。
+    /// 设置直接子项的跨度。
     pub fn span(cx: &mut Ctx<'_>, node: Element, columns: u16, rows: u16) {
         cx.edit_layout(node, |layout| {
             layout.grid_item.column_span = columns.max(1);
@@ -123,7 +170,7 @@ impl Grid {
         });
     }
 
-    /// 跨整行（当前列轨道数）的便捷写法。
+    /// 跨整行。
     pub fn span_all(cx: &mut Ctx<'_>, node: Element, columns: u16) {
         Self::span(cx, node, columns.max(1), 1);
     }
@@ -132,15 +179,5 @@ impl Grid {
     pub fn span_child(self, cx: &mut Ctx<'_>, node: Element, columns: u16, rows: u16) -> Self {
         Self::span(cx, node, columns, rows);
         self
-    }
-
-    /// 从当前主题重建样式。
-    pub fn sync(&self, cx: &mut Ctx<'_>) {
-        self.apply(cx);
-    }
-
-    fn apply(&self, cx: &mut Ctx<'_>) {
-        cx.set_layout(self.root, self.layout);
-        cx.set_visual(self.root, self.visual.clone());
     }
 }

@@ -1,6 +1,6 @@
 //! TDesign 命名的新控件：构建、布局与关键交互的最小闭环。
 
-use weaveui::dom::{Display, Dom, Element, EventFlow, LayoutStyle, NodeData, RawCommand, VisualStyle};
+use weaveui::dom::{Display, Dom, Element, LayoutStyle, NodeData, RawCommand, VisualStyle};
 use weaveui::runtime::{NoHost, Runtime};
 use weaveui::widget::{
     Alert, AlertTheme, Avatar, Badge, Breadcrumb, Card, Collapse, Component, Ctx, Empty, Link, Pagination, Space,
@@ -17,6 +17,7 @@ struct Gallery {
     empty: Option<Empty>,
     link: Option<Link>,
     pagination: Option<Pagination>,
+    page: usize,
     steps: Option<Steps>,
     tabs: Option<Tabs>,
     collapse: Option<Collapse>,
@@ -40,6 +41,7 @@ impl Component for Gallery {
         self.card = Some(Card::build(cx, root, "卡片"));
         self.empty = Some(Empty::build(cx, root, "暂无数据"));
         self.link = Some(Link::build(cx, root, "链接"));
+        self.page = 1;
         self.pagination = Some(Pagination::build(cx, root, 5));
         self.steps = Some(Steps::build(cx, root, &["开始", "中间", "完成"], 1));
         self.tabs = Some(Tabs::build(cx, root, &["首页", "发现", "我的"], 1, TabsTheme::Normal));
@@ -63,31 +65,16 @@ impl Component for Gallery {
         root
     }
 
-    fn on(&mut self, event: &weaveui::dom::UiEvent, cx: &mut Ctx<'_>) -> EventFlow {
-        for flow in [
-            self.link.as_mut().expect("链接存在").on_event(event, cx),
-            self.pagination.as_mut().expect("分页存在").on_event(event, cx),
-            self.collapse.as_mut().expect("折叠存在").on_event(event, cx),
-        ] {
-            if flow == EventFlow::Handled {
-                return flow;
-            }
-        }
-        EventFlow::Pass
-    }
-
     fn command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> bool {
-        if self.collapse.as_mut().expect("折叠存在").on_command(command, cx) {
-            return true;
-        }
         let page = self.pagination.as_ref().expect("分页存在");
         let next_page = match command {
-            RawCommand::Click { key: Some(key), .. } if *key == page.prev_root() => Some(page.page().saturating_sub(1)),
-            RawCommand::Click { key: Some(key), .. } if *key == page.next_root() => Some(page.page() + 1),
+            RawCommand::Click { key: Some(key), .. } if *key == page.prev_root() => Some(self.page.saturating_sub(1)),
+            RawCommand::Click { key: Some(key), .. } if *key == page.next_root() => Some(self.page + 1),
             _ => None,
         };
         if let Some(page_number) = next_page {
-            self.pagination.as_mut().expect("分页存在").set_page(cx, page_number);
+            self.page = page_number.max(1);
+            page.set_page(cx, self.page);
             return true;
         }
         false
@@ -148,8 +135,13 @@ fn tdesign_widgets_build_with_layout_and_text() {
         .as_ref()
         .expect("选项卡存在");
     assert_eq!(tabs.theme(), TabsTheme::Normal);
-    assert_eq!(tabs.selected(), 1);
     let first = tabs.row_root(0).expect("首项存在");
+    let second = tabs.row_root(1).expect("次项存在");
+    assert_ne!(
+        runtime.store().get(first).unwrap().style().visual.color,
+        runtime.store().get(second).unwrap().style().visual.color,
+        "构造参数选中的次项应与首项颜色不同"
+    );
     assert!(
         runtime.store().get(first).expect("首项存在").layout().bounds().width() > 100.0,
         "normal 主题应平分整行宽度"
@@ -181,8 +173,8 @@ fn tdesign_interactive_widgets_update_state() {
     {
         let widget = runtime.component_mut::<Gallery>(host).expect("宿主存在");
         let pagination = widget.pagination.as_ref().expect("分页存在");
-        assert_eq!(pagination.page(), 2, "点下一页应翻到第 2 页");
-        let active = pagination.page_root(2).expect("第 2 页按钮存在");
+        assert_eq!(widget.page, 2, "点下一页应翻到第 2 页");
+        let active = pagination.page_root(2, widget.page).expect("第 2 页按钮存在");
         assert_eq!(
             runtime.store().get(active).expect("按钮存在").style().visual.color,
             weaveui::geom::Color::new(255, 255, 255, 255),
@@ -196,28 +188,15 @@ fn tdesign_interactive_widgets_update_state() {
         let collapse = widget.collapse.as_ref().expect("折叠存在");
         (collapse.header, collapse.content)
     };
-    assert!(
-        runtime
-            .component_mut::<Gallery>(host)
-            .expect("宿主存在")
-            .collapse
-            .as_ref()
-            .expect("折叠存在")
-            .is_expanded()
+    assert_ne!(
+        runtime.store().get(content).expect("内容存在").style().layout.display,
+        Display::None,
+        "初始展开"
     );
     let center = center_of(&runtime, header);
     runtime.pointer_down(center.x, center.y);
     runtime.pointer_up(center.x, center.y);
     runtime.run_frame(&mut no_host, 0.016);
-    assert!(
-        !runtime
-            .component_mut::<Gallery>(host)
-            .expect("宿主存在")
-            .collapse
-            .as_ref()
-            .expect("折叠存在")
-            .is_expanded()
-    );
     assert_eq!(
         runtime.store().get(content).expect("内容存在").style().layout.display,
         Display::None
@@ -227,24 +206,27 @@ fn tdesign_interactive_widgets_update_state() {
 #[derive(Default)]
 struct PaginationHost {
     pagination: Option<Pagination>,
+    page: usize,
 }
 
 impl Component for PaginationHost {
     fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
         let root = cx.create(NodeData::Div);
+        self.page = 1;
         self.pagination = Some(Pagination::build(cx, root, 10));
         root
     }
 
     fn command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> bool {
-        let page = self.pagination.as_mut().expect("分页存在");
+        let page = self.pagination.as_ref().expect("分页存在");
         let next = match command {
-            RawCommand::Click { key: Some(key), .. } if *key == page.next_root() => Some(page.page() + 1),
-            RawCommand::Click { key: Some(key), .. } => page.index_of(*key),
+            RawCommand::Click { key: Some(key), .. } if *key == page.next_root() => Some(self.page + 1),
+            RawCommand::Click { key: Some(key), .. } => page.index_of(*key, self.page),
             _ => None,
         };
         if let Some(page_number) = next {
-            self.pagination.as_mut().expect("分页存在").set_page(cx, page_number);
+            self.page = page_number.max(1);
+            page.set_page(cx, self.page);
             return true;
         }
         false
@@ -258,14 +240,12 @@ fn pagination_slides_without_underflow() {
     let mut no_host = NoHost::default();
     runtime.run_frame(&mut no_host, 0.016);
 
-    let page = runtime
-        .component_mut::<PaginationHost>(id)
-        .expect("宿主存在")
-        .pagination
-        .as_ref()
-        .expect("分页存在");
-    assert_eq!(page.page(), 1);
-    assert!(page.page_root(1).is_some(), "首页可见");
+    let (page, current) = {
+        let host = runtime.component_mut::<PaginationHost>(id).expect("宿主存在");
+        (host.pagination.as_ref().expect("分页存在").clone(), host.page)
+    };
+    assert_eq!(current, 1);
+    assert!(page.page_root(1, current).is_some(), "首页可见");
 
     // 一直点下一页到末页：滑动窗口在 page < 3 与 page 接近 total 时都不能下溢。
     for _ in 0..9 {
@@ -287,13 +267,11 @@ fn pagination_slides_without_underflow() {
         runtime.pointer_up(center.x, center.y);
         runtime.run_frame(&mut no_host, 0.016);
     }
-    let page = runtime
-        .component_mut::<PaginationHost>(id)
-        .expect("宿主存在")
-        .pagination
-        .as_ref()
-        .expect("分页存在");
-    assert_eq!(page.page(), 10);
-    assert!(page.page_root(10).is_some(), "末页可见");
-    assert!(page.page_root(1).is_none(), "窗口滑走后首页不可见");
+    let (page, current) = {
+        let host = runtime.component_mut::<PaginationHost>(id).expect("宿主存在");
+        (host.pagination.as_ref().expect("分页存在").clone(), host.page)
+    };
+    assert_eq!(current, 10);
+    assert!(page.page_root(10, current).is_some(), "末页可见");
+    assert!(page.page_root(1, current).is_none(), "窗口滑走后首页不可见");
 }

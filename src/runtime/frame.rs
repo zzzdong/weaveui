@@ -1214,16 +1214,23 @@ impl Runtime {
         if self.drag.is_some() {
             return;
         }
-        let Some(widget) = self.widget_for(target) else {
-            return;
-        };
-        let Some(payload) = self.ui.drag_payload(widget, target) else {
-            return;
-        };
         let Some(key) = self.store.contains(target).then_some(target) else {
             return;
         };
-        self.drag = Some(DragState::new(target, widget, key, payload, start));
+        let mut current = Some(target);
+        let mut seen = Vec::new();
+        while let Some(node) = current {
+            if let Some(widget) = self.store.owner_of(node)
+                && !seen.contains(&widget)
+            {
+                seen.push(widget);
+                if let Some(payload) = self.ui.drag_payload(widget, target) {
+                    self.drag = Some(DragState::new(target, widget, key, payload, start));
+                    return;
+                }
+            }
+            current = self.store.parent_of(node);
+        }
     }
 
     /// 捕获移动：跨过阈值后产出 Start，之后每次移动产出 Move。
@@ -1248,11 +1255,21 @@ impl Runtime {
         }
 
         let target = hit.and_then(|id| {
-            let widget = self.widget_for(id)?;
             let key = id;
-            self.ui
-                .accepts_drop(widget, id, state.payload())
-                .then_some((widget, key))
+            let mut current = Some(id);
+            let mut seen = Vec::new();
+            while let Some(node) = current {
+                if let Some(widget) = self.store.owner_of(node)
+                    && !seen.contains(&widget)
+                {
+                    seen.push(widget);
+                    if self.ui.accepts_drop(widget, id, state.payload()) {
+                        return Some((widget, key));
+                    }
+                }
+                current = self.store.parent_of(node);
+            }
+            None
         });
         let dropped = target.is_some();
         if let Some((widget, key)) = target {

@@ -1,50 +1,98 @@
 //! `link` 控件：文字链接。
 
-use super::ctx::Ctx;
+use super::ctx::{Ctx, StyleMsg, Widget};
 use super::theme::{FontToken, Shade, TextToken};
 use super::util::font_spec;
 use crate::dom::{
     Cursor, Element, EventFlow, LayoutStyle, NodeData, PointerEvents, TextVerticalAnchor, UiEvent, UiEventKind,
-    VisualStyle,
+    VisualStyle, WidgetId,
 };
+use std::any::Any;
+use std::sync::Arc;
 
-/// 文字链接句柄。
+/// 文字链接值句柄。
+#[derive(Debug, Clone, Copy)]
 pub struct Link {
+    id: WidgetId,
     /// 根节点。
     pub root: Element,
+}
+
+pub(crate) struct LinkWidget {
+    root: Element,
     label: Element,
+    text: Arc<str>,
     hovered: bool,
+}
+
+enum LinkMsg {
+    Text(Arc<str>),
 }
 
 impl Link {
     /// 在父节点下建一个链接。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, text: &str) -> Self {
+        let handle = cx.mount_control(parent, LinkWidget::new(Arc::from(text)));
+        Self {
+            id: handle.id,
+            root: handle.root,
+        }
+    }
+
+    /// 换文案。
+    pub fn set_text(&self, cx: &mut Ctx<'_>, text: impl Into<Arc<str>>) {
+        cx.tell(self.id, LinkMsg::Text(text.into()));
+    }
+}
+
+impl LinkWidget {
+    fn new(text: Arc<str>) -> Self {
+        Self {
+            root: Element::default(),
+            label: Element::default(),
+            text,
+            hovered: false,
+        }
+    }
+
+    fn apply(&self, cx: &mut Ctx<'_>) {
         let theme = cx.theme_shared();
-        let root = cx.create_child(parent, NodeData::Div);
-        let label = cx.create_child(
-            root,
-            NodeData::Text {
-                content: text.into(),
-                font: font_spec(theme.font(FontToken::BodyMedium)),
-            },
-        );
-        let label_layout = LayoutStyle::default();
+        let mut visual = VisualStyle::default();
+        visual.cursor = Cursor::Pointer;
+        cx.set_layout(self.root, LayoutStyle::default());
+        cx.set_visual(self.root, visual);
+
         let mut label_visual = VisualStyle::default();
         label_visual.pointer_events = PointerEvents::None;
         label_visual.text_vertical_anchor = TextVerticalAnchor::Cap;
-        cx.set_layout(label, label_layout);
-        cx.set_visual(label, label_visual.clone());
-        let link = Self {
-            root,
-            label,
-            hovered: false,
+        label_visual.color = if self.hovered {
+            theme.brand(Shade::Hover)
+        } else {
+            theme.text(TextToken::Primary)
         };
-        link.apply(cx);
-        link
+        cx.set_layout(self.label, LayoutStyle::default());
+        cx.set_visual(self.label, label_visual);
+    }
+}
+
+impl Widget for LinkWidget {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let theme = cx.theme_shared();
+        let root = cx.create(NodeData::Div);
+        let label = cx.create_child(
+            root,
+            NodeData::Text {
+                content: Arc::clone(&self.text),
+                font: font_spec(theme.font(FontToken::BodyMedium)),
+            },
+        );
+        self.root = root;
+        self.label = label;
+        self.apply(cx);
+        root
     }
 
-    /// 节点级指针事件：悬停时换强调色。
-    pub fn on_event(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow {
+    fn on_event(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow {
         if event.target != self.root {
             return EventFlow::Pass;
         }
@@ -53,37 +101,28 @@ impl Link {
             UiEventKind::PointerLeave { .. } => false,
             _ => return EventFlow::Pass,
         };
-        if hovered == self.hovered {
-            return EventFlow::Handled;
+        if hovered != self.hovered {
+            self.hovered = hovered;
+            self.apply(cx);
         }
-        self.hovered = hovered;
-        self.apply(cx);
-        EventFlow::Handled
+        EventFlow::Pass
     }
 
-    /// 从当前主题重建颜色。
-    pub fn sync(&self, cx: &mut Ctx<'_>) {
+    fn sync(&mut self, cx: &mut Ctx<'_>) {
         self.apply(cx);
     }
 
-    fn apply(&self, cx: &mut Ctx<'_>) {
-        let theme = cx.theme_shared();
-        let layout = LayoutStyle::default();
-        let mut visual = VisualStyle::default();
-        visual.cursor = Cursor::Pointer;
-        cx.set_layout(self.root, layout);
-        cx.set_visual(self.root, visual.clone());
-        let label_layout = LayoutStyle::default();
-        let mut label_visual = VisualStyle::default();
-        label_visual.pointer_events = PointerEvents::None;
-        label_visual.text_vertical_anchor = TextVerticalAnchor::Cap;
-        // TDesign：默认链接是主文字色，hover 才变成品牌 hover 色。
-        label_visual.color = if self.hovered {
-            theme.brand(Shade::Hover)
-        } else {
-            theme.text(TextToken::Primary)
+    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
+        if let Some(style) = msg.downcast_ref::<StyleMsg>() {
+            cx.set_layout(self.root, style.layout);
+            cx.set_visual(self.root, style.visual.clone());
+            return true;
+        }
+        let Some(LinkMsg::Text(text)) = msg.downcast_ref::<LinkMsg>() else {
+            return false;
         };
-        cx.set_layout(self.label, label_layout);
-        cx.set_visual(self.label, label_visual.clone());
+        self.text = Arc::clone(text);
+        cx.set_text(self.label, Arc::clone(text));
+        true
     }
 }

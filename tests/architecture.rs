@@ -145,6 +145,22 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
+fn widget_contract_stays_logical() {
+    let path = source_root().join("widget/ctx.rs");
+    let source = fs::read_to_string(&path).unwrap_or_else(|error| panic!("读取 {path:?} 失败: {error}"));
+    let start = source.find("pub trait Widget").expect("Widget trait 必须存在");
+    let rest = &source[start..];
+    let end = rest.find("\n}\n").expect("Widget trait 必须有结束大括号");
+    let contract = &rest[..end];
+    for forbidden in ["fn measure", "fn arrange", "fn paint", "fn hit_test", "fn layout("] {
+        assert!(
+            !contract.contains(forbidden),
+            "Widget 是逻辑控制器，不得承担视觉协议：出现 `{forbidden}`"
+        );
+    }
+}
+
+#[test]
 fn modules_only_depend_on_their_allowed_layers() {
     let root = source_root();
     let mut violations: Vec<String> = Vec::new();

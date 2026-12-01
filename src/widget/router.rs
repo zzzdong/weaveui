@@ -1,7 +1,7 @@
-//! 命令路由：把原语上报的命令投给归属 Widget，并管理 Widget 定时器。
+//! 命令路由：把原语上报的命令投给归属 Widget，并沿逻辑树向上冒泡。
 //!
-//! 命令只带一个落点（`target: WidgetId`）：保留式 Widget 的节点树由它自己掌握，
-//! 框架不需要再沿声明树冒泡，也不存在"父级认领子级命令"的协议。
+//! `RawCommand::target` 始终是最初落点（origin）；路由游标单独表示当前接收实例。
+//! 未消费的命令沿 `WidgetTree` 的逻辑父链上行，直到被消费或到达根。
 
 use crate::dom::{RawCommand, WidgetId};
 
@@ -12,6 +12,9 @@ pub const MAX_COMMANDS: usize = 4096;
 
 /// 跨帧积压上限。
 pub const MAX_PENDING: usize = 1024;
+
+/// 单条命令沿逻辑树的最大跳数（防御异常深链；不计入命令预算）。
+const MAX_COMMAND_HOPS: usize = 64;
 
 /// 一次路由的统计。
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -78,17 +81,33 @@ impl CommandRouter {
             }
             let batch = std::mem::take(&mut self.pending);
             for command in batch {
-                budget = budget.saturating_sub(1);
-                let target = command.target();
-                let Some(outcome) = app.handle_command(target, &command, dom) else {
-                    // 落点已卸载：命令静默丢弃（句柄失效契约）。
-                    continue;
-                };
-                if outcome.consumed {
-                    report.handled += 1;
+                let origin = command.target();
+                let mut recipient = origin;
+                let mut hops = 0;
+                loop {
+                    if budget == 0 {
+                        report.exhausted = true;
+                        break;
+                    }
+                    budget = budget.saturating_sub(1);
+                    let Some(outcome) = app.handle_command(recipient, &command, dom) else {
+                        // 落点已卸载：命令静默丢弃（句柄失效契约）。
+                        break;
+                    };
+                    if outcome.consumed {
+                        report.handled += 1;
+                    }
+                    self.enqueue(outcome.commands);
+                    self.register_timers(outcome.timers, now);
+                    if outcome.consumed || hops >= MAX_COMMAND_HOPS {
+                        break;
+                    }
+                    let Some(parent) = app.parent_of(recipient) else {
+                        break;
+                    };
+                    recipient = parent;
+                    hops += 1;
                 }
-                self.enqueue(outcome.commands);
-                self.register_timers(target, outcome.timers, now);
             }
         }
         report.pending = self.pending.len();
@@ -109,7 +128,7 @@ impl CommandRouter {
                 continue;
             }
             self.enqueue(outcome.commands);
-            self.register_timers(id, outcome.timers, now);
+            self.register_timers(outcome.timers, now);
         }
         requests += usize::from(!self.pending.is_empty());
         requests
@@ -119,7 +138,7 @@ impl CommandRouter {
     pub fn take_due(&mut self, now: f64) -> Vec<RawCommand> {
         // 先把非派发期登记的请求落到时间轴：注册时没有时钟，到期时刻在第一次 tick 时确定。
         for (target, delay, tag) in std::mem::take(&mut self.pending_wakes) {
-            self.register_timers(target, vec![TimerRequest { delay, tag }], now);
+            self.register_timers(vec![TimerRequest { target, delay, tag }], now);
         }
         let mut due = Vec::new();
         self.timers.retain(|timer| {
@@ -173,18 +192,18 @@ impl CommandRouter {
         self.pending_wakes.retain(|(target, _, _)| app.contains(*target));
     }
 
-    fn register_timers(&mut self, target: WidgetId, timers: Vec<TimerRequest>, now: f64) {
+    fn register_timers(&mut self, timers: Vec<TimerRequest>, now: f64) {
         for timer in timers {
             let deadline = now + timer.delay.max(0.0);
             if let Some(existing) = self
                 .timers
                 .iter_mut()
-                .find(|entry| entry.target == target && entry.tag == timer.tag)
+                .find(|entry| entry.target == timer.target && entry.tag == timer.tag)
             {
                 existing.deadline = deadline;
             } else {
                 self.timers.push(WidgetTimer {
-                    target,
+                    target: timer.target,
                     deadline,
                     tag: timer.tag,
                 });

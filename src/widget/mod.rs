@@ -24,6 +24,7 @@ mod checkbox;
 mod collapse;
 mod column;
 mod component;
+mod container;
 mod ctx;
 mod divider;
 mod empty;
@@ -70,6 +71,8 @@ pub use checkbox::Checkbox;
 pub use collapse::Collapse;
 pub use column::Column;
 pub use component::Component;
+#[cfg(feature = "markup")]
+pub(crate) use ctx::StyleMsg;
 pub use ctx::{Ctx, OverlayHandle, WidgetHandle};
 pub use divider::Divider;
 pub use empty::Empty;
@@ -80,7 +83,7 @@ pub use list::List;
 pub use loading::Loading;
 pub use menu_bar::{MenuBar, MenuBarAction};
 pub use menu_item::{MenuItem, MenuItemAction};
-pub use message::{Message, MessageTheme};
+pub use message::{Message, MessageAction, MessageTheme};
 pub use pagination::Pagination;
 pub use progress::Progress;
 pub use radio_group::RadioGroup;
@@ -103,6 +106,6 @@ pub use theme::{
     ToneColors, UiTheme,
 };
 pub use tree::WidgetTree;
-pub use tree_view::{Tree, TreeNode};
+pub use tree_view::{Tree, TreeAction, TreeNode};
 pub use ui::UiRuntime;
-pub use virtual_list::VirtualList;
+pub use virtual_list::{VirtualList, VirtualListAction};

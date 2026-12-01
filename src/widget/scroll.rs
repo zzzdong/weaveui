@@ -1,41 +1,39 @@
-//! `scroll` 控件。
+//! `scroll` 控件：把任意子树放进一个 `ScrollView` 节点。
 
-use super::ctx::Ctx;
+use std::any::Any;
+
+use super::ctx::{Ctx, StyleMsg, Widget};
 use super::theme::{BgToken, MiscToken};
-use crate::dom::{Element, LayoutStyle, Length, NodeData, PrimitiveState, VisualStyle};
+use crate::dom::{
+    Element, LayoutStyle, Length, NodeData, PrimitiveState, RawCommand, ScrollAxis, ScrollbarDecl, ScrollbarVisibility,
+    VisualStyle,
+};
 
-/// 通用滚动容器：把任意子树放进一个 `ScrollView` 节点。
+/// 通用滚动容器句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Scroll {
     /// 根节点（就是 `ScrollView`，内容作为它的子节点）。
     pub root: Element,
 }
 
+pub(crate) struct ScrollWidget {
+    root: Element,
+    width: Option<f64>,
+    height: Option<f64>,
+}
+
 impl Scroll {
     /// 在父节点下建一个滚动容器。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, width: f64, height: f64) -> Self {
-        let theme = cx.theme_shared();
-        let scrollbar = crate::dom::ScrollbarDecl {
-            width: 8.0,
-            track_color: Some(theme.misc(MiscToken::ScrollTrack)),
-            thumb_color: Some(theme.misc(MiscToken::Scrollbar)),
-            visibility: crate::dom::ScrollbarVisibility::Auto,
-        };
-        let root = cx.create_child(
-            parent,
-            NodeData::Scroll {
-                axis: crate::dom::ScrollAxis::Vertical,
-                scrollbar,
-            },
-        );
-        let mut layout = LayoutStyle::default();
-        let mut visual = VisualStyle::default();
-        layout.width = Length::px(width);
-        layout.height = Length::px(height);
-        visual.background = theme.bg(BgToken::SpecialComponent);
-        cx.set_layout(root, layout);
-        cx.set_visual(root, visual.clone());
-        Self { root }
+        let handle = cx.mount_control(parent, ScrollWidget::new(Some(width), Some(height)));
+        Self { root: handle.root }
+    }
+
+    /// 尺寸交给外部样式（markup 的 `width` / `height` / `grow`）。
+    #[cfg(feature = "markup")]
+    pub(crate) fn build_auto(cx: &mut Ctx<'_>, parent: Element) -> Self {
+        let handle = cx.mount_control(parent, ScrollWidget::new(None, None));
+        Self { root: handle.root }
     }
 
     /// 当前滚动偏移（`ScrollState` 是唯一真相）。
@@ -48,5 +46,61 @@ impl Scroll {
             PrimitiveState::ScrollView(scroll) => scroll.offset,
             _ => 0.0,
         }
+    }
+}
+
+impl ScrollWidget {
+    fn new(width: Option<f64>, height: Option<f64>) -> Self {
+        Self {
+            root: Element::default(),
+            width,
+            height,
+        }
+    }
+
+    fn apply(&self, cx: &mut Ctx<'_>) {
+        let theme = cx.theme_shared();
+        let mut layout = LayoutStyle::default();
+        let mut visual = VisualStyle::default();
+        layout.width = self.width.map_or(Length::Auto, Length::px);
+        layout.height = self.height.map_or(Length::Auto, Length::px);
+        visual.background = theme.bg(BgToken::SpecialComponent);
+        cx.set_layout(self.root, layout);
+        cx.set_visual(self.root, visual);
+    }
+}
+
+impl Widget for ScrollWidget {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let theme = cx.theme_shared();
+        let root = cx.create(NodeData::Scroll {
+            axis: ScrollAxis::Vertical,
+            scrollbar: ScrollbarDecl {
+                width: 8.0,
+                track_color: Some(theme.misc(MiscToken::ScrollTrack)),
+                thumb_color: Some(theme.misc(MiscToken::Scrollbar)),
+                visibility: ScrollbarVisibility::Auto,
+            },
+        });
+        self.root = root;
+        self.apply(cx);
+        root
+    }
+
+    fn on_command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> bool {
+        matches!(command, RawCommand::Scroll { target, .. } if *target == cx.widget_id())
+    }
+
+    fn sync(&mut self, cx: &mut Ctx<'_>) {
+        self.apply(cx);
+    }
+
+    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
+        let Some(style) = msg.downcast_ref::<StyleMsg>() else {
+            return false;
+        };
+        cx.set_layout(self.root, style.layout);
+        cx.set_visual(self.root, style.visual.clone());
+        true
     }
 }

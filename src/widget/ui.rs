@@ -55,15 +55,20 @@ impl UiRuntime {
         let mut mounts = Vec::new();
         let mut unmounts = Vec::new();
         let mut removed = Vec::new();
+        let mut tells = Vec::new();
+        let mut actions = Vec::new();
         let root = {
             let mut cx = ctx::Ctx::new(
                 dom,
                 id,
                 None,
+                vec![id],
                 theme,
                 EffectSink {
                     posted: &mut posted,
                     timers: &mut timers,
+                    tells: &mut tells,
+                    actions: &mut actions,
                 },
                 MountSink {
                     mounts: &mut mounts,
@@ -76,9 +81,10 @@ impl UiRuntime {
         };
         dom.attach(dom.root(), root);
         self.tree.insert_widget(id, Box::new(widget), root);
-        self.tree.flush(dom, mounts, unmounts, removed);
-        for (delay, tag) in timers {
-            self.router.wake_in(id, delay, tag);
+        self.tree.flush(dom, mounts, unmounts, removed, tells, actions);
+        self.router.enqueue(posted);
+        for timer in timers {
+            self.router.wake_in(timer.target, timer.delay, timer.tag);
         }
         WidgetHandle { id, root }
     }

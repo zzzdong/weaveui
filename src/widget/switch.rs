@@ -1,15 +1,25 @@
 //! `switch` 控件。
 
-use super::ctx::Ctx;
+use super::ctx::{Ctx, StyleMsg, Widget};
 use super::theme::{BgToken, ControlHeight, Shade, SizeToken, TextToken};
-use crate::dom::{Cursor, Element, EventFlow, Length, NodeData, PointerEvents, Style, UiEvent, UiEventKind};
+use crate::dom::{Cursor, Element, EventFlow, Length, NodeData, PointerEvents, Style, UiEvent, UiEventKind, WidgetId};
 use crate::geom::Corners;
+use std::any::Any;
 
-/// 开关：滑块是绝对定位子节点，位置随打开态在写入点改变。
+/// 开关值句柄：打开状态由宿主持有。
 #[derive(Debug, Clone, Copy)]
 pub struct Switch {
+    id: WidgetId,
     /// 根节点（点击目标）。
     pub root: Element,
+}
+
+enum SwitchMsg {
+    On(bool),
+}
+
+pub(crate) struct SwitchWidget {
+    root: Element,
     thumb: Element,
     on: bool,
     width: f64,
@@ -20,41 +30,29 @@ pub struct Switch {
 impl Switch {
     /// 在父节点下建一个开关。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, on: bool) -> Self {
-        let theme = cx.theme_shared();
-        let height = theme.px(SizeToken::Comp(ControlHeight::Xxs));
-        let width = (height / 0.618).round();
-        let handle = height - 4.0;
-
-        let root = cx.create_child(parent, NodeData::Div);
-        let thumb = cx.create_child(root, NodeData::Div);
-
-        let switch = Self {
-            root,
-            thumb,
-            on,
-            width,
-            handle,
-            hovered: false,
-        };
-        switch.apply(cx);
-        switch
-    }
-
-    /// 是否打开。
-    #[must_use]
-    pub fn is_on(&self) -> bool {
-        self.on
-    }
-
-    /// 反选。
-    pub fn toggle(&mut self, cx: &mut Ctx<'_>) {
-        self.set_on(cx, !self.on);
+        let handle = cx.mount_control(parent, SwitchWidget::new(on));
+        Self {
+            id: handle.id,
+            root: handle.root,
+        }
     }
 
     /// 写入打开态。
-    pub fn set_on(&mut self, cx: &mut Ctx<'_>, on: bool) {
-        self.on = on;
-        self.apply(cx);
+    pub fn set_on(&self, cx: &mut Ctx<'_>, on: bool) {
+        cx.tell(self.id, SwitchMsg::On(on));
+    }
+}
+
+impl SwitchWidget {
+    fn new(on: bool) -> Self {
+        Self {
+            root: Element::default(),
+            thumb: Element::default(),
+            on,
+            width: 0.0,
+            handle: 0.0,
+            hovered: false,
+        }
     }
 
     fn apply(&self, cx: &mut Ctx<'_>) {
@@ -72,11 +70,8 @@ impl Switch {
             (false, true) => theme.gray(5),
             (false, false) => theme.bg(BgToken::SecondaryComponent),
         };
-        {
-            let parts = track;
-            cx.set_layout(self.root, parts.layout);
-            cx.set_visual(self.root, parts.visual);
-        }
+        cx.set_layout(self.root, track.layout);
+        cx.set_visual(self.root, track.visual);
 
         let mut thumb = Style::default();
         thumb.layout.position = crate::dom::PositionType::Absolute;
@@ -87,15 +82,27 @@ impl Switch {
         thumb.visual.corner_radius = Corners::all(self.handle / 2.0);
         thumb.visual.background = theme.text(TextToken::Anti);
         thumb.visual.pointer_events = PointerEvents::None;
-        {
-            let parts = thumb;
-            cx.set_layout(self.thumb, parts.layout);
-            cx.set_visual(self.thumb, parts.visual);
-        }
+        cx.set_layout(self.thumb, thumb.layout);
+        cx.set_visual(self.thumb, thumb.visual);
+    }
+}
+
+impl Widget for SwitchWidget {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let theme = cx.theme_shared();
+        let height = theme.px(SizeToken::Comp(ControlHeight::Xxs));
+        self.width = (height / 0.618).round();
+        self.handle = height - 4.0;
+
+        let root = cx.create(NodeData::Div);
+        let thumb = cx.create_child(root, NodeData::Div);
+        self.root = root;
+        self.thumb = thumb;
+        self.apply(cx);
+        root
     }
 
-    /// 处理节点级指针事件。
-    pub fn on_event(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow {
+    fn on_event(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow {
         if event.target != self.root {
             return EventFlow::Pass;
         }
@@ -105,11 +112,26 @@ impl Switch {
             _ => return EventFlow::Pass,
         }
         self.apply(cx);
-        EventFlow::Handled
+        EventFlow::Pass
     }
 
-    /// 从当前主题重建样式。
-    pub fn sync(&mut self, cx: &mut Ctx<'_>) {
+    fn sync(&mut self, cx: &mut Ctx<'_>) {
         self.apply(cx);
+    }
+
+    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
+        if let Some(style) = msg.downcast_ref::<StyleMsg>() {
+            cx.set_layout(self.root, style.layout);
+            cx.set_visual(self.root, style.visual.clone());
+            return true;
+        }
+        let Some(SwitchMsg::On(on)) = msg.downcast_ref::<SwitchMsg>() else {
+            return false;
+        };
+        if self.on != *on {
+            self.on = *on;
+            self.apply(cx);
+        }
+        true
     }
 }
