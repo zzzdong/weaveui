@@ -12,6 +12,7 @@ use crate::widget::{
     Pagination, Progress, RadioGroup, Select, Slider, Statistic, Steps, Switch, Tabs, Tag, Text, TextField,
 };
 
+use super::custom::CustomWidget;
 use super::{build, style};
 
 /// 结构节点的**主题基线**：`sync` 时按当前主题重算。
@@ -100,6 +101,7 @@ pub(crate) enum Inner {
     Steps(Steps),
     Pagination(Pagination),
     Breadcrumb(Breadcrumb),
+    Custom(Box<dyn CustomWidget>),
 }
 
 impl Control {
@@ -127,6 +129,22 @@ impl Control {
             baseline,
             page: 1,
         }
+    }
+
+    /// 自定义标签构造出的控件（`markup::register_custom`）。
+    pub(crate) fn custom(widget: Box<dyn CustomWidget>, style: Vec<(String, String)>) -> Self {
+        Self {
+            inner: Inner::Custom(widget),
+            style,
+            visible: None,
+            baseline: Baseline::None,
+            page: 1,
+        }
+    }
+
+    /// 是否自定义标签：样式 / 提示由控件自己在 `build` 里应用。
+    pub(crate) fn is_custom(&self) -> bool {
+        matches!(self.inner, Inner::Custom(_))
     }
 
     /// 附加主题基线（文本等由构造函数产出的节点用）。
@@ -170,6 +188,7 @@ impl Control {
             Inner::Steps(s) => s.root,
             Inner::Pagination(p) => p.root,
             Inner::Breadcrumb(b) => b.root,
+            Inner::Custom(c) => c.node(),
         }
     }
 
@@ -181,6 +200,7 @@ impl Control {
         match &self.inner {
             Inner::Card(card) => card.body,
             Inner::Collapse(collapse) => collapse.content,
+            Inner::Custom(custom) => custom.content_parent(),
             _ => self.node(),
         }
     }
@@ -196,6 +216,7 @@ impl Control {
             Inner::Statistic(statistic) => statistic.set_value(cx, value),
             Inner::Alert(alert) => alert.set_text(cx, value),
             Inner::Link(_) => panic!("<Link> 不支持 text 绑定（文案只在构造期生效）"),
+            Inner::Custom(custom) => custom.set_text(cx, value),
             other => panic!("{} 不支持 text 绑定", kind_of(other)),
         }
     }
@@ -204,6 +225,7 @@ impl Control {
     pub fn set_str(&mut self, cx: &mut Ctx<'_>, value: &str) {
         match &mut self.inner {
             Inner::TextField(field) => field.set_value(cx, value),
+            Inner::Custom(custom) => custom.set_str(cx, value),
             other => panic!("{} 不支持字符串 value 绑定", kind_of(other)),
         }
     }
@@ -240,6 +262,7 @@ impl Control {
                 };
                 badge.set_count(cx, count);
             }
+            Inner::Custom(custom) => custom.set_number(cx, value),
             other => panic!("{} 不支持数值 value 绑定", kind_of(other)),
         }
     }
@@ -249,6 +272,7 @@ impl Control {
         match &mut self.inner {
             Inner::Switch(switch) => switch.set_on(cx, value),
             Inner::Checkbox(checkbox) => checkbox.set_checked(cx, value),
+            Inner::Custom(custom) => custom.set_bool(cx, value),
             other => panic!("{} 不支持 on/checked 绑定", kind_of(other)),
         }
     }
@@ -258,6 +282,7 @@ impl Control {
         match &mut self.inner {
             Inner::Button(button) => button.set_disabled(cx, !enabled),
             Inner::TextField(field) => field.set_disabled(cx, !enabled),
+            Inner::Custom(custom) => custom.set_enabled(cx, enabled),
             other => panic!("{} 不支持 disabled 绑定", kind_of(other)),
         }
     }
@@ -283,10 +308,13 @@ impl Control {
     /// 主题变化：先重建主题基线（结构节点也走这条路），再让控件重写自管样式，
     /// 最后重放 XML 声明与显隐——顺序不能换，否则 XML 覆盖值会被基线冲掉。
     pub fn sync(&mut self, cx: &mut Ctx<'_>) {
-        let node = self.node();
-        build::rebase(cx, node, &self.baseline);
-        let _ = cx;
-        style::apply(cx, node, self.style.as_slice());
+        if let Inner::Custom(widget) = &mut self.inner {
+            widget.sync(cx);
+        } else {
+            let node = self.node();
+            build::rebase(cx, node, &self.baseline);
+            style::apply(cx, node, self.style.as_slice());
+        }
         self.write_display(cx);
     }
 
@@ -359,11 +387,15 @@ impl Control {
         }
     }
 
-    fn write_display(&self, cx: &mut Ctx<'_>) {
+    fn write_display(&mut self, cx: &mut Ctx<'_>) {
         // 没有显隐绑定时保留 XML 自己的 `display`（构造期已经写进样式，`sync` 会重放）。
         let Some(visible) = self.visible else {
             return;
         };
+        if let Inner::Custom(widget) = &mut self.inner {
+            widget.set_visible(cx, visible);
+            return;
+        }
         let node = self.node();
         let Some(current) = cx.node(node).map(|n| Style {
             layout: *n.layout_style(),
@@ -465,6 +497,7 @@ fn kind_of(inner: &Inner) -> &'static str {
         Inner::Steps(_) => "<Steps>",
         Inner::Pagination(_) => "<Pagination>",
         Inner::Breadcrumb(_) => "<Breadcrumb>",
+        Inner::Custom(_) => "<自定义>",
     }
 }
 

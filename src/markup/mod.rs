@@ -14,10 +14,13 @@
 mod build;
 mod command;
 mod control;
+mod custom;
 mod list;
 mod style;
 
 pub use build::{Built, build, build_in, dialog_spec};
 pub use command::CommandFlow;
 pub use control::{Control, ControlValue, Structural};
+pub use custom::{CustomFactory, CustomWidget, register_custom, unregister_custom};
 pub use list::{ListBinder, RowKey, RowView};
+pub use style::apply_attrs;

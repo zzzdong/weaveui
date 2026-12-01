@@ -18,6 +18,13 @@ use crate::widget::{Ctx, TokenValue, UiTheme};
 
 /// 把 XML 里的样式属性合并进节点当前样式（有改动才写一次）。
 ///
+/// 自定义标签在控件自己的 `build` 里调用它：此时节点归属自己，可以直接写。
+pub fn apply_attrs(cx: &mut Ctx<'_>, node: Element, attrs: &[(String, String)]) {
+    apply(cx, node, attrs);
+}
+
+/// 把 XML 里的样式属性合并进节点当前样式（有改动才写一次）。
+///
 /// 布局与视觉分开取、分开写：XML 属性本来就是按通道归类的，合并后各走一条通道。
 pub(crate) fn apply(cx: &mut Ctx<'_>, node: Element, attrs: &[(String, String)]) {
     let Some((mut layout, mut visual)) = cx.node(node).map(|n| (*n.layout_style(), n.visual().clone())) else {

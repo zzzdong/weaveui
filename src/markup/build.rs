@@ -22,6 +22,7 @@ use crate::widget::{
 };
 
 use super::control::{Baseline, Control, Inner, Structural};
+use super::custom;
 use super::style;
 
 /// 物化结果：根节点 + `id` 到句柄的索引。
@@ -396,14 +397,23 @@ fn element(cx: &mut Ctx<'_>, parent: Element, el: Xml<'_, '_>, nodes: &mut HashM
             container_defaults(cx, node, "Div");
             Control::structural(node, attrs.clone(), Baseline::Div)
         }
-        other => panic!("未知标签 <{other}>（v1 支持的标签见 docs/XML-MVVM.md §4.1）"),
+        other => match custom::build(cx, parent, other, &attrs) {
+            Some(widget) => Control::custom(widget, attrs.clone()),
+            None => panic!(
+                "未知标签 <{other}>（v1 支持的标签见 docs/XML-MVVM.md §4.1；自定义标签需先 register_custom）"
+            ),
+        },
     };
 
     let node = control.node();
     // 子节点挂到哪由控件决定（`Card` 挂到 body），在句柄被取走前算出来。
     let content = control.content_parent();
-    style::apply(cx, node, &attrs);
-    attach_tooltip(cx, node, &attrs);
+    // 自定义标签的根归属挂载进来的子实例，宿主不能直写它的样式（会走 tell）；
+    // 样式属性已交给工厂，在控件自己的 `build` 里合并。
+    if !control.is_custom() {
+        style::apply(cx, node, &attrs);
+        attach_tooltip(cx, node, &attrs);
+    }
 
     if let Some(id) = attr(&attrs, "id") {
         if nodes.contains_key(id) {
