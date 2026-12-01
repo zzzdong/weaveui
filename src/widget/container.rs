@@ -18,6 +18,10 @@ pub(crate) struct ContainerDelta {
     pub(crate) align_items: Option<AlignItems>,
     pub(crate) justify_content: Option<JustifyContent>,
     pub(crate) flex_grow: Option<f64>,
+    pub(crate) border: Option<Edges>,
+    pub(crate) border_color: Option<Color>,
+    pub(crate) color: Option<Color>,
+    pub(crate) cursor: Option<crate::dom::Cursor>,
     pub(crate) background: Option<Color>,
     pub(crate) grid_columns: Option<GridTracks>,
 }
@@ -72,6 +76,18 @@ impl ContainerWidget {
         }
         if let Some(grow) = delta.flex_grow {
             self.layout.flex_grow = grow;
+        }
+        if let Some(border) = delta.border {
+            self.layout.border = border;
+        }
+        if let Some(color) = delta.border_color {
+            self.visual.border_color = color;
+        }
+        if let Some(color) = delta.color {
+            self.visual.color = color;
+        }
+        if let Some(cursor) = delta.cursor {
+            self.visual.cursor = cursor;
         }
         if let Some(background) = delta.background {
             self.visual.background = background;
@@ -139,6 +155,18 @@ pub(crate) fn patch_existing(cx: &mut Ctx<'_>, root: Element, delta: &ContainerD
     if let Some(grow) = delta.flex_grow {
         layout.flex_grow = grow;
     }
+    if let Some(border) = delta.border {
+        layout.border = border;
+    }
+    if let Some(color) = delta.border_color {
+        visual.border_color = color;
+    }
+    if let Some(color) = delta.color {
+        visual.color = color;
+    }
+    if let Some(cursor) = delta.cursor {
+        visual.cursor = cursor;
+    }
     if let Some(background) = delta.background {
         visual.background = background;
     }
@@ -146,6 +174,6 @@ pub(crate) fn patch_existing(cx: &mut Ctx<'_>, root: Element, delta: &ContainerD
         layout.display = crate::dom::Display::Grid;
         layout.grid_columns = columns;
     }
-    cx.set_layout(root, layout);
-    cx.set_visual(root, visual);
+    cx.set_layout_external(root, layout);
+    cx.set_visual_external(root, visual);
 }

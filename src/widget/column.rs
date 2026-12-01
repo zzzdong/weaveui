@@ -120,6 +120,17 @@ impl Column {
         )
     }
 
+    /// 光标。
+    pub fn with_cursor(self, cx: &mut Ctx<'_>, cursor: crate::dom::Cursor) -> Self {
+        self.apply(
+            cx,
+            ContainerDelta {
+                cursor: Some(cursor),
+                ..ContainerDelta::default()
+            },
+        )
+    }
+
     /// 背景色。
     pub fn with_background(self, cx: &mut Ctx<'_>, color: Color) -> Self {
         self.apply(

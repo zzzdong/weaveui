@@ -743,6 +743,11 @@ Grid 与 Flex 共用同一棵 `FlexNode` 求解树和同一份 `write_back`：�
   内部 `TextField` 通过 `mount_control` 成为逻辑子实例，`set_width` / `set_value` 由
   父控件发消息。`InputNumber` 仍由宿主把 `Click` / `TextChanged` 翻译成 `step` / `commit`
   （B4 复合控件再统一收口）。
+- 2026-12-02：**lieterm 适配补充 API**。`Button` 增加 `set_icon` / `set_tooltip` /
+  `set_width` / `set_border`，`Text` 增加 `set_visual`，容器增量支持 border / color / cursor，
+  `Tabs` / `Divider` 增加窄宽度 setter，`MenuItem` 暴露实例句柄。lieterm 因而能去掉
+  `Button.label`、裸 `NodeData::Icon`、重复 `append` 与整份 `apply_style`，并在输入清空时
+  正确使用 `TextField::set_value`。
 - 2026-12-01：**清理与架构守卫**。删除无调用的控件事件 / 主题转发样板；新增
   `widget_contract_stays_logical` 守卫，禁止 `Widget` trait 出现
   measure / arrange / paint / hit_test / layout 等视觉协议。所有公开控件与容器均已是

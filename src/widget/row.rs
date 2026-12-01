@@ -128,4 +128,48 @@ impl Row {
             },
         )
     }
+
+    /// 边框。
+    pub fn with_border(self, cx: &mut Ctx<'_>, border: Edges) -> Self {
+        self.apply(
+            cx,
+            ContainerDelta {
+                border: Some(border),
+                ..ContainerDelta::default()
+            },
+        )
+    }
+
+    /// 边框颜色。
+    pub fn with_border_color(self, cx: &mut Ctx<'_>, color: Color) -> Self {
+        self.apply(
+            cx,
+            ContainerDelta {
+                border_color: Some(color),
+                ..ContainerDelta::default()
+            },
+        )
+    }
+
+    /// 文本色。
+    pub fn with_color(self, cx: &mut Ctx<'_>, color: Color) -> Self {
+        self.apply(
+            cx,
+            ContainerDelta {
+                color: Some(color),
+                ..ContainerDelta::default()
+            },
+        )
+    }
+
+    /// 光标。
+    pub fn with_cursor(self, cx: &mut Ctx<'_>, cursor: crate::dom::Cursor) -> Self {
+        self.apply(
+            cx,
+            ContainerDelta {
+                cursor: Some(cursor),
+                ..ContainerDelta::default()
+            },
+        )
+    }
 }

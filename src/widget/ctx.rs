@@ -148,14 +148,40 @@ impl<'a> Ctx<'a> {
 
     /// 写布局属性：只产生重排通道的失效。
     pub fn set_layout(&mut self, node: Element, layout: LayoutStyle) {
-        self.assert_owned(node);
+        self.assert_visual_write(node);
         self.dom.set_layout(node, layout);
     }
 
     /// 写视觉属性：只产生重绘通道的失效。
     pub fn set_visual(&mut self, node: Element, visual: VisualStyle) {
-        self.assert_owned(node);
+        self.assert_visual_write(node);
         self.dom.set_visual(node, visual.clone());
+    }
+
+    /// 文本叶子没有独立状态机，宿主只存 `root` 时允许在逻辑子树内改样式；
+    /// 其它控件节点仍要求严格 owner。
+    fn assert_visual_write(&self, node: Element) {
+        let is_text = self
+            .dom
+            .get(node)
+            .is_some_and(|node| node.data().kind() == crate::dom::Kind::Text);
+        if is_text {
+            self.assert_structure_parent(node);
+        } else {
+            self.assert_owned(node);
+        }
+    }
+
+    /// 写既有节点的布局（工具路径：调用方明确知道这是逻辑子树内的节点）。
+    pub(crate) fn set_layout_external(&mut self, node: Element, layout: LayoutStyle) {
+        self.assert_structure_parent(node);
+        self.dom.set_layout(node, layout);
+    }
+
+    /// 写既有节点的视觉属性（工具路径）。
+    pub(crate) fn set_visual_external(&mut self, node: Element, visual: VisualStyle) {
+        self.assert_structure_parent(node);
+        self.dom.set_visual(node, visual);
     }
 
     /// 写数据。
@@ -168,15 +194,7 @@ impl<'a> Ctx<'a> {
     pub fn set_text(&mut self, node: Element, text: impl Into<Arc<str>>) {
         // 文本内容没有独立状态机，宿主把 Text 句柄只存成 `root` 时允许直接改写；
         // 控件自己的 `sync` 不会重写文本，因此不会出现两份内容打架。
-        let is_text = self
-            .dom
-            .get(node)
-            .is_some_and(|node| node.data().kind() == crate::dom::Kind::Text);
-        if is_text {
-            self.assert_structure_parent(node);
-        } else {
-            self.assert_owned(node);
-        }
+        self.assert_visual_write(node);
         self.dom.set_text(node, text);
     }
 

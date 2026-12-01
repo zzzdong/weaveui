@@ -17,6 +17,7 @@ pub struct Text {
 
 enum TextMsg {
     Content(Arc<str>),
+    Visual(Box<VisualStyle>),
 }
 
 pub(crate) struct TextWidget {
@@ -38,6 +39,11 @@ impl Text {
     /// 换文本。
     pub fn set_text(&self, cx: &mut Ctx<'_>, content: impl Into<Arc<str>>) {
         cx.tell(self.id, TextMsg::Content(content.into()));
+    }
+
+    /// 覆盖视觉样式（调用方只传与文本相关的 `VisualStyle`）。
+    pub fn set_visual(&self, cx: &mut Ctx<'_>, visual: VisualStyle) {
+        cx.tell(self.id, TextMsg::Visual(Box::new(visual)));
     }
 }
 
@@ -81,11 +87,16 @@ impl Widget for TextWidget {
             cx.set_visual(self.root, style.visual.clone());
             return true;
         }
-        let Some(TextMsg::Content(content)) = msg.downcast_ref::<TextMsg>() else {
+        let Some(msg) = msg.downcast_ref::<TextMsg>() else {
             return false;
         };
-        self.content = Arc::clone(content);
-        cx.set_text(self.root, Arc::clone(content));
+        match msg {
+            TextMsg::Content(content) => {
+                self.content = Arc::clone(content);
+                cx.set_text(self.root, Arc::clone(content));
+            }
+            TextMsg::Visual(visual) => cx.set_visual(self.root, (**visual).clone()),
+        }
         true
     }
 }

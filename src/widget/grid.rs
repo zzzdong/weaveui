@@ -164,10 +164,10 @@ impl Grid {
 
     /// 设置直接子项的跨度。
     pub fn span(cx: &mut Ctx<'_>, node: Element, columns: u16, rows: u16) {
-        cx.edit_layout(node, |layout| {
-            layout.grid_item.column_span = columns.max(1);
-            layout.grid_item.row_span = rows.max(1);
-        });
+        let mut layout = cx.node(node).map_or_else(Default::default, |node| *node.layout_style());
+        layout.grid_item.column_span = columns.max(1);
+        layout.grid_item.row_span = rows.max(1);
+        cx.set_layout_external(node, layout);
     }
 
     /// 跨整行。

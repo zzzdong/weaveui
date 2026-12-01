@@ -8,7 +8,7 @@ use super::theme::{
 };
 use super::util::font_spec;
 use crate::dom::{
-    AlignItems, Cursor, Element, EventFlow, FlexDirection, JustifyContent, LayoutStyle, Length, NodeData,
+    AlignItems, Cursor, Element, EventFlow, FlexDirection, Icon, JustifyContent, LayoutStyle, Length, NodeData,
     PointerButton, PointerEvents, Style, TextVerticalAnchor, UiEvent, UiEventKind, VisualStyle, WidgetId,
 };
 use crate::geom::{Color, Corners, Edges};
@@ -45,12 +45,17 @@ enum ButtonMsg {
     Variant(ButtonVariant),
     Disabled(bool),
     Active(bool),
+    Tooltip(Option<Arc<str>>),
+    Width(f64),
+    Border(Edges),
+    Icon(Icon),
 }
 
 /// 实例表里的按钮状态机。
 pub(crate) struct ButtonWidget {
     root: Element,
     label: Element,
+    icon: Option<Element>,
     text: Arc<str>,
     disabled: bool,
     hovered: bool,
@@ -88,6 +93,26 @@ impl Button {
     pub fn set_disabled(&self, cx: &mut Ctx<'_>, disabled: bool) {
         cx.tell(self.id, ButtonMsg::Disabled(disabled));
     }
+
+    /// 设置悬浮提示。
+    pub fn set_tooltip(&self, cx: &mut Ctx<'_>, tooltip: Option<Arc<str>>) {
+        cx.tell(self.id, ButtonMsg::Tooltip(tooltip));
+    }
+
+    /// 设置按钮宽度。
+    pub fn set_width(&self, cx: &mut Ctx<'_>, width: f64) {
+        cx.tell(self.id, ButtonMsg::Width(width));
+    }
+
+    /// 设置边框。
+    pub fn set_border(&self, cx: &mut Ctx<'_>, border: Edges) {
+        cx.tell(self.id, ButtonMsg::Border(border));
+    }
+
+    /// 设置图标（适合图标按钮与带图标动作按钮）。
+    pub fn set_icon(&self, cx: &mut Ctx<'_>, icon: Icon) {
+        cx.tell(self.id, ButtonMsg::Icon(icon));
+    }
 }
 
 impl ButtonWidget {
@@ -95,6 +120,7 @@ impl ButtonWidget {
         Self {
             root: Element::default(),
             label: Element::default(),
+            icon: None,
             text,
             disabled: false,
             hovered: false,
@@ -161,6 +187,7 @@ impl ButtonWidget {
                     visual.color = palette.on_fill;
                 }
                 ButtonVariant::Outline | ButtonVariant::Dashed => {
+                    layout.border = Edges::all(1.0);
                     visual.background = if pressed {
                         theme.bg(BgToken::ContainerActive)
                     } else if hovered {
@@ -226,6 +253,21 @@ impl ButtonWidget {
         let parts = Self::style(cx, self.variant, self.disabled, self.hovered, self.pressed, self.active);
         cx.set_layout(self.root, parts.layout);
         cx.set_visual(self.root, parts.visual);
+    }
+
+    fn set_icon(&mut self, cx: &mut Ctx<'_>, icon: Icon) {
+        let data = NodeData::Icon { icon, size: 16.0 };
+        if let Some(node) = self.icon {
+            cx.set_data(node, data);
+            return;
+        }
+        let node = cx.create_child(self.root, data);
+        let mut visual = VisualStyle::default();
+        visual.inherit_color = true;
+        visual.pointer_events = PointerEvents::None;
+        cx.set_layout(node, LayoutStyle::default());
+        cx.set_visual(node, visual);
+        self.icon = Some(node);
     }
 
     fn set_disabled(&mut self, disabled: bool) {
@@ -324,6 +366,14 @@ impl Widget for ButtonWidget {
                     self.apply_style(cx);
                 }
             }
+            ButtonMsg::Tooltip(tooltip) => cx.set_tooltip(self.root, tooltip.clone()),
+            ButtonMsg::Width(width) => cx.edit_layout(self.root, |layout| {
+                layout.width = Length::px(*width);
+            }),
+            ButtonMsg::Border(border) => cx.edit_layout(self.root, |layout| {
+                layout.border = *border;
+            }),
+            ButtonMsg::Icon(icon) => self.set_icon(cx, *icon),
         }
         true
     }

@@ -43,6 +43,7 @@ struct TabRow {
 enum TabsMsg {
     Select(usize),
     Theme(TabsTheme),
+    Width(f64),
 }
 
 pub(crate) struct TabsWidget {
@@ -88,6 +89,11 @@ impl Tabs {
     /// 切换排布方式（normal 等宽 / tag 按内容）。
     pub fn set_theme(&self, cx: &mut Ctx<'_>, theme: TabsTheme) {
         cx.tell(self.id, TabsMsg::Theme(theme));
+    }
+
+    /// 设置整行宽度。
+    pub fn set_width(&self, cx: &mut Ctx<'_>, width: f64) {
+        cx.tell(self.id, TabsMsg::Width(width));
     }
 
     /// 选中某一项：换文字色与指示条。
@@ -230,6 +236,9 @@ impl Widget for TabsWidget {
                 self.theme = *theme;
                 self.apply_tabs(cx);
             }
+            TabsMsg::Width(width) => cx.edit_layout(self.root, |layout| {
+                layout.width = Length::px(*width);
+            }),
         }
         true
     }

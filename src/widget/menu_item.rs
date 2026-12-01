@@ -81,6 +81,15 @@ impl MenuItem {
         cx.tell(self.id, MenuItemMsg::Label(text.into()));
     }
 
+    /// 实例句柄（宿主区分动作来源用）。
+    #[must_use]
+    pub const fn handle(&self) -> super::ctx::WidgetHandle {
+        super::ctx::WidgetHandle {
+            id: self.id,
+            root: self.root,
+        }
+    }
+
     /// 点中的是触发器。
     #[must_use]
     pub fn is_trigger(&self, node: Element) -> bool {
