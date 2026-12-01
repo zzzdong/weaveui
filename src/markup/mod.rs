@@ -18,7 +18,7 @@ mod custom;
 mod list;
 mod style;
 
-pub use build::{Built, build, build_in, dialog_spec};
+pub use build::{Action, Built, build, build_in, dialog_spec};
 pub use command::CommandFlow;
 pub use control::{Control, ControlValue, Structural};
 pub use custom::{CustomFactory, CustomWidget, register_custom, unregister_custom};

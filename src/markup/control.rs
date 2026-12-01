@@ -287,6 +287,14 @@ impl Control {
         }
     }
 
+    /// 按钮激活态（工具栏开关按钮用）；其它控件 panic。
+    pub fn set_active(&mut self, cx: &mut Ctx<'_>, active: bool) {
+        match &self.inner {
+            Inner::Button(button) => button.set_active(cx, active),
+            other => panic!("{} 不支持激活态", kind_of(other)),
+        }
+    }
+
     /// 写显隐（`<if test>`）。切 `display`，子树保留。
     pub fn set_visible(&mut self, cx: &mut Ctx<'_>, visible: bool) {
         if self.visible == Some(visible) {
@@ -409,10 +417,22 @@ impl Control {
         }
         let mut style = current;
         style.layout.display = display;
-        {
-            let parts = style;
-            cx.set_layout(node, parts.layout);
-            cx.set_visual(node, parts.visual);
+        let parts = style;
+        // 容器控件（Column/Row/Grid…）的根归属实例自己，宿主只能发样式消息。
+        match cx.owner_of(node) {
+            Some(owner) if owner != cx.widget_id() => {
+                cx.tell(
+                    owner,
+                    crate::widget::StyleMsg {
+                        layout: parts.layout,
+                        visual: parts.visual,
+                    },
+                );
+            }
+            _ => {
+                cx.set_layout(node, parts.layout);
+                cx.set_visual(node, parts.visual);
+            }
         }
     }
 }

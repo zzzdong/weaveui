@@ -12,7 +12,7 @@ use roxmltree::Node as Xml;
 
 use crate::dom::{
     AlignItems, DismissPolicy, Display, Element, FlexDirection, FontSpec, Icon, JustifyContent, NodeData, OverlaySpec,
-    ScrollAxis, ScrollbarDecl, ScrollbarVisibility, Style, TextVerticalAnchor,
+    RawCommand, ScrollAxis, ScrollbarDecl, ScrollbarVisibility, Style, TextVerticalAnchor,
 };
 use crate::widget::{
     Alert, AlertTheme, Avatar, Badge, BgToken, BorderToken, Breadcrumb, Button, ButtonVariant, Card, Center, Checkbox,
@@ -25,10 +25,30 @@ use super::control::{Baseline, Control, Inner, Structural};
 use super::custom;
 use super::style;
 
+/// XML 声明的事件种类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum EventKind {
+    Click,
+    Change,
+}
+
+/// 一条 XML 声明的事件动作。
+#[derive(Debug, Clone, Copy)]
+pub struct Action<'a, 'b> {
+    /// 事件属性里写的动作名（`on-click="NewConnection"`）。
+    pub name: &'a str,
+    /// 复合控件被点中的行下标（`Tabs` / `Select` / `List`）。
+    pub index: Option<usize>,
+    /// `TextChanged` 携带的新文本。
+    pub value: Option<&'b str>,
+}
+
 /// 物化结果：根节点 + `id` 到句柄的索引。
 pub struct Built {
     root: Element,
     nodes: HashMap<String, Control>,
+    /// 事件声明：`(节点, 事件种类) → 动作名`。
+    actions: HashMap<(Element, EventKind), String>,
     /// 根元素的主题基线：根不生成 `Control` 字段，但主题切换仍要重算。
     root_structural: Structural,
 }
@@ -66,6 +86,66 @@ impl Built {
         self.nodes
             .remove(id)
             .unwrap_or_else(|| panic!("{}", missing(id, &self.nodes)))
+    }
+
+    /// 按 `id` 借出一个可写控件（宿主运行期更新绑定用）。
+    ///
+    /// 句柄仍留在 `Built` 里，主题 `sync` 会继续覆盖它。
+    #[must_use]
+    pub fn control_mut(&mut self, id: &str) -> Option<&mut Control> {
+        self.nodes.get_mut(id)
+    }
+
+    /// 解析一条命令对应的 XML 事件动作。
+    ///
+    /// - 按钮等控件根上的 `on-click`：命中即返回动作名；
+    /// - `Tabs` / `Select` / `List` 的行点击：按 `on-change` 声明返回动作名 + 行下标；
+    /// - 输入框的 `TextChanged`：按 `on-change` 返回动作名 + 新文本。
+    #[must_use]
+    pub fn action_of<'a, 'b>(&'a self, command: &'b RawCommand) -> Option<Action<'a, 'b>> {
+        match command {
+            RawCommand::Click { key: Some(key), .. } => {
+                if let Some(name) = self.actions.get(&(*key, EventKind::Click)) {
+                    return Some(Action {
+                        name,
+                        index: None,
+                        value: None,
+                    });
+                }
+                for control in self.nodes.values() {
+                    if let Some(index) = control.index_of(*key)
+                        && let Some(name) = self.actions.get(&(control.node(), EventKind::Change))
+                    {
+                        return Some(Action {
+                            name,
+                            index: Some(index),
+                            value: None,
+                        });
+                    }
+                }
+                None
+            }
+            RawCommand::TextChanged { key, value, .. } => self
+                .actions
+                .get(&(*key, EventKind::Change))
+                .map(|name| Action {
+                    name,
+                    index: None,
+                    value: Some(value),
+                }),
+            _ => None,
+        }
+    }
+
+    /// 主题变化：重算根基线并让所有 `Control` 幂等重放自己的样式与显隐。
+    ///
+    /// 持有 `Built` 的宿主在 `Component::sync` 里调用它即可；根节点本身也在
+    /// `nodes` 里（声明了 `id` 时），因此不需要额外处理。
+    pub fn sync(&mut self, cx: &mut Ctx<'_>) {
+        self.root_structural.rebase(cx);
+        for control in self.nodes.values_mut() {
+            control.sync(cx);
+        }
     }
 }
 
@@ -133,18 +213,25 @@ pub fn build(cx: &mut Ctx<'_>, xml: &str) -> Built {
     attach_tooltip(cx, root_id, &attrs);
 
     let mut nodes = HashMap::new();
+    let mut actions = HashMap::new();
     if let Some(id) = attr(&attrs, "id") {
         nodes.insert(id.to_owned(), root_control);
+    }
+    for (attribute, kind) in [("on-click", EventKind::Click), ("on-change", EventKind::Change)] {
+        if let Some(name) = attr(&attrs, attribute) {
+            actions.insert((root_id, kind), name.to_owned());
+        }
     }
     for child in root.children().filter(Xml::is_element) {
         if is_deferred(child.tag_name().name()) {
             continue;
         }
-        element(cx, root_id, child, &mut nodes);
+        element(cx, root_id, child, &mut nodes, &mut actions);
     }
     Built {
         root: root_id,
         nodes,
+        actions,
         root_structural: Structural::new(root_id, root_baseline),
     }
 }
@@ -159,7 +246,8 @@ pub fn build_in(cx: &mut Ctx<'_>, parent: Element, xml: &str) -> Built {
     let doc = roxmltree::Document::parse(xml).unwrap_or_else(|error| panic!("XML 解析失败：{error}"));
     let root = doc.root_element();
     let mut nodes = HashMap::new();
-    element(cx, parent, root, &mut nodes);
+    let mut actions = HashMap::new();
+    element(cx, parent, root, &mut nodes, &mut actions);
     let id = root
         .attribute("id")
         .unwrap_or_else(|| panic!("行模板的根元素 <{}> 需要 id", root.tag_name().name()))
@@ -171,11 +259,18 @@ pub fn build_in(cx: &mut Ctx<'_>, parent: Element, xml: &str) -> Built {
     Built {
         root: root_id,
         nodes,
+        actions,
         root_structural: Structural::new(root_id, root_baseline),
     }
 }
 
-fn element(cx: &mut Ctx<'_>, parent: Element, el: Xml<'_, '_>, nodes: &mut HashMap<String, Control>) {
+fn element(
+    cx: &mut Ctx<'_>,
+    parent: Element,
+    el: Xml<'_, '_>,
+    nodes: &mut HashMap<String, Control>,
+    actions: &mut HashMap<(Element, EventKind), String>,
+) {
     let tag = el.tag_name().name();
     let attrs = attrs_of(el);
 
@@ -271,6 +366,9 @@ fn element(cx: &mut Ctx<'_>, parent: Element, el: Xml<'_, '_>, nodes: &mut HashM
             // 初值必须走原语写值：`NodeData::TextInput.initial` 只是种子，不产生失效。
             if let Some(value) = attr(&attrs, "value").and_then(plain) {
                 field.set_value(cx, value);
+            }
+            if bool_attr(&attrs, "secure").unwrap_or(false) {
+                field.set_secure(cx, true);
             }
             Control::new(Inner::TextField(field), attrs.clone())
         }
@@ -412,7 +510,11 @@ fn element(cx: &mut Ctx<'_>, parent: Element, el: Xml<'_, '_>, nodes: &mut HashM
     // 样式属性已交给工厂，在控件自己的 `build` 里合并。
     if !control.is_custom() {
         style::apply(cx, node, &attrs);
-        attach_tooltip(cx, node, &attrs);
+        // 控件根节点的归属权在控件实例自己手里（例如 Button），宿主只能通过控件
+        // 消息设置提示；这类控件已在构造函数里读 `tooltip`，这里只处理结构节点。
+        if cx.owner_of(node) == Some(cx.widget_id()) {
+            attach_tooltip(cx, node, &attrs);
+        }
     }
 
     if let Some(id) = attr(&attrs, "id") {
@@ -422,6 +524,13 @@ fn element(cx: &mut Ctx<'_>, parent: Element, el: Xml<'_, '_>, nodes: &mut HashM
         nodes.insert(id.to_owned(), control);
     }
 
+    // 事件声明：`on-click` / `on-change` 记到动作表，由宿主用 `Built::action_of` 取回。
+    for (attribute, kind) in [("on-click", EventKind::Click), ("on-change", EventKind::Change)] {
+        if let Some(name) = attr(&attrs, attribute) {
+            actions.insert((node, kind), name.to_owned());
+        }
+    }
+
     // 容器继续建子节点；`for` 的模板由 `build_in` 逐行建，这里必须跳过，
     // 否则每行都会多出一份（而且外层这次建出来的没人认领）。
     if is_container(tag) && tag != "for" {
@@ -429,7 +538,7 @@ fn element(cx: &mut Ctx<'_>, parent: Element, el: Xml<'_, '_>, nodes: &mut HashM
             if is_deferred(child.tag_name().name()) {
                 continue;
             }
-            element(cx, content, child, nodes);
+            element(cx, content, child, nodes, actions);
         }
     } else if tag != "for" && !is_deferred(tag) && el.children().any(|child| Xml::is_element(&child)) {
         panic!("<{tag}> 是叶子标签，不能承载子元素");
@@ -465,6 +574,12 @@ fn button_control(cx: &mut Ctx<'_>, parent: Element, el: Xml<'_, '_>, attrs: &[(
     let button = Button::build(cx, parent, label);
     if let Some(variant) = attr(attrs, "variant") {
         button.set_variant(cx, button_variant(variant));
+    }
+    if let Some(icon) = attr(attrs, "icon") {
+        button.set_icon(cx, icon_of(icon));
+    }
+    if let Some(tooltip) = attr(attrs, "tooltip") {
+        button.set_tooltip(cx, Some(Arc::from(tooltip)));
     }
     if let Some(disabled) = bool_attr(attrs, "disabled") {
         button.set_disabled(cx, disabled);
@@ -615,6 +730,7 @@ fn button_variant(value: &str) -> ButtonVariant {
         "outline" => ButtonVariant::Outline,
         "dashed" => ButtonVariant::Dashed,
         "text" => ButtonVariant::Text,
+        "icon" => ButtonVariant::Icon,
         _ => panic!("variant=\"{value}\" 非法"),
     }
 }
