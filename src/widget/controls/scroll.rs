@@ -1,12 +1,10 @@
 //! `scroll` 控件：把任意子树放进一个 `ScrollView` 节点。
 
-use std::any::Any;
-
 use crate::dom::{
     Element, LayoutStyle, Length, NodeData, PrimitiveState, RawCommand, ScrollAxis, ScrollbarDecl, ScrollbarVisibility,
     VisualStyle,
 };
-use crate::widget::ctx::{Ctx, StyleMsg, Widget};
+use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, MiscToken};
 
 /// 通用滚动容器句柄。
@@ -65,8 +63,15 @@ impl ScrollWidget {
         layout.width = self.width.map_or(Length::Auto, Length::px);
         layout.height = self.height.map_or(Length::Auto, Length::px);
         visual.background = theme.bg(BgToken::SpecialComponent);
-        cx.set_layout(self.root, layout);
-        cx.set_visual(self.root, visual);
+        cx.edit_layout(self.root, |slot| {
+            if self.width.is_some() {
+                slot.width = layout.width;
+            }
+            if self.height.is_some() {
+                slot.height = layout.height;
+            }
+        });
+        cx.edit_visual(self.root, |slot| slot.background = visual.background);
     }
 }
 
@@ -93,14 +98,5 @@ impl Widget for ScrollWidget {
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
         self.apply(cx);
-    }
-
-    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
-        let Some(style) = msg.downcast_ref::<StyleMsg>() else {
-            return false;
-        };
-        cx.set_layout(self.root, style.layout);
-        cx.set_visual(self.root, style.visual.clone());
-        true
     }
 }

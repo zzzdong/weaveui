@@ -1,6 +1,5 @@
 //! `breadcrumb` 控件：面包屑导航（TDesign：普通项占位灰，当前项主色，hover 品牌色）。
 
-use std::any::Any;
 use std::sync::Arc;
 
 use super::util::font_spec;
@@ -9,7 +8,7 @@ use crate::dom::{
     VisualStyle,
 };
 use crate::geom::Size;
-use crate::widget::ctx::{Ctx, StyleMsg, Widget};
+use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{FontToken, Shade, TextToken};
 
 /// 面包屑值句柄。
@@ -76,8 +75,8 @@ impl BreadcrumbWidget {
             } else {
                 theme.text(TextToken::Placeholder)
             };
-            cx.set_layout(*node, LayoutStyle::default());
-            cx.set_visual(*node, visual);
+            cx.edit_layout(*node, |layout| *layout = LayoutStyle::default());
+            cx.edit_visual(*node, |slot| *slot = visual);
         }
     }
 }
@@ -137,14 +136,5 @@ impl Widget for BreadcrumbWidget {
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
         self.apply(cx);
-    }
-
-    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
-        let Some(style) = msg.downcast_ref::<StyleMsg>() else {
-            return false;
-        };
-        cx.set_layout(self.root, style.layout);
-        cx.set_visual(self.root, style.visual.clone());
-        true
     }
 }
