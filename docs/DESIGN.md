@@ -167,8 +167,11 @@ pub trait Component: 'static {
 
 读：`bounds` / `kind` / `value` / `slider` / `owner_of` / `handle_of`。
 
-副作用：`post`（下一轮路由）/ `post_to_parent` / `wake_in`；
+副作用：`post`（下一轮路由）/ `post_to_parent` / `wake_in` / `set_clipboard`；
 浮层：`open_overlay` / `open_overlay_for` / `close_overlay`。
+
+`set_clipboard` 与原语产出的 `Effect::Clipboard` 走同一条通道：控件只排队，
+真正的系统调用由 `Runtime` 在帧末交给宿主（自绘内容没有文本编辑器可委托）。
 
 **写入权 = 自己的逻辑子树**（自己 + 全部逻辑后代）：
 
@@ -196,6 +199,12 @@ pub trait Component: 'static {
 `Pagination` / `Statistic` / `Steps` / `Input` / `InputNumber`。
 
 另有管理型辅助 `MessageHost`（统一管理多条 `Message` 的堆叠与回收）。
+
+- `Tree::set_nodes` 换整份节点集：句柄只登记脏位，行池由控件自己的 `tick` 对齐
+  （按 id 复用 / 补建 / 删除），展开与选中按 id 保留。行是控件私有结构，结构增删
+  必须发生在控件自己的 `Ctx` 里，否则 `take_owners` 会把它当成"被删子树里的控件"卸载。
+- 是否有展开箭头由 `TreeNode::expandable` 决定，不由 `children` 是否为空推出：
+  懒加载目录用 `TreeNode::lazy` 先给箭头，子项到达后再 `set_nodes` 补上。
 
 ### 4.4 浮层
 

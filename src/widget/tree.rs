@@ -8,7 +8,7 @@ use std::any::Any;
 use std::rc::Rc;
 
 use super::arena::{Arena, Reserver};
-use super::ctx::{Ctx, EffectSink, MountSink, PendingEdit, PendingEdits};
+use super::ctx::{Ctx, EffectSink, MountSink, PendingClipboard, PendingEdit, PendingEdits};
 use super::theme::UiTheme;
 
 /// 一次定时请求。
@@ -116,6 +116,8 @@ pub struct WidgetTree {
     theme: Rc<UiTheme>,
     /// 程序化编辑动作队列：控件写入，`Runtime` 帧首取走并投递。
     edits: PendingEdits,
+    /// 写剪贴板队列：控件写入，`Runtime` 帧末交给宿主执行。
+    clipboard: PendingClipboard,
 }
 
 impl WidgetTree {
@@ -128,6 +130,7 @@ impl WidgetTree {
             theme_dirty: false,
             theme: Rc::new(UiTheme::default()),
             edits: PendingEdits::default(),
+            clipboard: PendingClipboard::default(),
         }
     }
 
@@ -141,6 +144,18 @@ impl WidgetTree {
     #[must_use]
     pub(crate) fn take_edits(&self) -> Vec<PendingEdit> {
         self.edits.borrow_mut().drain(..).collect()
+    }
+
+    /// 写剪贴板队列的共享句柄（写入端）。
+    #[must_use]
+    pub(crate) fn clipboard(&self) -> PendingClipboard {
+        Rc::clone(&self.clipboard)
+    }
+
+    /// 取走本帧排队的剪贴板文本。
+    #[must_use]
+    pub(crate) fn take_clipboard(&self) -> Vec<String> {
+        self.clipboard.borrow_mut().drain(..).collect()
     }
 
     /// 当前主题（只读借用）。
@@ -260,6 +275,7 @@ impl WidgetTree {
         let scope = self.dispatch_scope(parent);
         let grandparent = self.parent_of(parent);
         let edits = self.edits();
+        let clipboard = self.clipboard();
         let Some(slot) = self.widgets.get_mut(parent) else {
             return;
         };
@@ -282,6 +298,7 @@ impl WidgetTree {
                 timers: &mut timers,
                 actions: &mut new_actions,
                 edits,
+                clipboard,
             },
             MountSink {
                 mounts: &mut new_mounts,
@@ -344,6 +361,7 @@ impl WidgetTree {
         let parent = self.parent_of(id);
         let scope = self.dispatch_scope(id);
         let edits = self.edits();
+        let clipboard = self.clipboard();
         let Some(slot) = self.widgets.get_mut(id) else {
             return;
         };
@@ -367,6 +385,7 @@ impl WidgetTree {
                     timers: &mut timers,
                     actions: &mut actions,
                     edits,
+                    clipboard,
                 },
                 MountSink {
                     mounts: &mut mounts,
@@ -524,6 +543,7 @@ impl WidgetTree {
         let parent = self.parent_of(id);
         let scope = self.dispatch_scope(id);
         let edits = self.edits();
+        let clipboard = self.clipboard();
         let slot = self.widgets.get_mut(id)?;
         let root = slot.root;
         let mut posted = Vec::new();
@@ -545,6 +565,7 @@ impl WidgetTree {
                     timers: &mut timers,
                     actions: &mut actions,
                     edits,
+                    clipboard,
                 },
                 MountSink {
                     mounts: &mut mounts,
@@ -572,6 +593,7 @@ impl WidgetTree {
         let parent = self.parent_of(id);
         let scope = self.dispatch_scope(id);
         let edits = self.edits();
+        let clipboard = self.clipboard();
         let slot = self.widgets.get_mut(id)?;
         let root = slot.root;
         let mut posted = Vec::new();
@@ -593,6 +615,7 @@ impl WidgetTree {
                     timers: &mut timers,
                     actions: &mut actions,
                     edits,
+                    clipboard,
                 },
                 MountSink {
                     mounts: &mut mounts,
@@ -623,6 +646,7 @@ impl WidgetTree {
             let parent = self.parent_of(id);
             let scope = self.dispatch_scope(id);
             let edits = self.edits();
+            let clipboard = self.clipboard();
             let Some(slot) = self.widgets.get_mut(id) else {
                 continue;
             };
@@ -646,6 +670,7 @@ impl WidgetTree {
                         timers: &mut timers,
                         actions: &mut actions,
                         edits,
+                        clipboard,
                     },
                     MountSink {
                         mounts: &mut mounts,

@@ -87,6 +87,62 @@ pub fn input_value(store: &Dom, node: Element) -> Option<String> {
     }
 }
 
+/// 终端式被动捕获面：只接键、不自绘文本；用于验证旁路按键与剪贴板通道。
+#[derive(Default)]
+pub struct Viewer {
+    pub capture: Element,
+    /// 收到的按键名（`RawCommand::Key`）。
+    pub keys: Vec<String>,
+}
+
+impl Component for Viewer {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        let layout = LayoutStyle {
+            width: weaveui::dom::Length::px(200.0),
+            height: weaveui::dom::Length::px(120.0),
+            ..LayoutStyle::default()
+        };
+        cx.set_layout(root, layout);
+        self.capture = cx.create_child(
+            root,
+            NodeData::TextInput {
+                initial: "".into(),
+                placeholder: "".into(),
+                font: FontSpec::default(),
+                multiline: false,
+                secure: false,
+                placeholder_color: None,
+                selection_color: None,
+                passive: true,
+                ime: false,
+                context_menu: false,
+            },
+        );
+        cx.set_layout(
+            self.capture,
+            LayoutStyle {
+                position: weaveui::dom::PositionType::Absolute,
+                inset: weaveui::geom::Edges::all(0.0),
+                ..LayoutStyle::default()
+            },
+        );
+        root
+    }
+
+    fn command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> bool {
+        let RawCommand::Key { name, ctrl, shift, .. } = command else {
+            return false;
+        };
+        self.keys.push(name.to_string());
+        if *ctrl && *shift && name.eq_ignore_ascii_case("c") {
+            cx.set_clipboard("选中文本");
+            return true;
+        }
+        true
+    }
+}
+
 pub fn number_value(runtime: &Runtime, input: Element) -> f64 {
     input_value(runtime.store(), input)
         .and_then(|text| text.trim().parse().ok())

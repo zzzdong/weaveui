@@ -573,6 +573,8 @@ fn edit_actions_reach_the_focused_input() {
 struct PopupMenuItemHost {
     menu: Option<MenuItem>,
     picked: Option<usize>,
+    /// 右键打开前先禁用的项（测试用）。
+    disabled: Option<usize>,
 }
 
 impl Component for PopupMenuItemHost {
@@ -592,6 +594,9 @@ impl Component for PopupMenuItemHost {
         if let RawCommand::ContextClick { x, y, .. } = command
             && let Some(menu) = &self.menu
         {
+            if let Some(index) = self.disabled {
+                menu.set_item_enabled(cx, index, false);
+            }
             menu.open_at(cx, *x, *y);
             return true;
         }
@@ -691,6 +696,53 @@ fn popup_menu_opens_selects_and_dismisses() {
     runtime.run_frame(&mut no_host, 0.016);
     assert!(runtime.store().overlays().is_empty());
     assert_eq!(runtime.component_mut::<PopupMenuItemHost>(id).unwrap().picked, Some(1));
+}
+
+#[test]
+fn disabled_menu_item_ignores_hover_and_clicks() {
+    let mut runtime = Runtime::new(300, 240);
+    let id = runtime.mount(PopupMenuItemHost::default()).id;
+    let mut no_host = NoHost::default();
+    runtime.run_frame(&mut no_host, 0.016);
+
+    runtime.component_mut::<PopupMenuItemHost>(id).unwrap().disabled = Some(1);
+    runtime.secondary_down(280.0, 30.0);
+    runtime.secondary_up(280.0, 30.0);
+    runtime.run_frame(&mut no_host, 0.016);
+    assert_eq!(runtime.store().overlays().len(), 1);
+
+    let item = runtime
+        .component_mut::<PopupMenuItemHost>(id)
+        .unwrap()
+        .menu
+        .as_ref()
+        .unwrap()
+        .item_root(1)
+        .expect("第二项存在");
+    let background =
+        |runtime: &Runtime, node: Element| runtime.store().get(node).expect("节点存在").style().visual.background;
+    let base = background(&runtime, item);
+    let center = runtime
+        .store()
+        .get(item)
+        .expect("菜单项存在")
+        .layout()
+        .bounds()
+        .center();
+
+    // 悬停不写高亮；点击既不上报也不收起菜单。
+    runtime.pointer_move(center.x, center.y);
+    runtime.run_frame(&mut no_host, 0.016);
+    assert_eq!(background(&runtime, item), base, "禁用项不应有悬停底色");
+    runtime.pointer_down(center.x, center.y);
+    runtime.pointer_up(center.x, center.y);
+    runtime.run_frame(&mut no_host, 0.016);
+    assert_eq!(
+        runtime.component_mut::<PopupMenuItemHost>(id).unwrap().picked,
+        None,
+        "禁用项不产生选中动作"
+    );
+    assert_eq!(runtime.store().overlays().len(), 1, "禁用项点击后菜单保持打开");
 }
 
 #[test]
@@ -902,4 +954,47 @@ fn menu_bar_groups_titles_left_and_opens_one_menu_at_a_time() {
         Some((1, 0))
     );
     assert!(runtime.store().overlays().is_empty());
+}
+
+#[test]
+fn tab_is_business_input_for_a_passive_capture() {
+    let mut runtime = Runtime::new(240, 160);
+    let id = runtime.mount(Viewer::default()).id;
+    let mut no_host = NoHost::default();
+    runtime.run_frame(&mut no_host, 0.016);
+    assert!(runtime.focus_passive(), "被动捕获面能取得焦点");
+
+    runtime.key("Tab", None, false, false);
+    runtime.run_frame(&mut no_host, 0.016);
+    assert_eq!(
+        runtime.component_mut::<Viewer>(id).expect("宿主存在").keys,
+        vec!["Tab".to_owned()],
+        "Tab 必须作为业务按键送到被动捕获面"
+    );
+    assert!(runtime.focus_passive(), "Tab 不该把焦点切走");
+}
+
+#[test]
+fn clipboard_requests_from_a_component_reach_the_host() {
+    let mut runtime = Runtime::new(240, 160);
+    let id = runtime.mount(Viewer::default()).id;
+    let mut no_host = NoHost::default();
+    runtime.run_frame(&mut no_host, 0.016);
+    assert!(runtime.focus_passive(), "被动捕获面能取得焦点");
+
+    runtime.key("c", None, true, true);
+    runtime.run_frame(&mut no_host, 0.016);
+    assert!(
+        runtime
+            .component_mut::<Viewer>(id)
+            .expect("宿主存在")
+            .keys
+            .contains(&"c".to_owned()),
+        "Ctrl+Shift+C 先到捕获面"
+    );
+    assert_eq!(
+        no_host.clipboard.as_deref(),
+        Some("选中文本"),
+        "组件请求的剪贴板文本要在帧末交给宿主"
+    );
 }

@@ -26,6 +26,11 @@ pub struct TreeNode {
     pub label: Arc<str>,
     /// 子节点。
     pub children: Vec<TreeNode>,
+    /// 是否显示展开箭头。
+    ///
+    /// 懒加载目录（子项按需拉取）在子项到达前也必须能展开，所以分支身份不能只由
+    /// `children` 是否为空推出。
+    pub expandable: bool,
 }
 
 impl TreeNode {
@@ -36,6 +41,7 @@ impl TreeNode {
             id,
             label: label.into(),
             children: Vec::new(),
+            expandable: false,
         }
     }
 
@@ -46,6 +52,18 @@ impl TreeNode {
             id,
             label: label.into(),
             children,
+            expandable: true,
+        }
+    }
+
+    /// 懒加载分支：先给箭头，子项由后续 `Tree::set_nodes` 补上。
+    #[must_use]
+    pub fn lazy(id: u64, label: impl Into<Arc<str>>) -> Self {
+        Self {
+            id,
+            label: label.into(),
+            children: Vec::new(),
+            expandable: true,
         }
     }
 }
@@ -77,6 +95,11 @@ pub(crate) struct TreeData {
     expanded: HashSet<u64>,
     selected: Option<u64>,
     hovered: Option<u64>,
+    /// 节点集被换过，等控件自己的 `tick` 对齐行池。
+    ///
+    /// 行是控件私有结构：增删必须用控件自己的 `Ctx`（`take_owners` 才不会把它
+    /// 当成"被删子树里的控件"而卸载），所以句柄只登记脏位。
+    dirty: bool,
 }
 
 /// 树值句柄。
@@ -103,6 +126,7 @@ impl Tree {
             expanded: HashSet::new(),
             selected: None,
             hovered: None,
+            dirty: false,
         }));
         let handle = cx.mount_control(parent, TreeWidget::new(Rc::clone(&data)));
         let root = handle.root;
@@ -145,6 +169,104 @@ impl Tree {
         let mut data = self.data.borrow_mut();
         data.selected = id;
         apply_selection(cx, &data);
+    }
+
+    /// 替换整棵树的数据：下一帧由控件自己对齐行池（按 id 复用、补建、删除）。
+    ///
+    /// 展开集合与选中项按 id 保留；id 消失时一并清掉。
+    pub fn set_nodes(&self, nodes: Vec<TreeNode>) {
+        let mut data = self.data.borrow_mut();
+        if data.nodes == nodes {
+            return;
+        }
+        data.nodes = nodes;
+        data.dirty = true;
+    }
+}
+
+/// 把行池对齐到当前节点集：复用同 id 的行、补建新行、删除消失的行。
+fn reconcile_rows(cx: &mut Ctx<'_>, root: Element, data: &mut TreeData) {
+    let mut flat = Vec::new();
+    flatten_all(&data.nodes, 0, &mut flat);
+
+    let mut old = std::mem::take(&mut data.rows);
+    let mut rows = Vec::with_capacity(flat.len());
+    for meta in &flat {
+        let existing = old
+            .iter()
+            .position(|row| row.id == meta.id)
+            .map(|index| old.remove(index));
+        let row = match existing {
+            // 箭头是结构化零件：叶子与分支互转时整行重造。
+            Some(row) if row.arrow.is_some() == meta.has_children => row,
+            Some(row) => {
+                cx.remove(row.row);
+                create_row(cx, root, meta)
+            }
+            None => create_row(cx, root, meta),
+        };
+        cx.set_text(row.label, Arc::clone(&meta.label));
+        rows.push(row);
+    }
+    for row in &old {
+        cx.remove(row.row);
+    }
+
+    data.rows = rows;
+    let ids: HashSet<u64> = data.rows.iter().map(|row| row.id).collect();
+    data.expanded.retain(|id| ids.contains(id));
+    data.selected = data.selected.filter(|id| ids.contains(id));
+    data.hovered = data.hovered.filter(|id| ids.contains(id));
+    rebuild(cx, root, data, true);
+}
+
+fn create_row(cx: &mut Ctx<'_>, root: Element, meta: &VisibleRow) -> TreeRow {
+    let theme = cx.theme_shared();
+    let icon = theme.px(SizeToken::Icon);
+    let row = cx.create_child(root, NodeData::Div);
+    let (arrow, glyph) = if meta.has_children {
+        let arrow = cx.create_child(row, NodeData::Div);
+        cx.edit_layout(arrow, |layout| {
+            layout.width = Length::px(icon);
+            layout.height = Length::px(icon);
+            layout.justify_content = JustifyContent::Center;
+            layout.align_items = AlignItems::Center;
+        });
+        cx.edit_visual(arrow, |visual| visual.cursor = Cursor::Pointer);
+        let glyph = cx.create_child(
+            arrow,
+            NodeData::Icon {
+                icon: if meta.expanded {
+                    Icon::ChevronDown
+                } else {
+                    Icon::ChevronRight
+                },
+                size: icon,
+            },
+        );
+        cx.set_layout(glyph, LayoutStyle::default());
+        (Some(arrow), Some(glyph))
+    } else {
+        (None, None)
+    };
+    let mut label_visual = VisualStyle::default();
+    label_visual.inherit_color = true;
+    label_visual.text_vertical_anchor = TextVerticalAnchor::Cap;
+    let label = cx.create_child(
+        row,
+        NodeData::Text {
+            content: Arc::clone(&meta.label),
+            font: font_spec(theme.font(FontToken::BodyMedium)),
+        },
+    );
+    cx.set_layout(label, LayoutStyle::default());
+    cx.set_visual(label, label_visual);
+    TreeRow {
+        id: meta.id,
+        row,
+        arrow,
+        glyph,
+        label,
     }
 }
 
@@ -259,50 +381,9 @@ impl Widget for TreeWidget {
 
         let mut flat = Vec::new();
         flatten_all(&self.data.borrow().nodes, 0, &mut flat);
-        let icon = theme.px(SizeToken::Icon);
         let mut rows = Vec::with_capacity(flat.len());
-        for meta in flat {
-            let row = cx.create_child(root, NodeData::Div);
-            let (arrow, glyph) = if meta.has_children {
-                let arrow = cx.create_child(row, NodeData::Div);
-                cx.edit_layout(arrow, |layout| {
-                    layout.width = Length::px(icon);
-                    layout.height = Length::px(icon);
-                    layout.justify_content = JustifyContent::Center;
-                    layout.align_items = AlignItems::Center;
-                });
-                cx.edit_visual(arrow, |visual| visual.cursor = Cursor::Pointer);
-                let glyph = cx.create_child(
-                    arrow,
-                    NodeData::Icon {
-                        icon: Icon::ChevronRight,
-                        size: icon,
-                    },
-                );
-                cx.set_layout(glyph, LayoutStyle::default());
-                (Some(arrow), Some(glyph))
-            } else {
-                (None, None)
-            };
-            let mut label_visual = VisualStyle::default();
-            label_visual.inherit_color = true;
-            label_visual.text_vertical_anchor = TextVerticalAnchor::Cap;
-            let label = cx.create_child(
-                row,
-                NodeData::Text {
-                    content: Arc::clone(&meta.label),
-                    font: font_spec(theme.font(FontToken::BodyMedium)),
-                },
-            );
-            cx.set_layout(label, LayoutStyle::default());
-            cx.set_visual(label, label_visual);
-            rows.push(TreeRow {
-                id: meta.id,
-                row,
-                arrow,
-                glyph,
-                label,
-            });
+        for meta in &flat {
+            rows.push(create_row(cx, root, meta));
         }
         self.root = root;
         {
@@ -365,6 +446,18 @@ impl Widget for TreeWidget {
         let data = self.data.borrow();
         apply_selection(cx, &data);
     }
+
+    fn tick(&mut self, _dt: f64, cx: &mut Ctx<'_>) {
+        let pending = {
+            let mut data = self.data.borrow_mut();
+            std::mem::take(&mut data.dirty)
+        };
+        if !pending {
+            return;
+        }
+        let mut data = self.data.borrow_mut();
+        reconcile_rows(cx, self.root, &mut data);
+    }
 }
 
 struct VisibleRow {
@@ -377,7 +470,7 @@ struct VisibleRow {
 
 fn flatten(nodes: &[TreeNode], expanded: &HashSet<u64>, depth: usize, out: &mut Vec<VisibleRow>) {
     for node in nodes {
-        let has_children = !node.children.is_empty();
+        let has_children = node.expandable || !node.children.is_empty();
         let is_expanded = has_children && expanded.contains(&node.id);
         out.push(VisibleRow {
             id: node.id,
@@ -398,7 +491,7 @@ fn flatten_all(nodes: &[TreeNode], depth: usize, out: &mut Vec<VisibleRow>) {
             id: node.id,
             depth,
             label: Arc::clone(&node.label),
-            has_children: !node.children.is_empty(),
+            has_children: node.expandable || !node.children.is_empty(),
             expanded: false,
         });
         flatten_all(&node.children, depth + 1, out);

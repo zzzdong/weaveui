@@ -244,6 +244,8 @@ struct Explorer {
     tree: Option<Tree>,
     expanded: std::collections::HashSet<u64>,
     selected: Option<u64>,
+    /// 待写入树的整份数据：测试用 `tick` 模拟宿主推送。
+    pending: Option<Vec<TreeNode>>,
 }
 
 impl Component for Explorer {
@@ -284,6 +286,15 @@ impl Component for Explorer {
                 true
             }
             None => false,
+        }
+    }
+
+    fn tick(&mut self, _dt: f64, _cx: &mut Ctx<'_>) {
+        let Some(nodes) = self.pending.take() else {
+            return;
+        };
+        if let Some(tree) = &self.tree {
+            tree.set_nodes(nodes);
         }
     }
 }
@@ -1263,6 +1274,168 @@ fn tree_expands_collapses_and_selects() {
     runtime.pointer_up(center.x, center.y);
     runtime.run_frame(&mut host, 0.016);
     assert_eq!(visible(&runtime), 2);
+}
+
+#[test]
+fn tree_set_nodes_reconciles_rows_and_keeps_expansion() {
+    let mut runtime = Runtime::new(300, 300);
+    let id = runtime.mount(Explorer::default()).id;
+    let mut host = NoHost::default();
+    runtime.run_frame(&mut host, 0.016);
+
+    let root = runtime
+        .component_mut::<Explorer>(id)
+        .unwrap()
+        .tree
+        .as_ref()
+        .unwrap()
+        .root;
+    let visible = |runtime: &Runtime| {
+        runtime
+            .store()
+            .children(root)
+            .iter()
+            .filter(|node| {
+                runtime
+                    .store()
+                    .get(**node)
+                    .is_some_and(|node| node.style().layout.display != Display::None)
+            })
+            .count()
+    };
+    let click = |runtime: &mut Runtime, host: &mut NoHost, node: Element| {
+        let center = runtime.store().get(node).expect("节点存在").layout().bounds().center();
+        runtime.pointer_down(center.x, center.y);
+        runtime.pointer_up(center.x, center.y);
+        runtime.run_frame(host, 0.016);
+    };
+
+    let arrow = runtime
+        .component_mut::<Explorer>(id)
+        .unwrap()
+        .tree
+        .as_ref()
+        .unwrap()
+        .arrow_of(1)
+        .expect("分支有箭头");
+    click(&mut runtime, &mut host, arrow);
+    assert_eq!(visible(&runtime), 4, "展开 A 后四行");
+
+    let row_a = runtime
+        .component_mut::<Explorer>(id)
+        .unwrap()
+        .tree
+        .as_ref()
+        .unwrap()
+        .row_of(1)
+        .expect("A 行存在");
+
+    // A 下加一个子节点，B 由叶子变成分支。
+    runtime.component_mut::<Explorer>(id).unwrap().pending = Some(vec![
+        TreeNode::branch(
+            1,
+            "A",
+            vec![
+                TreeNode::leaf(2, "A1"),
+                TreeNode::leaf(3, "A2"),
+                TreeNode::leaf(5, "A3"),
+            ],
+        ),
+        TreeNode::branch(4, "B", vec![TreeNode::leaf(6, "B1")]),
+    ]);
+    runtime.run_frame(&mut host, 0.016);
+    runtime.run_frame(&mut host, 0.016);
+    assert_eq!(visible(&runtime), 5, "A 保持展开：A + 三个子行 + B");
+    let tree = runtime.component_mut::<Explorer>(id).unwrap().tree.as_ref().unwrap();
+    assert_eq!(tree.row_of(1), Some(row_a), "同 id 的行必须复用");
+    assert!(tree.row_of(5).is_some(), "新增节点补建了行");
+    assert!(tree.arrow_of(4).is_some(), "叶子转分支后要有箭头");
+    assert!(runtime.store().get(row_a).is_some());
+
+    // 删掉 A：行与展开态一起消失。
+    runtime.component_mut::<Explorer>(id).unwrap().pending =
+        Some(vec![TreeNode::branch(4, "B", vec![TreeNode::leaf(6, "B1")])]);
+    runtime.run_frame(&mut host, 0.016);
+    runtime.run_frame(&mut host, 0.016);
+    assert_eq!(visible(&runtime), 1, "只剩 B 一行");
+    assert!(runtime.store().get(row_a).is_none(), "消失节点的行必须从 DOM 删除");
+
+    // 同 id 的 A 再回来时是收起的：说明消失节点的展开态已被清掉。
+    runtime.component_mut::<Explorer>(id).unwrap().pending = Some(vec![
+        TreeNode::branch(1, "A", vec![TreeNode::leaf(2, "A1")]),
+        TreeNode::branch(4, "B", vec![TreeNode::leaf(6, "B1")]),
+    ]);
+    runtime.run_frame(&mut host, 0.016);
+    runtime.run_frame(&mut host, 0.016);
+    assert_eq!(visible(&runtime), 2, "A 重新出现时保持收起");
+}
+
+#[test]
+fn lazy_branch_keeps_its_arrow_until_children_arrive() {
+    let mut runtime = Runtime::new(300, 300);
+    let id = runtime.mount(Explorer::default()).id;
+    let mut host = NoHost::default();
+    runtime.run_frame(&mut host, 0.016);
+
+    let root = runtime
+        .component_mut::<Explorer>(id)
+        .unwrap()
+        .tree
+        .as_ref()
+        .unwrap()
+        .root;
+    let visible = |runtime: &Runtime| {
+        runtime
+            .store()
+            .children(root)
+            .iter()
+            .filter(|node| {
+                runtime
+                    .store()
+                    .get(**node)
+                    .is_some_and(|node| node.style().layout.display != Display::None)
+            })
+            .count()
+    };
+
+    // 子项还没加载的目录：先要有箭头。
+    runtime.component_mut::<Explorer>(id).unwrap().pending = Some(vec![TreeNode::lazy(10, "dir")]);
+    runtime.run_frame(&mut host, 0.016);
+    runtime.run_frame(&mut host, 0.016);
+    let arrow = runtime
+        .component_mut::<Explorer>(id)
+        .unwrap()
+        .tree
+        .as_ref()
+        .unwrap()
+        .arrow_of(10)
+        .expect("懒分支必须有箭头");
+    let center = runtime.store().get(arrow).expect("箭头存在").layout().bounds().center();
+    runtime.pointer_down(center.x, center.y);
+    runtime.pointer_up(center.x, center.y);
+    runtime.run_frame(&mut host, 0.016);
+    assert!(
+        runtime.component_mut::<Explorer>(id).unwrap().expanded.contains(&10),
+        "空子项的懒分支也能展开"
+    );
+    assert_eq!(visible(&runtime), 1, "子项没到之前只有目录一行");
+
+    // 子项到达：展开态还在，立刻显示子行。
+    runtime.component_mut::<Explorer>(id).unwrap().pending =
+        Some(vec![TreeNode::branch(10, "dir", vec![TreeNode::leaf(11, "child")])]);
+    runtime.run_frame(&mut host, 0.016);
+    runtime.run_frame(&mut host, 0.016);
+    assert_eq!(visible(&runtime), 2, "子项到达后直接展开显示");
+    assert!(
+        runtime
+            .component_mut::<Explorer>(id)
+            .unwrap()
+            .tree
+            .as_ref()
+            .unwrap()
+            .row_of(11)
+            .is_some()
+    );
 }
 
 #[test]

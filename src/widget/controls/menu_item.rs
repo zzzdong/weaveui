@@ -24,12 +24,13 @@ pub enum MenuItemAction {
     Selected(usize),
 }
 
-/// 菜单状态：浮层、触发器样式与悬停项。
+/// 菜单状态：浮层、触发器样式、悬停项与禁用项。
 #[derive(Debug, Clone)]
 pub(crate) struct MenuState {
     open: Option<OverlayHandle>,
     trigger_hovered: bool,
     hovered: Option<Element>,
+    disabled: Vec<bool>,
     base: Style,
     hover: Option<Color>,
 }
@@ -48,6 +49,7 @@ impl Default for MenuState {
             open: None,
             trigger_hovered: false,
             hovered: None,
+            disabled: Vec::new(),
             base: Style {
                 layout: base_layout,
                 visual: base_visual,
@@ -125,6 +127,23 @@ impl MenuItem {
         cx.set_text(self.parts.label, text);
     }
 
+    /// 启用 / 禁用某一项：禁用项不着色、不响应悬停与点击。
+    pub fn set_item_enabled(&self, cx: &mut Ctx<'_>, index: usize, enabled: bool) {
+        let state = {
+            let mut state = self.state.borrow_mut();
+            if state.disabled.len() <= index {
+                state.disabled.resize(index + 1, false);
+            }
+            let disabled = !enabled;
+            if state.disabled[index] == disabled {
+                return;
+            }
+            state.disabled[index] = disabled;
+            state.clone()
+        };
+        MenuParts::render_rows(cx, &self.parts.rows, &state);
+    }
+
     /// 实例句柄（宿主区分动作来源用）。
     #[must_use]
     pub fn handle(&self, cx: &Ctx<'_>) -> WidgetHandle {
@@ -186,9 +205,10 @@ impl MenuParts {
     fn render_rows(cx: &mut Ctx<'_>, rows: &[Element], state: &MenuState) {
         let theme = cx.theme_shared();
         let padding = theme.px(SizeToken::PaddingLr(PaddingLr::M));
-        for row in rows {
-            let hovered = state.hovered == Some(*row);
-            let parts = row_style(&theme, padding, hovered);
+        for (index, row) in rows.iter().enumerate() {
+            let disabled = state.disabled.get(index).copied().unwrap_or(false);
+            let hovered = state.hovered == Some(*row) && !disabled;
+            let parts = row_style(&theme, padding, hovered, disabled);
             cx.edit_layout(*row, |layout| *layout = parts.layout);
             cx.edit_visual(*row, |visual| *visual = parts.visual);
         }
@@ -247,15 +267,19 @@ impl MenuParts {
     }
 }
 
-fn row_style(theme: &UiTheme, padding: f64, hovered: bool) -> Style {
+fn row_style(theme: &UiTheme, padding: f64, hovered: bool, disabled: bool) -> Style {
     let mut layout = crate::dom::LayoutStyle::default();
     let mut visual = crate::dom::VisualStyle::default();
     layout.direction = FlexDirection::Row;
     layout.align_items = AlignItems::Center;
     layout.height = Length::px(32.0);
     layout.padding = Edges::new(0.0, padding, 0.0, padding);
-    visual.cursor = Cursor::Pointer;
-    visual.color = theme.text(TextToken::Primary);
+    visual.cursor = if disabled { Cursor::Default } else { Cursor::Pointer };
+    visual.color = theme.text(if disabled {
+        TextToken::Disabled
+    } else {
+        TextToken::Primary
+    });
     if hovered {
         visual.background = theme.bg(BgToken::ContainerHover);
     }
@@ -264,6 +288,7 @@ fn row_style(theme: &UiTheme, padding: f64, hovered: bool) -> Style {
 
 impl MenuItemWidget {
     fn new(label: Arc<str>, items: Vec<Arc<str>>, state: Rc<RefCell<MenuState>>) -> Self {
+        state.borrow_mut().disabled = vec![false; items.len()];
         Self {
             root: Element::default(),
             label_text: label,
@@ -380,6 +405,9 @@ impl Widget for MenuItemWidget {
                 let Some(index) = self.parts.index_of(*key) else {
                     return false;
                 };
+                if self.state.borrow().disabled.get(index).copied().unwrap_or(false) {
+                    return true;
+                }
                 self.parts.close(cx, &self.state);
                 cx.notify_parent(MenuItemAction::Selected(index));
                 true

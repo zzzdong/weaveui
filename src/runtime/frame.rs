@@ -715,6 +715,11 @@ impl Runtime {
         // tick 产出的命令留在路由器里，下一轮 run 处理。
         let tick_outcomes = self.ui.tick(dt, &mut self.store);
         self.ui.route_tick_outcomes(tick_outcomes, self.clock);
+        // 控件（自绘内容）排队的写剪贴板请求：与事件期的 `Effect::Clipboard`
+        // 同一条副作用通道，在这里一次交给宿主。
+        for text in self.ui.take_clipboard() {
+            host.set_clipboard(&text);
+        }
 
         // 1c. tooltip：延时到点后建一层独立浮层（不进组件实例表）。
         self.tooltip.sync_overlay(&mut self.store, self.ui.theme());
@@ -811,12 +816,15 @@ impl Runtime {
         let hint = if targeted { self.focused } else { hint };
         // Tab / Shift+Tab 是焦点遍历，不属于任何原语，也不归浮层策略管。
         // 例外：键盘已被被动捕获面接管时，Tab 是业务输入（终端里就是制表符），
-        // 不能再顺手把焦点切走——`Runtime::key` 已把它作为 `RawCommand::Key` 上报。
+        // 不能再顺手把焦点切走——`Runtime::key` 已把它作为 `RawCommand::Key` 上报，
+        // 这里必须把它放行到路由，否则那个旁路命令会随本次提前返回一起丢掉。
         if let RawEventKind::KeyPress { name, shift, .. } = &kind
             && name.as_ref() == KEY_TAB
         {
             if self.passive_focus_target().is_none() {
                 self.focus_step(*shift, report);
+            } else if let Some(command) = passive {
+                self.commands.push(command);
             }
             return;
         }

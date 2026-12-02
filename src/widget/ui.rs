@@ -39,6 +39,11 @@ impl UiRuntime {
         self.tree.take_edits()
     }
 
+    /// 取走本帧控件排队的写剪贴板文本。
+    pub(crate) fn take_clipboard(&mut self) -> Vec<String> {
+        self.tree.take_clipboard()
+    }
+
     /// 切换主题（下一帧统一 `sync`）。
     pub fn set_theme(&mut self, theme: UiTheme) {
         self.tree.set_theme(theme);
@@ -74,6 +79,7 @@ impl UiRuntime {
                     timers: &mut timers,
                     actions: &mut actions,
                     edits: self.tree.edits(),
+                    clipboard: self.tree.clipboard(),
                 },
                 MountSink {
                     mounts: &mut mounts,

@@ -33,12 +33,19 @@ pub(crate) struct PendingEdit {
 /// 程序化编辑动作队列：控件写入，`Runtime` 帧首取走。
 pub(crate) type PendingEdits = Rc<RefCell<Vec<PendingEdit>>>;
 
+/// 写剪贴板请求队列：控件写入，`Runtime` 帧末交给宿主执行。
+///
+/// 与 [`Effect::Clipboard`](crate::dom::Effect::Clipboard) 同一条副作用通道，
+/// 只是发起方从原语换成了组件 / 控件。
+pub(crate) type PendingClipboard = Rc<RefCell<Vec<String>>>;
+
 /// 命令、定时器、编辑动作与向上动作的写入通道。
 pub(crate) struct EffectSink<'a> {
     pub(crate) posted: &'a mut Vec<RawCommand>,
     pub(crate) timers: &'a mut Vec<TimerRequest>,
     pub(crate) actions: &'a mut Vec<PendingAction>,
     pub(crate) edits: PendingEdits,
+    pub(crate) clipboard: PendingClipboard,
 }
 
 /// 挂载 / 卸载请求与 id 发号器。
@@ -69,6 +76,7 @@ pub struct Ctx<'a> {
     timers: &'a mut Vec<TimerRequest>,
     actions: &'a mut Vec<PendingAction>,
     edits: PendingEdits,
+    clipboard: PendingClipboard,
     mounts: &'a mut Vec<PendingMount>,
     unmounts: &'a mut Vec<PendingUnmount>,
     removed: &'a mut Vec<WidgetId>,
@@ -100,6 +108,7 @@ impl<'a> Ctx<'a> {
             timers: effects.timers,
             actions: effects.actions,
             edits: effects.edits,
+            clipboard: effects.clipboard,
             mounts: mounts.mounts,
             unmounts: mounts.unmounts,
             removed: mounts.removed,
@@ -213,6 +222,14 @@ impl<'a> Ctx<'a> {
     pub fn set_value(&mut self, node: Element, value: &str) {
         self.assert_write(node);
         self.dom.set_value(node, value);
+    }
+
+    /// 请求宿主写系统剪贴板。
+    ///
+    /// 自绘控件（终端画布、代码视图）没有文本编辑器可委托，必须能自己产出
+    /// 与原语相同的 `Effect::Clipboard`；真正的系统调用仍由 Runtime 在帧边界执行。
+    pub fn set_clipboard(&mut self, text: impl Into<String>) {
+        self.clipboard.borrow_mut().push(text.into());
     }
 
     /// 请求对某个输入框执行程序化编辑（右键菜单 / 控件联动）。
@@ -367,6 +384,7 @@ impl<'a> Ctx<'a> {
                     timers: &mut timers,
                     actions: &mut actions,
                     edits: Rc::clone(&self.edits),
+                    clipboard: Rc::clone(&self.clipboard),
                 },
                 MountSink {
                     mounts: &mut mounts,
