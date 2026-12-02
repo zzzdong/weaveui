@@ -190,9 +190,13 @@ fn apply_style(&self, cx: &mut Ctx<'_>) {
 | S7d | `TextField` 内置右键菜单（剪切 / 复制 / 粘贴 / 全选），`NodeData::TextInput { context_menu }` 开关 | 右键→粘贴改文本；点外部关闭；右键不失焦 |
 | S7e | markup `<Dialog>` 改薄壳（生成的 `XxxDialog` 持 `Dialog` 句柄，内容建在 `dialog.body`） | 与 S7c 同一套生命周期；`tests/markup_dialog.rs` 按「内容常驻」重写 |
 
-S7a–S7d 已落地（`Dialog` 见 `widget/controls/dialog.rs`，右键菜单见 `widget/controls/text_field.rs`）。
-S7e 单独一批：它改变生成的字段语义（关闭时不再 `take` 掉内容），要先重写 `tests/markup_dialog.rs`
-的断言，再动宏。
+S7a–S7e 全部落地：
+
+- `Dialog` 在 `widget/controls/dialog.rs`，右键菜单在 `widget/controls/text_field.rs`；
+- markup 的 `XxxDialog` 现在只是一个薄壳：视图 `build` 时建好 `Dialog`，`vm.open` 只切浮层，
+  内容建在 `dialog.body` 里、关闭时不回收；
+- 语义变化已同步到测试：`tests/markup_dialog.rs` 改为「开合切浮层、内容常驻、关闭仍跟 VM 更新」，
+  原「关闭后整棵子树被删」的断言换成「面板搬回持有根」。
 
 ## 4. 关键决策（需确认）
 
