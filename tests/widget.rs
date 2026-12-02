@@ -1,5 +1,8 @@
 //! 保留式 Component 的最小闭环：build 一次 → 点击改状态 → 直接改 DOM → 局部重绘。
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use weaveui::dom::{
     DismissPolicy, Display, Dom, Element, EventFlow, FontSpec, GridTrackSize, LayoutStyle, Length, NodeData,
     OverlaySpec, Placement, PrimitiveState, RawCommand, Style, UiEvent, UiEventKind, VisualStyle, WidgetId,
@@ -1710,7 +1713,7 @@ impl Component for ButtonMessageHost {
         let RawCommand::Click { key: Some(key), .. } = command else {
             return false;
         };
-        let Some(button) = self.button else {
+        let Some(button) = self.button.as_ref() else {
             return false;
         };
         if *key != button.root {
@@ -1733,6 +1736,7 @@ fn button_click_bubbles_to_host_and_label_message_applies() {
         .component_mut::<ButtonMessageHost>(host.id)
         .expect("宿主存在")
         .button
+        .as_ref()
         .expect("按钮存在")
         .root;
     let center = runtime
@@ -1766,6 +1770,7 @@ fn button_theme_sync_is_automatic() {
         .component_mut::<ButtonMessageHost>(host.id)
         .expect("宿主存在")
         .button
+        .as_ref()
         .expect("按钮存在")
         .root;
     let light = runtime
@@ -2723,4 +2728,143 @@ fn select_width_survives_sync() {
         (bounds.width() - 240.0).abs() < 0.5,
         "sync 不得把宽度回滚到默认值：{bounds:?}"
     );
+}
+
+// ---- 写入权：自己的逻辑子树 ----
+
+/// 建一个 Div 并把内部节点登记到共享槽位，供其它实例尝试越界写入。
+struct Publisher {
+    slot: Rc<Cell<Option<Element>>>,
+}
+
+impl Component for Publisher {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        let inner = cx.create_child(root, NodeData::Div);
+        self.slot.set(Some(inner));
+        root
+    }
+}
+
+/// 父实例写子实例的节点：合法。
+struct DownWriter {
+    slot: Rc<Cell<Option<Element>>>,
+}
+
+impl Component for DownWriter {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        cx.mount(
+            root,
+            Publisher {
+                slot: Rc::clone(&self.slot),
+            },
+        );
+        let inner = self.slot.get().expect("子实例已建");
+        let layout = LayoutStyle {
+            width: Length::px(120.0),
+            ..LayoutStyle::default()
+        };
+        cx.set_layout(inner, layout);
+        root
+    }
+}
+
+#[test]
+fn parent_may_write_descendant_nodes() {
+    let mut runtime = Runtime::new(200, 120);
+    let slot = Rc::new(Cell::new(None));
+    runtime.mount(DownWriter { slot: Rc::clone(&slot) });
+    let mut host = NoHost::default();
+    runtime.run_frame(&mut host, 0.016);
+    assert!(slot.get().is_some(), "子节点应已建立");
+}
+
+/// 兄弟实例写对方的节点：禁止。
+struct Victim {
+    slot: Rc<Cell<Option<Element>>>,
+}
+
+impl Component for Victim {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        let inner = cx.create_child(root, NodeData::Div);
+        self.slot.set(Some(inner));
+        root
+    }
+}
+
+struct SiblingWriter {
+    victim: Rc<Cell<Option<Element>>>,
+}
+
+impl Component for SiblingWriter {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        let victim = self.victim.get().expect("受害者节点已就绪");
+        cx.set_layout(victim, LayoutStyle::default());
+        root
+    }
+}
+
+struct SiblingHost {
+    victim: Rc<Cell<Option<Element>>>,
+}
+
+impl Component for SiblingHost {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        cx.mount(
+            root,
+            Victim {
+                slot: Rc::clone(&self.victim),
+            },
+        );
+        cx.mount(
+            root,
+            SiblingWriter {
+                victim: Rc::clone(&self.victim),
+            },
+        );
+        root
+    }
+}
+
+#[test]
+#[should_panic(expected = "只能写自己逻辑子树内的节点")]
+fn sibling_may_not_write_other_instance() {
+    let mut runtime = Runtime::new(200, 120);
+    runtime.mount(SiblingHost {
+        victim: Rc::new(Cell::new(None)),
+    });
+}
+
+/// 子实例写父实例的节点：禁止。
+struct UpWriter {
+    target: Option<Element>,
+}
+
+impl Component for UpWriter {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        cx.set_layout(self.target.expect("父节点已传入"), LayoutStyle::default());
+        root
+    }
+}
+
+struct UpHost;
+
+impl Component for UpHost {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        cx.mount(root, UpWriter { target: Some(root) });
+        root
+    }
+}
+
+#[test]
+#[should_panic(expected = "只能写自己逻辑子树内的节点")]
+fn child_may_not_write_ancestor_nodes() {
+    let mut runtime = Runtime::new(200, 120);
+    runtime.mount(UpHost);
 }
