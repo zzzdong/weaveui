@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- XML 控件画廊：标签 = 控件，属性 = 构造参数 / 样式 / 绑定 / 动作。
+     markup 目前未接入 Space / VirtualList / Tree / MenuBar / MenuItem / Message；
+     这六个只在纯代码版 gallery.rs 中演示。 -->
+<Column id="root" fill="viewport" padding="16" gap="12">
+  <Text id="title" font="@font-title-large" text="weaveui 全控件画廊 · XML"/>
+  <Text id="status" color="@text-color-secondary" text="{status}"/>
+  <Divider/>
+
+  <Scroll id="content" grow="1" bg="@bg-color-container" padding="16" gap="14" align="start">
+    <Text font="@font-title-medium" text="文本与展示"/>
+    <Row gap="12" wrap="wrap" align="center">
+      <Text text="Text"/>
+      <Button id="hello" label="Button" on-click="SayHello"/>
+      <Button id="hello_outline" label="次级按钮" variant="outline" on-click="SayHello"/>
+      <Link text="Link"/>
+      <Tag>标签</Tag>
+      <Badge id="badge" value="{badge}"/>
+      <Avatar text="李" size="36"/>
+      <Loading>加载中</Loading>
+      <Statistic id="stat" label="访问量" text="{stat}"/>
+      <Icon name="star" size="20"/>
+    </Row>
+
+    <Text font="@font-title-medium" text="反馈与空态"/>
+    <Row gap="12" wrap="wrap" align="center">
+      <Alert kind="info">信息提示</Alert>
+      <Alert kind="success">成功提示</Alert>
+      <Alert kind="warning">警告提示</Alert>
+      <Alert kind="error">错误提示</Alert>
+      <Progress id="progress" value="{volume}" width="140"/>
+      <Empty>暂无数据</Empty>
+    </Row>
+    <Divider/>
+
+    <Text font="@font-title-medium" text="表单"/>
+    <Row gap="12" wrap="wrap" align="center">
+      <TextField id="name" placeholder="请输入文本" value="{name}" on-change="Rename"/>
+      <InputNumber id="number" min="0" max="10" step="1" value="{number}" on-change="ChangeNumber"/>
+    </Row>
+    <Row gap="12" wrap="wrap" align="center">
+      <Slider id="volume" min="0" max="100" value="{volume}" on-change="ChangeVolume"/>
+      <Checkbox id="check" label="Checkbox" checked="{checked}" on-change="ToggleCheck"/>
+      <Switch id="switch" on="{switched}" on-change="ToggleSwitch"/>
+    </Row>
+
+    <Text font="@font-title-medium" text="选择与导航"/>
+    <Row gap="12" wrap="wrap" align="center">
+      <Tabs id="tabs" items="开始,进行,完成" selected="{selected_tab}" on-click="PickTab"/>
+      <Select id="select" items="甲,乙,丙,丁" selected="{selected_option}" on-click="PickOption"/>
+    </Row>
+    <Row gap="12" wrap="wrap" align="center">
+      <List id="list" items="甲,乙,丙,丁" selected="{selected_row}" on-click="PickRow"/>
+      <RadioGroup id="radio_group" options="甲,乙,丙,丁" selected="{radio}" on-click="PickRadio"/>
+    </Row>
+    <Row gap="12" wrap="wrap" align="center">
+      <Steps id="steps" items="开始,进行,完成" current="{current}"/>
+      <Breadcrumb items="首页,列表,详情"/>
+      <Pagination id="pagination" total="5" page="{page}" on-click="PickPage"/>
+    </Row>
+
+    <Text font="@font-title-medium" text="数据与容器"/>
+    <Row gap="12" wrap="wrap" align="center">
+      <Card title="Card">
+        <Text text="卡片内容"/>
+      </Card>
+      <Collapse title="Collapse（点标题）">
+        <Text text="折叠内容"/>
+      </Collapse>
+    </Row>
+    <Grid columns="80 1fr" gap="8 6" width="320">
+      <Text text="Grid"/>
+      <Text text="两列"/>
+    </Grid>
+    <Column gap="6">
+      <Text text="Column 纵向排列"/>
+      <Text text="第二行"/>
+    </Column>
+    <Center height="48">
+      <Text text="Center 居中"/>
+    </Center>
+
+    <if id="detail" test="{show_detail}">
+      <Text text="&lt;if&gt; 只切显隐，子树常驻" color="@text-color-secondary"/>
+    </if>
+    <Button id="toggle_detail" label="切换高级选项" variant="text" on-click="ToggleDetail"/>
+
+    <Text font="@font-title-medium" text="重复区：按 key 复用行"/>
+    <for id="rows" each="{rows}" key="id">
+      <Row id="item" gap="8" align="center" on-click="RemoveRow">
+        <Text id="item_name" text="{name}"/>
+        <Text text="（点这一行删除）" color="@text-color-secondary"/>
+      </Row>
+    </for>
+    <Button id="add_row" label="+ 添加一行" on-click="AddRow"/>
+    <Button id="open_confirm" label="打开 Dialog" variant="outline" on-click="OpenConfirm"/>
+  </Scroll>
+
+  <Dialog id="confirm" open="{confirm_open}" on-dismiss="CloseConfirm">
+    <Text text="这是一个对话框的正文。"/>
+    <Row gap="8">
+      <Button id="confirm_ok" label="确定" on-click="CloseConfirm"/>
+      <Button id="confirm_cancel" label="取消" variant="outline" on-click="CloseConfirm"/>
+    </Row>
+  </Dialog>
+</Column>

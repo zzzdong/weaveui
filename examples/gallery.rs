@@ -1,0 +1,372 @@
+//! 全控件画廊（纯代码版）：一个 `Component` 建出所有公开控件。
+//!
+//! 每个控件只演示构造 + 必要的交互；数据处理与 XML 版保持一致，方便对照
+//! `xml_gallery.rs` / `xml_gallery.xml`。
+//!
+//! 运行：`cargo run --example gallery`（需要图形环境）。
+
+use std::any::Any;
+use std::error::Error;
+
+use weaveui::dom::{
+    Element, FlexDirection, FlexWrap, FontSpec, GridTrackSize, Icon, Length, NodeData, RawCommand, WidgetId,
+};
+use weaveui::geom::{Edges, Size};
+use weaveui::platform::{WindowOptions, run};
+use weaveui::runtime::Runtime;
+use weaveui::widget::{
+    Alert, AlertTheme, Avatar, Badge, Breadcrumb, Button, Card, Center, Checkbox, Collapse, Column, Component,
+    ControlTone, Ctx, Dialog, Divider, Empty, Grid, InputNumber, Link, List, Loading, MenuBar, MenuBarAction, MenuItem,
+    MenuItemAction, Message, MessageAction, Pagination, Progress, RadioGroup, Row, Scroll, Select, Slider, Space,
+    Statistic, Steps, Switch, Tabs, TabsTheme, Tag, Text, TextField, Tree, TreeAction, TreeNode, VirtualList,
+    VirtualListAction,
+};
+
+const ITEMS: [&str; 4] = ["甲", "乙", "丙", "丁"];
+const STEPS: [&str; 3] = ["开始", "进行", "完成"];
+const CRUMBS: [&str; 3] = ["首页", "列表", "详情"];
+
+fn section(cx: &mut Ctx<'_>, parent: Element, title: &str) -> Element {
+    let group = cx.div_in(parent);
+    cx.edit_layout(group, |layout| layout.gap = Size::new(8.0, 8.0));
+    Text::build(
+        cx,
+        group,
+        title,
+        FontSpec {
+            size: 14.0,
+            weight: 600,
+            ..FontSpec::default()
+        },
+    );
+    group
+}
+
+fn row(cx: &mut Ctx<'_>, parent: Element) -> Element {
+    let line = Row::build(cx, parent, 12.0).root;
+    cx.edit_layout(line, |layout| layout.wrap = FlexWrap::Wrap);
+    line
+}
+
+#[derive(Default)]
+struct Gallery {
+    root: Element,
+    status: Element,
+    progress: Option<Progress>,
+    slider: Option<Slider>,
+    check: Option<Checkbox>,
+    checked: bool,
+    switch: Option<Switch>,
+    switched: bool,
+    number: Option<InputNumber>,
+    tabs: Option<Tabs>,
+    select: Option<Select>,
+    list: Option<List>,
+    radio: Option<RadioGroup>,
+    pagination: Option<Pagination>,
+    page: usize,
+    toast_button: Option<Button>,
+    toast: Option<Message>,
+    dialog_button: Option<Button>,
+    dialog: Option<Dialog>,
+    dialog_close: Option<Button>,
+}
+
+impl Gallery {
+    fn report(&self, cx: &mut Ctx<'_>, message: impl AsRef<str>) {
+        cx.set_text(self.status, message.as_ref());
+    }
+}
+
+impl Component for Gallery {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        self.root = cx.div();
+        cx.edit_layout(self.root, |layout| {
+            layout.width = Length::px(940.0);
+            layout.height = Length::px(880.0);
+        });
+
+        let scroll = Scroll::build(cx, self.root, 920.0, 860.0);
+        let content = scroll.root;
+        cx.edit_layout(content, |layout| {
+            layout.padding = Edges::all(16.0);
+            layout.gap = Size::new(14.0, 14.0);
+        });
+
+        Text::build(
+            cx,
+            content,
+            "weaveui 全控件画廊 · 纯代码",
+            FontSpec {
+                size: 20.0,
+                weight: 600,
+                ..FontSpec::default()
+            },
+        );
+        self.status = Text::build(cx, content, "点击控件查看反馈", FontSpec::default()).root;
+        Divider::build(cx, content);
+
+        // 文本 / 展示
+        let group = section(cx, content, "文本与展示");
+        let line = row(cx, group);
+        Text::build(cx, line, "Text", FontSpec::default());
+        Button::build(cx, line, "Button");
+        cx.button(line, "次级按钮")
+            .set_variant(cx, weaveui::widget::ButtonVariant::Outline);
+        Link::build(cx, line, "Link");
+        Tag::build(cx, line, "Tag", ControlTone::Primary);
+        Badge::build(cx, line, Some(12));
+        Avatar::build(cx, line, "李", 36.0);
+        Loading::build(cx, line, "加载中");
+        Statistic::build(cx, line, "访问量", "1,024");
+        cx.create_child(
+            line,
+            NodeData::Icon {
+                icon: Icon::Star,
+                size: 20.0,
+            },
+        );
+
+        // 反馈
+        let group = section(cx, content, "反馈与空态");
+        let line = row(cx, group);
+        Alert::build(cx, line, AlertTheme::Info, "信息提示");
+        Alert::build(cx, line, AlertTheme::Success, "成功提示");
+        Alert::build(cx, line, AlertTheme::Warning, "警告提示");
+        Alert::build(cx, line, AlertTheme::Error, "错误提示");
+        let line = row(cx, group);
+        self.progress = Some(Progress::build(cx, line, 0.25));
+        self.toast_button = Some(Button::build(cx, line, "弹一条 Message"));
+        Empty::build(cx, line, "暂无数据");
+        Divider::build(cx, group);
+
+        // 表单
+        let group = section(cx, content, "表单");
+        let line = row(cx, group);
+        TextField::build(cx, line, "请输入文本");
+        self.number = Some(InputNumber::build(cx, line, 3.0, 0.0, 10.0, 1.0));
+        let line = row(cx, group);
+        self.slider = Some(Slider::build(cx, line, 0.0, 100.0, 25.0));
+        self.checked = true;
+        self.check = Some(Checkbox::build(cx, line, "Checkbox", self.checked));
+        self.switch = Some(Switch::build(cx, line, true));
+        self.switched = true;
+
+        // 选择与导航
+        let group = section(cx, content, "选择与导航");
+        let line = row(cx, group);
+        self.tabs = Some(Tabs::build(cx, line, &STEPS, 0, TabsTheme::Normal));
+        self.select = Some(Select::build(cx, line, &ITEMS, Some(0)));
+        let line = row(cx, group);
+        self.list = Some(List::build(cx, line, &ITEMS, Some(0)));
+        self.radio = Some(RadioGroup::build(cx, line, &ITEMS, 0));
+        let line = row(cx, group);
+        Steps::build(cx, line, &STEPS, 1);
+        Breadcrumb::build(cx, line, &CRUMBS);
+        self.page = 1;
+        self.pagination = Some(Pagination::build(cx, line, 5));
+        let line = row(cx, group);
+        MenuBar::build(
+            cx,
+            line,
+            32.0,
+            &[("文件", &["新建", "打开"]), ("编辑", &["复制", "粘贴"])],
+        );
+        MenuItem::build(cx, line, "更多操作", &["重命名", "删除"]);
+
+        // 数据与容器
+        let group = section(cx, content, "数据与容器");
+        let line = row(cx, group);
+        Card::build(cx, line, "Card");
+        let collapse = Collapse::build(cx, line, "Collapse（点标题）", false);
+        Text::build(cx, collapse.content, "折叠内容", FontSpec::default());
+        let grid = Grid::build(cx, line, &[GridTrackSize::Px(80.0), GridTrackSize::Fr(1.0)]);
+        Text::build(cx, grid.root, "Grid", FontSpec::default());
+        Text::build(cx, grid.root, "两列", FontSpec::default());
+        let space = Space::build(cx, line, FlexDirection::Row, 8.0);
+        Text::build(cx, space.root, "Space", FontSpec::default());
+        Text::build(cx, space.root, "间隔", FontSpec::default());
+        let center = Center::build(cx, line);
+        Text::build(cx, center.root, "Center", FontSpec::default());
+        let column = Column::build(cx, line, 4.0);
+        Text::build(cx, column.root, "Column", FontSpec::default());
+        Text::build(cx, column.root, "纵向", FontSpec::default());
+
+        let line = row(cx, group);
+        VirtualList::build(cx, line, &["虚拟行 1", "虚拟行 2", "虚拟行 3", "虚拟行 4"], 28.0, 112.0);
+        Tree::build(
+            cx,
+            line,
+            vec![
+                TreeNode::branch(
+                    1,
+                    "根目录",
+                    vec![TreeNode::leaf(2, "子项 A"), TreeNode::leaf(3, "子项 B")],
+                ),
+                TreeNode::leaf(4, "另一个节点"),
+            ],
+        );
+
+        // 浮层控件：Dialog 的内容常驻，点击按钮时搬到浮层。
+        let group = section(cx, content, "浮层");
+        let line = row(cx, group);
+        self.dialog_button = Some(Button::build(cx, line, "打开 Dialog"));
+        let dialog = Dialog::build(cx, line, "Dialog");
+        Text::build(cx, dialog.body, "这是一个对话框的正文。", FontSpec::default());
+        self.dialog_close = Some(Button::build(cx, dialog.footer, "关闭"));
+        self.dialog = Some(dialog);
+
+        self.root
+    }
+
+    fn command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> bool {
+        match command {
+            RawCommand::Click { key: Some(key), .. } => {
+                if self.toast_button.as_ref().is_some_and(|button| *key == button.root) {
+                    if let Some(old) = self.toast.take() {
+                        cx.unmount(old.handle());
+                    }
+                    self.toast = Some(Message::show(cx, "操作已完成", 2.0));
+                    return true;
+                }
+                if self.dialog_button.as_ref().is_some_and(|button| *key == button.root) {
+                    if let Some(dialog) = &self.dialog {
+                        dialog.open(cx);
+                    }
+                    return true;
+                }
+                if self.dialog_close.as_ref().is_some_and(|button| *key == button.root) {
+                    if let Some(dialog) = &self.dialog {
+                        dialog.close(cx);
+                    }
+                    return true;
+                }
+                if let Some(slider) = &self.slider
+                    && *key == slider.root
+                {
+                    // 拖动过程由 SliderChanged 处理；这里不重复消费点击。
+                    return false;
+                }
+                if let Some(check) = &self.check
+                    && *key == check.root
+                {
+                    self.checked = !self.checked;
+                    check.set_checked(cx, self.checked);
+                    self.report(cx, format!("Checkbox：{}", self.checked));
+                    return true;
+                }
+                if let Some(switch) = &self.switch
+                    && *key == switch.root
+                {
+                    self.switched = !self.switched;
+                    switch.set_on(cx, self.switched);
+                    self.report(cx, format!("Switch：{}", self.switched));
+                    return true;
+                }
+                if let Some(number) = &mut self.number {
+                    if number.is_inc(*key) {
+                        number.step(cx, 1.0);
+                        return true;
+                    }
+                    if number.is_dec(*key) {
+                        number.step(cx, -1.0);
+                        return true;
+                    }
+                }
+                if let Some(tabs) = &self.tabs
+                    && let Some(index) = tabs.index_of(*key)
+                {
+                    tabs.select(cx, index);
+                    self.report(cx, format!("Tabs：{}", STEPS[index]));
+                    return true;
+                }
+                if let Some(select) = &self.select
+                    && let Some(index) = select.option_at(*key)
+                {
+                    select.select(cx, index);
+                    self.report(cx, format!("Select：{}", ITEMS[index]));
+                    return true;
+                }
+                if let Some(list) = &self.list
+                    && let Some(index) = list.index_of(*key)
+                {
+                    list.select(cx, Some(index));
+                    self.report(cx, format!("List：{}", ITEMS[index]));
+                    return true;
+                }
+                if let Some(radio) = &self.radio
+                    && let Some(index) = radio.index_of(*key)
+                {
+                    radio.select(cx, index);
+                    self.report(cx, format!("RadioGroup：{}", ITEMS[index]));
+                    return true;
+                }
+                if let Some(pagination) = &self.pagination
+                    && let Some(index) = pagination.index_of(*key, self.page)
+                {
+                    pagination.set_page(cx, index);
+                    self.page = index;
+                    self.report(cx, format!("Pagination：第 {index} 页"));
+                    return true;
+                }
+                false
+            }
+            RawCommand::SliderChanged { key, value, .. } => {
+                if self.slider.as_ref().is_some_and(|slider| *key == slider.root) {
+                    if let Some(progress) = &mut self.progress {
+                        progress.set_value(cx, value / 100.0);
+                    }
+                    self.report(cx, format!("Slider：{value:.0}"));
+                    return true;
+                }
+                false
+            }
+            RawCommand::TextChanged { value, .. } => {
+                if let Some(number) = &mut self.number
+                    && number.is_input(command)
+                {
+                    number.commit(cx, value);
+                    return true;
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn on_child_action(&mut self, _from: WidgetId, action: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
+        if action.downcast_ref::<MessageAction>().is_some() {
+            if let Some(toast) = self.toast.take() {
+                cx.unmount(toast.handle());
+            }
+            return true;
+        }
+        if let Some(MenuBarAction::Selected { menu, item }) = action.downcast_ref::<MenuBarAction>() {
+            self.report(cx, format!("MenuBar：菜单 {menu} / 项 {item}"));
+            return true;
+        }
+        if let Some(MenuItemAction::Selected(index)) = action.downcast_ref::<MenuItemAction>() {
+            self.report(cx, format!("MenuItem：第 {index} 项"));
+            return true;
+        }
+        if let Some(TreeAction::Selected(id)) | Some(TreeAction::Toggled(id)) = action.downcast_ref::<TreeAction>() {
+            self.report(cx, format!("Tree：节点 {id}"));
+            return true;
+        }
+        if let Some(VirtualListAction::Selected(index)) = action.downcast_ref::<VirtualListAction>() {
+            self.report(cx, format!("VirtualList：第 {index} 行"));
+            return true;
+        }
+        false
+    }
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    run(
+        |runtime: &mut Runtime| {
+            runtime.mount(Gallery::default());
+        },
+        WindowOptions::new("weaveui · Gallery（纯代码）").size(960, 900),
+    )?;
+    Ok(())
+}

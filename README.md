@@ -106,8 +106,19 @@ fn main() {
 需要自绘（终端、画布、图表）时用 `Ctx::create` / `set_data` 这组原语写面，
 `Ctx` 仍然只接受 `Element`，不会把节点表暴露给业务。
 
-完整示例：`cargo run --example widget_demo`（标签页 / 输入 / 下拉 / 滑块联动进度 /
-勾选 / 开关 / 加载动画 / 消息浮层 / 内嵌组件 / 路由事件驱动的按钮）。
+## 示例
+
+四个入口，Counter 与 Gallery 各有纯代码 / XML 两版（均需图形环境）：
+
+| 示例 | 命令 | 内容 |
+|---|---|---|
+| Counter · 纯代码 | `cargo run --example counter` | 最小 `Component`：一个按钮改写文本节点 |
+| Counter · XML | `cargo run --example xml_counter --features markup` | 同一界面：VM 字段 + 一个命令方法 |
+| Gallery · 纯代码 | `cargo run --example gallery` | 全部公开控件与交互 |
+| Gallery · XML | `cargo run --example xml_gallery --features markup` | markup 支持的全部标签、绑定与重复区 |
+
+markup 尚未接入 `Space` / `VirtualList` / `Tree` / `MenuBar` / `MenuItem` / `Message`，
+这六个只在纯代码 Gallery 中演示；XML 版的对应位置改用 `Row` / `Column` / `<if>` 等标签。
 
 ## XML 视图 + ViewModel（feature `markup`）
 
@@ -149,9 +160,7 @@ XML 里 `<Window id="settings" open="{show}" vm="SettingsVm" title="设置" widt
 去掉 `ui` 则只生成 `View`：自己实现 `Component`，`command` 里
 `view.dispatch(cmd, cx, &mut vm)` 之后跟一次 `view.apply_all(cx, &vm)`。
 
-```bash
-cargo run --example xml_counter --features markup
-```
+运行命令见上表；`xml_counter` 与 `xml_gallery` 都需要 `markup` feature。
 
 ## 设计要点
 

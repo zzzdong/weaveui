@@ -118,6 +118,8 @@ layout/scene/render/text/platform                     （不变）
 逃生门手写，或等后续阶段。原因分别是——`Tree`/`MenuBar` 的数据结构（`TreeNode` /
 嵌套菜单项）XML 表达不了、`Message`/`MenuItem` 是浮层语义、`Image` 需要像素（库内不解码）。
 **未知标签在 build 期 panic 并给出标签名 / id**。
+对照 `examples/gallery.rs` 与 `examples/xml_gallery.xml` 可以看清两套词表的差集：
+XML 版覆盖上表全部标签，未接入的六个控件只在纯代码版里出现。
 
 ### 4.2 属性
 
@@ -652,7 +654,7 @@ cx.set_text(self.view.count.node(), "3"); // 逃生门
 | 2 | `src/markup`：XML 解析、`Control`、样式属性合并、`<if>` | 完成 |
 | 3 | `weaveui-macros`：`#[view_model]`（结构体重写 + setter + action + flush + 事件转发） | 完成 |
 | 4 | 测试：`tests/markup.rs`（结构/绑定/动作/脏位/主题/样式合并/真实点击）+ `style.rs` 单测 | 完成 |
-| 5 | `examples/xml_counter.rs` 端到端样例 + README 说明 | 完成 |
+| 5 | `examples/xml_counter.rs` / `examples/xml_gallery.rs` 端到端样例 + README 说明 | 完成（四个示例两两对照） |
 | 6 | `for` 重复区（key 对齐复用 + 移动 + 行下标动作） | 完成（`tests/markup_list.rs`） |
 | 7a | 展示 / 复合标签：`Alert` `Card` `Empty` `List` `RadioGroup` `Steps` `Pagination` `Breadcrumb` + `content_parent` / `selected_index` / `row_node` / `choose` | 完成（`tests/markup_tags.rs`） |
 | 7b-1 | 命令收口（`View::handle_command` / `Control::on_command` / `CommandFlow`）+ `Collapse` 标签 | 完成（`markup_tags.rs` 的 `collapse_toggles_itself_and_reports_consumed`） |
@@ -664,7 +666,7 @@ cx.set_text(self.view.count.node(), "3"); // 逃生门
 | W0 | 跨平台 `window` 概念：`WindowOptions` + 工厂 / `WindowTicket` / `WindowLauncher` / `WindowSlot` / `NoLauncher`；winit 按票据开关窗 | 完成（`src/window/mod.rs`） |
 | W1 | 生成的 `{Vm}App`（`WindowApp`）+ `with_launcher` + `run_app`；宏参数 `title/width/height` | 完成（`tests/window_app.rs`） |
 | W2 | XML `<Window>` 实体：`open` / `vm` / 尺寸，按票据开合 | 完成（`tests/markup_windows.rs`） |
-| W3 | 示例：主窗口打开/关闭独立设置窗口 | 完成（`examples/settings_window.xml`） |
+| W3 | 主窗口打开/关闭独立设置窗口 | 完成（`tests/markup_windows.rs`；示例已精简，不再单独演示子窗口） |
 
 ## 11. 验证
 
@@ -674,7 +676,10 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo fmt --check
 cargo check --no-default-features --all-targets
 cargo check --examples --all-features
-cargo run --example xml_counter --features markup   # 需要图形环境
+cargo run --example counter                          # 最小纯代码样例（需图形环境）
+cargo run --example xml_counter --features markup    # 最小 XML 样例（需图形环境）
+cargo run --example gallery                          # 全控件画廊（纯代码，需图形环境）
+cargo run --example xml_gallery --features markup    # 全控件画廊（XML，需图形环境）
 ```
 
 必须钉住的断言（`tests/markup*.rs` 覆盖）：

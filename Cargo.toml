@@ -51,9 +51,17 @@ roxmltree = { version = "0.20", optional = true }
 weaveui-macros = { version = "0.0.2", path = "weaveui-macros", optional = true }
 
 [[example]]
-name = "widget_demo"
+name = "counter"
+required-features = ["winit"]
+
+[[example]]
+name = "gallery"
 required-features = ["winit"]
 
 [[example]]
 name = "xml_counter"
+required-features = ["markup", "winit"]
+
+[[example]]
+name = "xml_gallery"
 required-features = ["markup", "winit"]

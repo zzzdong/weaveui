@@ -678,7 +678,7 @@ DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
   `div / div_in / column / row / center / text / text_with / button / tag / divider / progress`
   与补丁式的 `edit_layout` / `edit_visual`。后者先取当前样式再改指定字段，
   避免 `set_style(Style::default())` 抹掉节点已有的背景、圆角与文字色。
-  `examples/widget_demo.rs` 不再出现 `Style` / `NodeData`（自绘仍可用 `create`）。
+  `examples/gallery.rs` 不再出现 `Style` / `NodeData`（自绘仍可用 `create`）。
 - 2026-11-30：**悬停气泡抽成 `runtime/tooltip.rs`**。此前 `Runtime` 同时持有
   `RuntimeTooltip` 与 `tooltip_overlay` 两个字段以及三个方法（`refresh_tooltip` /
   `nearest_tooltip` / `refresh_tooltip_overlay`）。现在状态与浮层生命周期收进

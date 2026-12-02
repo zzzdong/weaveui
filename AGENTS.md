@@ -74,7 +74,8 @@ geom / text / render / platform
 `InputNumber` / `Divider` / `Tag` / `Progress` / `Checkbox` / `Switch` / `RadioGroup` / `Tabs` /
 `List` / `Tree` / `Select` / `MenuItem` / `MenuBar` / `Slider` / `Scroll` / `Message` / `Loading` /
 `Alert` / `Avatar` / `Badge` / `Breadcrumb` / `Card` / `Collapse` / `Empty` / `Link` / `Pagination` /
-`Statistic` / `Steps`。端到端样例：`cargo run --example widget_demo`。
+`Statistic` / `Steps`。端到端样例：`cargo run --example gallery`（纯代码）与
+`cargo run --example xml_gallery --features markup`（XML）；最小样例是 `counter` / `xml_counter`。
 测试：`tests/widget.rs` 覆盖点击、局部重绘、静止帧、卸载、输入框打字、兄弟命中、
 勾选与进度联动、开关/单选、选项卡/列表/树、浮层开合、下拉选择、菜单选中/右键定位、滑块、消息定时、加载动画、
 数字输入、主题切换、拖放、滚动、嵌套 Widget 挂载/通知/递归卸载。
@@ -95,8 +96,10 @@ cargo clippy --all-targets --all-features -- -D warnings  # lint 门禁
 cargo fmt --check                                # 格式门禁
 cargo check --no-default-features --all-targets  # 无窗口 / 无宏路径
 cargo check --examples --all-features            # 示例编译
-cargo run --example widget_demo                  # 真实窗口端到端样例（需图形环境）
-cargo run --example xml_counter --features markup # XML 视图样例（需图形环境）
+cargo run --example counter                       # 最小纯代码样例（需图形环境）
+cargo run --example xml_counter --features markup  # 最小 XML 样例（需图形环境）
+cargo run --example gallery                       # 全控件画廊（纯代码，需图形环境）
+cargo run --example xml_gallery --features markup  # 全控件画廊（XML，需图形环境）
 ```
 
 ---
