@@ -1,17 +1,18 @@
 //! `tabs` 控件：对齐 TDesign `<t-tabs>` 的 normal / tag 两种排布。
 
-use std::any::Any;
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use super::util::font_spec;
 use crate::dom::{
     AlignItems, AlignSelf, Cursor, Element, EventFlow, FlexDirection, JustifyContent, LayoutStyle, Length, NodeData,
-    Style, TextVerticalAnchor, UiEvent, UiEventKind, VisualStyle, WidgetId,
+    Style, TextVerticalAnchor, UiEvent, UiEventKind, VisualStyle,
 };
 use crate::geom::{Color, Corners, Edges};
-use crate::widget::ctx::{Ctx, StyleMsg, Widget};
+use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{
-    BgToken, BorderToken, ControlHeight, FontToken, PaddingLr, RadiusToken, Shade, SizeToken, TextToken,
+    BgToken, BorderToken, ControlHeight, FontToken, PaddingLr, RadiusToken, Shade, SizeToken, TextToken, UiTheme,
 };
 
 /// TDesign `theme` 对应的两种页签排布。
@@ -24,86 +25,103 @@ pub enum TabsTheme {
     Tag,
 }
 
+/// 选项卡状态：选中项、排布方式、悬停项。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TabsState {
+    selected: usize,
+    theme: TabsTheme,
+    hovered: Option<Element>,
+}
+
 /// 选项卡值句柄。
 #[derive(Debug, Clone)]
 pub struct Tabs {
-    id: WidgetId,
     /// 根节点。
     pub root: Element,
-    tabs: Vec<(Element, Element)>,
-    theme: TabsTheme,
-}
-
-struct TabRow {
-    tab: Element,
-    label: Element,
-    indicator: Element,
-}
-
-enum TabsMsg {
-    Select(usize),
-    Theme(TabsTheme),
-    Width(f64),
+    rows: Vec<(Element, Element, Element)>,
+    state: Rc<Cell<TabsState>>,
 }
 
 pub(crate) struct TabsWidget {
     root: Element,
     labels: Vec<Arc<str>>,
-    tabs: Vec<TabRow>,
-    selected: usize,
-    theme: TabsTheme,
-    hovered: Option<Element>,
+    rows: Vec<(Element, Element, Element)>,
+    state: Rc<Cell<TabsState>>,
 }
 
 impl Tabs {
     /// 在父节点下建一行选项卡（`selected` 越界落到最后一项）。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, labels: &[&str], selected: usize, theme: TabsTheme) -> Self {
         let labels: Vec<Arc<str>> = labels.iter().map(|label| Arc::from(*label)).collect();
-        let handle = cx.mount_control(parent, TabsWidget::new(labels, selected, theme));
-        Self {
-            id: handle.id,
-            root: handle.root,
-            tabs: tab_rows(cx, handle.root),
+        let state = Rc::new(Cell::new(TabsState {
+            selected,
             theme,
+            hovered: None,
+        }));
+        let handle = cx.mount_control(parent, TabsWidget::new(labels, Rc::clone(&state)));
+        let rows = tab_rows(cx, handle.root);
+        let mut value = state.get();
+        value.selected = value.selected.min(rows.len().saturating_sub(1));
+        value.theme = theme;
+        state.set(value);
+        TabsWidget::render(cx, &rows, value);
+        Self {
+            root: handle.root,
+            rows,
+            state,
         }
     }
 
     /// 当前排布方式。
     #[must_use]
-    pub const fn theme(&self) -> TabsTheme {
-        self.theme
+    pub fn theme(&self) -> TabsTheme {
+        self.state.get().theme
     }
 
     /// 某一项的根节点（锚定 / 测试用）。
     #[must_use]
     pub fn row_root(&self, index: usize) -> Option<Element> {
-        self.tabs.get(index).map(|(tab, _)| *tab)
+        self.rows.get(index).map(|(tab, _, _)| *tab)
     }
 
     /// 命中哪一项（命中标签文字时也算该页）。
     #[must_use]
     pub fn index_of(&self, node: Element) -> Option<usize> {
-        self.tabs.iter().position(|(tab, label)| *tab == node || *label == node)
+        self.rows
+            .iter()
+            .position(|(tab, label, _)| *tab == node || *label == node)
     }
 
     /// 切换排布方式（normal 等宽 / tag 按内容）。
     pub fn set_theme(&self, cx: &mut Ctx<'_>, theme: TabsTheme) {
-        cx.tell(self.id, TabsMsg::Theme(theme));
+        let mut state = self.state.get();
+        if state.theme == theme {
+            return;
+        }
+        state.theme = theme;
+        self.state.set(state);
+        TabsWidget::render(cx, &self.rows, state);
     }
 
     /// 设置整行宽度。
     pub fn set_width(&self, cx: &mut Ctx<'_>, width: f64) {
-        cx.tell(self.id, TabsMsg::Width(width));
+        cx.edit_layout(self.root, |layout| layout.width = Length::px(width));
     }
 
     /// 选中某一项：换文字色与指示条。
     pub fn select(&self, cx: &mut Ctx<'_>, index: usize) {
-        cx.tell(self.id, TabsMsg::Select(index));
+        if index >= self.rows.len() {
+            return;
+        }
+        let mut state = self.state.get();
+        state.selected = index;
+        self.state.set(state);
+        TabsWidget::render(cx, &self.rows, state);
     }
 }
 
 /// 每个页签的子节点固定为「文本 + 指示条」。
-fn tab_rows(cx: &Ctx<'_>, root: Element) -> Vec<(Element, Element)> {
+fn tab_rows(cx: &Ctx<'_>, root: Element) -> Vec<(Element, Element, Element)> {
     let Some(node) = cx.node(root) else {
         return Vec::new();
     };
@@ -111,42 +129,32 @@ fn tab_rows(cx: &Ctx<'_>, root: Element) -> Vec<(Element, Element)> {
         .iter()
         .filter_map(|tab| {
             let children = cx.node(*tab)?.child_nodes();
-            Some((*tab, *children.first()?))
+            Some((*tab, *children.first()?, *children.get(1)?))
         })
         .collect()
 }
 
 impl TabsWidget {
-    fn new(labels: Vec<Arc<str>>, selected: usize, theme: TabsTheme) -> Self {
+    fn new(labels: Vec<Arc<str>>, state: Rc<Cell<TabsState>>) -> Self {
         Self {
             root: Element::default(),
             labels,
-            tabs: Vec::new(),
-            selected,
-            theme,
-            hovered: None,
+            rows: Vec::new(),
+            state,
         }
     }
 
-    fn select(&mut self, cx: &mut Ctx<'_>, index: usize) {
-        if index >= self.tabs.len() {
-            return;
-        }
-        self.selected = index;
-        self.apply_tabs(cx);
-    }
-
-    fn apply_tabs(&self, cx: &mut Ctx<'_>) {
+    fn render(cx: &mut Ctx<'_>, rows: &[(Element, Element, Element)], state: TabsState) {
         let tokens = cx.theme_shared();
-        for (position, row) in self.tabs.iter().enumerate() {
-            let active = position == self.selected;
-            let hovered = self.hovered == Some(row.tab);
-            let parts = tab_style(&tokens, self.theme, active, hovered);
-            cx.set_layout(row.tab, parts.layout);
-            cx.set_visual(row.tab, parts.visual);
+        for (position, (tab, _, indicator)) in rows.iter().enumerate() {
+            let active = position == state.selected;
+            let hovered = state.hovered == Some(*tab);
+            let parts = tab_style(&tokens, state.theme, active, hovered);
+            cx.edit_layout(*tab, |layout| *layout = parts.layout);
+            cx.edit_visual(*tab, |visual| *visual = parts.visual);
             let parts = indicator_style(&tokens, active);
-            cx.set_layout(row.indicator, parts.layout);
-            cx.set_visual(row.indicator, parts.visual);
+            cx.edit_layout(*indicator, |layout| *layout = parts.layout);
+            cx.edit_visual(*indicator, |visual| *visual = parts.visual);
         }
     }
 }
@@ -167,7 +175,7 @@ impl Widget for TabsWidget {
 
         for label in &self.labels {
             let tab = cx.create_child(root, NodeData::Div);
-            let parts = tab_style(&tokens, self.theme, false, false);
+            let parts = tab_style(&tokens, self.state.get().theme, false, false);
             cx.set_layout(tab, parts.layout);
             cx.set_visual(tab, parts.visual);
 
@@ -188,63 +196,39 @@ impl Widget for TabsWidget {
             let parts = indicator_style(&tokens, false);
             cx.set_layout(indicator, parts.layout);
             cx.set_visual(indicator, parts.visual);
-            self.tabs.push(TabRow {
-                tab,
-                label: label_node,
-                indicator,
-            });
+            self.rows.push((tab, label_node, indicator));
         }
         self.root = root;
-        self.selected = self.selected.min(self.tabs.len().saturating_sub(1));
-        self.apply_tabs(cx);
+        let state = self.state.get();
+        Self::render(cx, &self.rows, state);
         root
     }
 
     fn on_event(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow {
         let next = match &event.kind {
             UiEventKind::PointerEnter { .. } => self
-                .tabs
+                .rows
                 .iter()
-                .find(|row| row.tab == event.target || row.label == event.target)
-                .map(|row| row.tab),
+                .find(|(tab, label, _)| *tab == event.target || *label == event.target)
+                .map(|(tab, _, _)| *tab),
             UiEventKind::PointerLeave { .. } => None,
             _ => return EventFlow::Pass,
         };
-        if next != self.hovered {
-            self.hovered = next;
-            self.apply_tabs(cx);
+        let mut state = self.state.get();
+        if state.hovered != next {
+            state.hovered = next;
+            self.state.set(state);
+            Self::render(cx, &self.rows, state);
         }
         EventFlow::Pass
     }
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
-        self.apply_tabs(cx);
-    }
-
-    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
-        if let Some(style) = msg.downcast_ref::<StyleMsg>() {
-            cx.set_layout(self.root, style.layout);
-            cx.set_visual(self.root, style.visual.clone());
-            return true;
-        }
-        let Some(msg) = msg.downcast_ref::<TabsMsg>() else {
-            return false;
-        };
-        match msg {
-            TabsMsg::Select(index) => self.select(cx, *index),
-            TabsMsg::Theme(theme) => {
-                self.theme = *theme;
-                self.apply_tabs(cx);
-            }
-            TabsMsg::Width(width) => cx.edit_layout(self.root, |layout| {
-                layout.width = Length::px(*width);
-            }),
-        }
-        true
+        Self::render(cx, &self.rows, self.state.get());
     }
 }
 
-fn tab_style(theme: &crate::widget::theme::UiTheme, mode: TabsTheme, active: bool, hovered: bool) -> Style {
+fn tab_style(theme: &UiTheme, mode: TabsTheme, active: bool, hovered: bool) -> Style {
     let mut layout = LayoutStyle::default();
     let mut visual = VisualStyle::default();
     layout.direction = FlexDirection::Column;
@@ -267,7 +251,7 @@ fn tab_style(theme: &crate::widget::theme::UiTheme, mode: TabsTheme, active: boo
     Style { layout, visual }
 }
 
-fn indicator_style(theme: &crate::widget::theme::UiTheme, active: bool) -> Style {
+fn indicator_style(theme: &UiTheme, active: bool) -> Style {
     let mut layout = LayoutStyle::default();
     let mut visual = VisualStyle::default();
     layout.height = Length::px(3.0);
