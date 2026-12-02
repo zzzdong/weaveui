@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- XML 控件画廊：标签 = 控件，属性 = 构造参数 / 样式 / 绑定 / 动作。
      markup 目前未接入 Space / VirtualList / Tree / MenuBar / MenuItem / Message；
-     这六个只在纯代码版 gallery.rs 中演示。 -->
+     这六个只在纯代码版 gallery.rs 中演示。Toast 是示例注册的自定义标签，
+     把 status 文案变化转成 Message 提示。 -->
 <Column id="root" fill="viewport" padding="16" gap="12">
   <Text id="title" font="@font-title-large" text="weaveui 全控件画廊 · XML"/>
   <Text id="status" color="@text-color-secondary" text="{status}"/>
+  <Toast id="toast" text="{status}"/>
   <Divider/>
 
   <Scroll id="content" grow="1" bg="@bg-color-container" padding="16" gap="14" align="start">

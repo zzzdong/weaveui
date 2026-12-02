@@ -6,9 +6,56 @@
 //! 运行：`cargo run --example xml_gallery --features markup`（需要图形环境）。
 
 use std::error::Error;
+use std::rc::Rc;
 
+use weaveui::dom::{Display, Element, NodeData};
+use weaveui::markup::{CustomWidget, register_custom};
 use weaveui::view_model;
+use weaveui::widget::{Ctx, Message};
 use weaveui::window::run_app;
+
+/// `<Toast text="{status}"/>`：状态文案一变就弹一条 Message。
+///
+/// markup 没有内置 Message 标签，用自定义标签把「文本变化」翻译成
+/// `Message::show`；这与纯代码版的 `notify()` 是同一条反馈路径。
+struct ToastWidget {
+    root: Element,
+    last: String,
+    active: Option<Message>,
+}
+
+impl ToastWidget {
+    fn new(cx: &mut Ctx<'_>, parent: Element) -> Self {
+        let root = cx.create_child(parent, NodeData::Div);
+        cx.edit_layout(root, |layout| layout.display = Display::None);
+        Self {
+            root,
+            last: String::new(),
+            active: None,
+        }
+    }
+}
+
+impl CustomWidget for ToastWidget {
+    fn node(&self) -> Element {
+        self.root
+    }
+
+    fn set_text(&mut self, cx: &mut Ctx<'_>, value: &str) {
+        if value == self.last {
+            return;
+        }
+        let first = self.last.is_empty();
+        self.last = value.to_owned();
+        if first {
+            return;
+        }
+        if let Some(old) = self.active.take() {
+            cx.unmount(old.handle(cx));
+        }
+        self.active = Some(Message::show(cx, value, 2.0));
+    }
+}
 
 /// `<for each="{rows}" key="id">` 的数据项。
 #[derive(Debug, Default, Clone)]
@@ -163,6 +210,8 @@ fn initial_vm() -> GalleryVm {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    register_custom("Toast", Rc::new(|cx, parent, _| Box::new(ToastWidget::new(cx, parent))));
     run_app(GalleryVmApp::new(initial_vm()))?;
+    weaveui::markup::unregister_custom("Toast");
     Ok(())
 }
