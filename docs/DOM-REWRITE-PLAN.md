@@ -110,7 +110,7 @@ fn apply_style(&self, cx: &mut Ctx<'_>) {
 `Center` / `Space` 的共用底座）。
 
 **波次 2 选中 / 值（10）**：`Tabs`、`RadioGroup`、`List`、`Breadcrumb`、`Steps`、`Pagination`、
-`Slider`、`TextField`、`Select`（触发器文案）、`InputNumber`（值 / 步进）。
+`Slider`、`Input`、`Select`（触发器文案）、`InputNumber`（值 / 步进）。
 
 **波次 3 结构 / 池（9）**：`Checkbox`、`Switch`、`Collapse`、`MenuItem`、`MenuBar`、`Loading`、
 `Tree`、`VirtualList`、`Message`。
@@ -187,12 +187,12 @@ fn apply_style(&self, cx: &mut Ctx<'_>) {
 | S7a | 浮层内按压不改主树焦点：`Dom::in_overlay` + `focus_target` 返回 `None` 时的分支 | 点下拉 / 菜单行，焦点仍在原输入框 |
 | S7b | `Ctx::request_text_edit` + `PendingEdits` 队列（`WidgetTree` 持有，`Runtime` 帧首取走并转成 `RawEventKind::Edit`）；`wants_clipboard` 覆盖排队中的 Paste | 宿主调 `request_text_edit`，下一帧文本变化 / 剪贴板写入 |
 | S7c | `Dialog` 控件（隐藏持有根 + `body` / `footer` 搬迁 + dismiss 通知 + 焦点归还） | 连续开合两次，内容状态不丢；关闭后焦点回到打开它的输入框 |
-| S7d | `TextField` 内置右键菜单（剪切 / 复制 / 粘贴 / 全选），`NodeData::TextInput { context_menu }` 开关 | 右键→粘贴改文本；点外部关闭；右键不失焦 |
+| S7d | `Input` 内置右键菜单（剪切 / 复制 / 粘贴 / 全选），`NodeData::TextInput { context_menu }` 开关 | 右键→粘贴改文本；点外部关闭；右键不失焦 |
 | S7e | markup `<Dialog>` 改薄壳（生成的 `XxxDialog` 持 `Dialog` 句柄，内容建在 `dialog.body`） | 与 S7c 同一套生命周期；`tests/markup_dialog.rs` 按「内容常驻」重写 |
 
 S7a–S7e 全部落地：
 
-- `Dialog` 在 `widget/controls/dialog.rs`，右键菜单在 `widget/controls/text_field.rs`；
+- `Dialog` 在 `widget/controls/dialog.rs`，右键菜单在 `widget/controls/input.rs`；
 - markup 的 `XxxDialog` 现在只是一个薄壳：视图 `build` 时建好 `Dialog`，`vm.open` 只切浮层，
   内容建在 `dialog.body` 里、关闭时不回收；
 - 语义变化已同步到测试：`tests/markup_dialog.rs` 改为「开合切浮层、内容常驻、关闭仍跟 VM 更新」，

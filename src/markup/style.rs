@@ -61,7 +61,11 @@ pub(crate) fn token_value(theme: &UiTheme, name: &str) -> TokenValue {
 fn apply_one(layout: &mut LayoutStyle, visual: &mut VisualStyle, theme: &UiTheme, name: &str, raw: &str) -> bool {
     let value = raw.trim();
     match name {
-        "width" => layout.width = length(value, name),
+        "width" => {
+            layout.width = length(value, name);
+            // 显式宽度优先于控件给的默认最小宽度（如 <Input> 的 180px）。
+            layout.min_width = Length::Auto;
+        }
         "height" => layout.height = length(value, name),
         "min-width" => layout.min_width = length(value, name),
         "min-height" => layout.min_height = length(value, name),

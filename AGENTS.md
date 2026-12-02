@@ -56,13 +56,13 @@ geom / text / render / platform
 按实例去重，`EventFlow::Handled` 停止冒泡；命令从 origin 沿逻辑树冒泡。
 内置控件在 `on_event` 里显式写样式，DOM 不再保存 `InteractionState`，绘制层也不再解析状态覆盖。
 已迁移为 Widget 实例的控件：`Button` / `Checkbox` / `Switch` / `Link` / `Tag` / `Badge` /
-`Loading` / `TextField` / `InputNumber` / `Slider` / `Tabs` / `List` / `RadioGroup` /
+`Loading` / `Input` / `InputNumber` / `Slider` / `Tabs` / `List` / `RadioGroup` /
 `Breadcrumb` / `Collapse` / `Steps` / `Pagination` / `Select` / `MenuItem` / `MenuBar` /
 `VirtualList` / `Tree` / `Progress` / `Alert` / `Avatar` / `Statistic` / `Empty` / `Divider` /
 `Card` / `Row` / `Column` / `Center` / `Space` / `Grid` / `Scroll` / `Text` / `Message`
 （值句柄 + 隐藏实例），事件与主题同步自动派发。
 勾选 / 开关 / 选中状态由宿主持有并通过对应 setter 写入；文本与滑块值以 DOM 原语为
-唯一真相，经 `value(cx)` 读回；`InputNumber` 内部的 `TextField` 是逻辑子实例；
+唯一真相，经 `value(cx)` 读回；`InputNumber` 内部的 `Input` 是逻辑子实例；
 `Loading` 自己 tick 与预约帧；`Collapse` 自己消费标题点击。
 全部控件已迁移为「值句柄 + 隐藏实例 + 直写 DOM」，宿主不再手动转发，也没有属性消息通道。
 挂载入口是 `Runtime::mount(component)`，返回 `WidgetHandle { id, root: Element }`；
@@ -70,7 +70,7 @@ geom / text / render / platform
 `WidgetTree`（结构与归属的唯一真源仍是 DOM）；子级可用 `Ctx::post_to_parent` 显式通知父级，
 命令默认仍是单跳投递。宿主取回组件用 `Runtime::component_mut::<T>(id)`。
 
-控件（命名对齐 TDesign）：`Text` / `Button` / `Column` / `Row` / `Center` / `Space` / `TextField` /
+控件（命名对齐 TDesign）：`Text` / `Button` / `Column` / `Row` / `Center` / `Space` / `Input` /
 `InputNumber` / `Divider` / `Tag` / `Progress` / `Checkbox` / `Switch` / `RadioGroup` / `Tabs` /
 `List` / `Tree` / `Select` / `MenuItem` / `MenuBar` / `Slider` / `Scroll` / `Message` / `Loading` /
 `Alert` / `Avatar` / `Badge` / `Breadcrumb` / `Card` / `Collapse` / `Empty` / `Link` / `Pagination` /
@@ -85,7 +85,7 @@ geom / text / render / platform
 - 后端只有一条真实路径：Taitank 风格 flex + `render::cpu`（vello_cpu）区域光栅化，没有占位实现；`render::backend::Renderer` 是预留的 GPU 后端边界。
 - `platform` 是默认 feature（`winit` + `softbuffer`）；`--no-default-features` 时可用 `NoHost` 离屏跑完整链路。
 - 模块：`geom`、`id`、`dom`（`data` / `style` / `store` / `handle` / `event` / `hit` / `invalidate` / `behavior` / `overlay` / `scrollbar` / `slider`）、`layout`、`text`、`editor`、`render`（IR + 后端）、`scene`（DOM → 场景 + 帧缓冲）、`runtime`（`frame` / `overlay` / `drag` / `tooltip` / `measure` / `caret` / `env` / `damage`）、`widget`（各控件 + `component` / `ctx` / `shortcuts` / `tree` / `ui` / `arena` / `router` / `theme` / `util`）、`markup`（feature `markup`，XML 物化 + `Control` 句柄，见 `docs/XML-MVVM.md`）、`window`、`platform`。
-- `widget` 内部分工：`widget/` 根是**框架**——`component`（用户面 `Component` + `ComponentAdapter`）、`ctx`（内部 `Widget` 契约 / `Ctx` / 句柄）、`shortcuts`（组件级构造 + `edit_layout` / `edit_visual`）、`tree`（实例表）、`ui`（`UiRuntime`：挂载、卸载、`sync`、路由入口）、`router`（单跳投递 + 定时器）、`theme`（TDesign token）、`arena`（实例发号）；`widget/controls/` 是**具体控件**，一个控件一个同名文件（`button.rs` / `text_field.rs` / `tree_view.rs` …）加 `util`（控件共享小工具），由 `controls/mod.rs` 统一重导出，框架不认识任何具体控件。
+- `widget` 内部分工：`widget/` 根是**框架**——`component`（用户面 `Component` + `ComponentAdapter`）、`ctx`（内部 `Widget` 契约 / `Ctx` / 句柄）、`shortcuts`（组件级构造 + `edit_layout` / `edit_visual`）、`tree`（实例表）、`ui`（`UiRuntime`：挂载、卸载、`sync`、路由入口）、`router`（单跳投递 + 定时器）、`theme`（TDesign token）、`arena`（实例发号）；`widget/controls/` 是**具体控件**，一个控件一个同名文件（`button.rs` / `input.rs` / `tree_view.rs` …）加 `util`（控件共享小工具），由 `controls/mod.rs` 统一重导出，框架不认识任何具体控件。
 - 主题 `UiTheme` 是 TDesign token 表，住在 `widget`，构建期解析进 `Style`；绘制层不认识主题。
 
 ## 常用命令
@@ -147,7 +147,7 @@ cargo run --example xml_gallery --features markup  # 全控件画廊（XML，需
 `Space` / `Divider` / `Tag` / `Progress` / `Checkbox` / `Switch` / `RadioGroup` / `Tabs` /
 `List` / `VirtualList` / `Tree` / `Select` / `MenuItem` / `MenuBar` / `Slider` / `Scroll` /
 `Message` / `Loading` / `Alert` / `Avatar` / `Badge` / `Breadcrumb` / `Card` / `Collapse` /
-`Empty` / `Link` / `Pagination` / `Statistic` / `Steps` / `TextField` / `InputNumber`。
+`Empty` / `Link` / `Pagination` / `Statistic` / `Steps` / `Input` / `InputNumber`。
 
 **交互**：文本编辑（选区 / IME / 撤销重做 / 剪贴板 / 按词移动）、拖放（4px 阈值 + 负载）、
 右键 `ContextClick` 与辅助键 `AuxClick`、滚轮与惯性、滚动条拖动、DPI 缩放、多窗口、
@@ -168,7 +168,7 @@ markup 未支持 `Menu` / `Tree` / `Message` / `Image` 标签。
 ## 避坑清单
 
 - `Runtime::run_frame` 只做编排；交互策略归 `runtime/overlay.rs` 与原语行为，失效判定由改变状态的一方直接报告（原语 `Effect` 与 `dom::invalidate` 的 `Invalidations` 汇入同一 `Damage` / `layout_dirty`）。
-- **不要再写控件事件 / 主题转发**：`Button`、`TextField`、`Tabs`、`VirtualList` 等控件由框架自动派发；宿主只维护业务状态并调用 setter。markup 也不生成 `on_event` / `on_command` 转发。
+- **不要再写控件事件 / 主题转发**：`Button`、`Input`、`Tabs`、`VirtualList` 等控件由框架自动派发；宿主只维护业务状态并调用 setter。markup 也不生成 `on_event` / `on_command` 转发。
 - **控件 setter 直接写 DOM**：没有属性消息通道（`Ctx::tell` / `Widget::apply_msg` / `StyleMsg` 已删除）。句柄持有要写的节点，`set_*` 就是一次 `cx.set_text` / `edit_layout` / `edit_visual`；需要跟着主题重算的配置（variant、选中项）放共享 `Rc<Cell>` 状态，句柄与实例读同一份。
 - **写入权 = 自己的逻辑子树**（自己 + 全部逻辑后代）：宿主可以写子控件节点，子写父、兄弟互写仍 panic。控件 `sync` 一律 `edit_*`，只碰自己托管的字段，否则会擦掉宿主写入。
 - **持久语义住 DOM**：disabled = `PointerEvents::None`、checked = 标记节点存在、expanded = 容器 `display`、selected = 行样式；实例只保留 hover / pressed / focus。

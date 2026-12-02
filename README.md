@@ -178,7 +178,7 @@ XML 里 `<Window id="settings" open="{show}" vm="SettingsVm" title="设置" widt
   给任意控件配浮层用
   `cx.open_overlay_for(button.handle(cx).id, OverlaySpec::anchored(button.root))`，
   卸载用 `cx.unmount(button.handle(cx))`。
-- **控件自动派发**：全部公开控件（含 `Button` / `TextField` / `Tabs` / `Select` / `MenuBar` /
+- **控件自动派发**：全部公开控件（含 `Button` / `Input` / `Tabs` / `Select` / `MenuBar` /
   `VirtualList` / `Tree` / `Message`，以及 `Card` / `Row` / `Column` / `Grid` / `Scroll` 等容器）
   都是 `WidgetTree` 实例，事件与主题同步由框架派发；宿主只维护业务状态并调用 setter。
 - **原地改，不重建**：展开/收起、增删行都是 `Ctx` 的结构变更，DOM 在写入点记损伤。

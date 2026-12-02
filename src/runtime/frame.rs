@@ -544,7 +544,7 @@ impl Runtime {
     /// 失焦（下一帧生效，Widget 会收到 `LostFocus`）。
     ///
     /// 不能在这里直接清 `focused`：原语 `Blur` 与 Widget `LostFocus` 都要经过
-    /// `apply_focus` 同一条路径，否则控件（如 TextField）的 `focused` 标志收不到
+    /// `apply_focus` 同一条路径，否则控件（如 Input）的 `focused` 标志收不到
     /// 通知，焦点环会残留。
     pub fn blur(&mut self) {
         self.blur_pending = true;

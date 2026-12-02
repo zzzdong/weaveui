@@ -17,9 +17,9 @@ use weaveui::platform::{WindowOptions, run};
 use weaveui::runtime::Runtime;
 use weaveui::widget::{
     Alert, AlertTheme, Avatar, Badge, Breadcrumb, Button, Card, Center, Checkbox, Collapse, Column, Component,
-    ControlTone, Ctx, Dialog, Divider, Empty, Grid, InputNumber, Link, List, Loading, MenuBar, MenuBarAction, MenuItem,
-    MenuItemAction, Message, MessageAction, Pagination, Progress, RadioGroup, Row, Scroll, Select, Slider, Space,
-    Statistic, Steps, Switch, Tabs, TabsTheme, Tag, Text, TextField, Tree, TreeAction, TreeNode, VirtualList,
+    ControlTone, Ctx, Dialog, Divider, Empty, Grid, Input, InputNumber, Link, List, Loading, MenuBar, MenuBarAction,
+    MenuItem, MenuItemAction, Message, MessageAction, Pagination, Progress, RadioGroup, Row, Scroll, Select, Slider,
+    Space, Statistic, Steps, Switch, Tabs, TabsTheme, Tag, Text, Tree, TreeAction, TreeNode, VirtualList,
     VirtualListAction,
 };
 
@@ -151,7 +151,7 @@ impl Component for Gallery {
         // 表单
         let group = section(cx, content, "表单");
         let line = row(cx, group);
-        TextField::build(cx, line, "请输入文本");
+        Input::build(cx, line, "请输入文本");
         self.number = Some(InputNumber::build(cx, line, 3.0, 0.0, 10.0, 1.0));
         let line = row(cx, group);
         self.slider = Some(Slider::build(cx, line, 0.0, 100.0, 25.0));

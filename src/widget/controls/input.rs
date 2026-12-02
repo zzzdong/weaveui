@@ -1,4 +1,4 @@
-//! `text_field` 控件。
+//! `input` 控件。
 //!
 //! 编辑真值（文本 / 光标 / 选区）在 DOM 原语状态里；句柄 setter 直接写节点，
 //! 实例只保留 hover / focus / 右键菜单三个瞬时态。禁用态与右键菜单开关以节点现状为准。
@@ -17,16 +17,22 @@ use crate::widget::theme::{
     TextToken,
 };
 
+/// 未显式指定宽度时输入框的最小宽度。
+///
+/// TDesign 的 `.t-input` 是 `width: 100%`，宽度来自外层容器；本布局没有百分比长度，
+/// 用一个最小宽度避免输入框塌成 placeholder 的内容宽，外层给多少仍可继续撑开。
+const DEFAULT_MIN_WIDTH: f64 = 180.0;
+
 /// 单行输入框值句柄。
 #[derive(Debug, Clone, Copy)]
-pub struct TextField {
+pub struct Input {
     /// 根节点（就是 `TextInput` 本身）。
     pub root: Element,
 }
 
-super::util::impl_widget_handle!(TextField);
+super::util::impl_widget_handle!(Input);
 
-pub(crate) struct TextFieldWidget {
+pub(crate) struct InputWidget {
     root: Element,
     placeholder: Arc<str>,
     hovered: bool,
@@ -51,10 +57,10 @@ const MENU_ITEMS: [(&str, EditAction); 4] = [
     ("全选", EditAction::SelectAll),
 ];
 
-impl TextField {
+impl Input {
     /// 在父节点下建一个单行输入框。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, placeholder: &str) -> Self {
-        let handle = cx.mount_control(parent, TextFieldWidget::new(Arc::from(placeholder)));
+        let handle = cx.mount_control(parent, InputWidget::new(Arc::from(placeholder)));
         Self { root: handle.root }
     }
 
@@ -85,14 +91,17 @@ impl TextField {
         }
     }
 
-    /// 改宽度：只动宽度字段，宿主的其它样式不受影响。
+    /// 改宽度：固定宽度会覆盖默认最小宽度。
     pub fn set_width(&self, cx: &mut Ctx<'_>, width: f64) {
-        cx.edit_layout(self.root, |layout| layout.width = Length::px(width));
+        cx.edit_layout(self.root, |layout| {
+            layout.width = Length::px(width);
+            layout.min_width = Length::Auto;
+        });
     }
 
     /// 禁用 / 启用：禁用即不可命中，实例从 `PointerEvents` 读回该状态。
     pub fn set_disabled(&self, cx: &mut Ctx<'_>, disabled: bool) {
-        TextFieldWidget::apply(cx, self.root, false, false, disabled);
+        InputWidget::apply(cx, self.root, false, false, disabled);
     }
 
     /// 右键菜单开关（默认开）。开关住 DOM，句柄保持 `Copy`。
@@ -107,7 +116,7 @@ impl TextField {
     }
 }
 
-impl TextFieldWidget {
+impl InputWidget {
     fn new(placeholder: Arc<str>) -> Self {
         Self {
             root: Element::default(),
@@ -267,7 +276,7 @@ impl TextFieldWidget {
     }
 }
 
-impl Widget for TextFieldWidget {
+impl Widget for InputWidget {
     fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
         let theme = cx.theme_shared();
         let font = font_spec(theme.font(FontToken::BodyMedium));
@@ -286,6 +295,7 @@ impl Widget for TextFieldWidget {
         let root = cx.create(data);
         self.root = root;
         Self::apply(cx, root, false, false, false);
+        cx.edit_layout(root, |layout| layout.min_width = Length::px(DEFAULT_MIN_WIDTH));
         root
     }
 

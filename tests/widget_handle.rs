@@ -4,9 +4,9 @@ use weaveui::dom::{DismissPolicy, Element, NodeData, OverlaySpec, RawCommand};
 use weaveui::runtime::{NoHost, Runtime};
 use weaveui::widget::{
     Alert, AlertTheme, Avatar, Badge, Breadcrumb, Button, ButtonVariant, Card, Center, Checkbox, Collapse, Column,
-    Component, ControlTone, Ctx, Dialog, Divider, Empty, Grid, InputNumber, Link, List, Loading, MenuBar, MenuItem,
-    Message, Pagination, Progress, RadioGroup, Row, Scroll, Select, Slider, Space, Statistic, Steps, Switch, Tabs,
-    TabsTheme, Tag, Text, TextField, Tree, TreeNode, VirtualList, WidgetHandle,
+    Component, ControlTone, Ctx, Dialog, Divider, Empty, Grid, Input, InputNumber, Link, List, Loading, MenuBar,
+    MenuItem, Message, Pagination, Progress, RadioGroup, Row, Scroll, Select, Slider, Space, Statistic, Steps, Switch,
+    Tabs, TabsTheme, Tag, Text, Tree, TreeNode, VirtualList, WidgetHandle,
 };
 
 /// 把所有公开控件建一遍，确认 `handle()` 给出真实且互不相同的实例 id。
@@ -45,7 +45,7 @@ impl Component for AllHandles {
         push(MenuItem::build(cx, parent, "菜单", &items).handle(cx));
         push(MenuBar::build(cx, parent, 28.0, &[("文件", &items)]).handle(cx));
         push(Slider::build(cx, parent, 0.0, 10.0, 5.0).handle(cx));
-        push(TextField::build(cx, parent, "输入").handle(cx));
+        push(Input::build(cx, parent, "输入").handle(cx));
         push(InputNumber::build(cx, parent, 1.0, 0.0, 2.0, 1.0).handle(cx));
         push(Loading::build(cx, parent, "加载").handle(cx));
         push(Alert::build(cx, parent, AlertTheme::Info, "提示").handle(cx));

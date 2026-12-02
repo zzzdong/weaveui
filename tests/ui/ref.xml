@@ -4,7 +4,7 @@
   <Button id="retitle" label="改标题" on-click="Retitle"/>
   <Text id="count" text="{count}"/>
   <Text id="name" text="{name}"/>
-  <TextField id="name_field" placeholder="名字" value="{name}" on-change="Rename"/>
+  <Input id="name_field" placeholder="名字" value="{name}" on-change="Rename"/>
   <Slider id="level" min="0" max="10" value="{level}" on-change="SetLevel"/>
   <Button id="inc" label="+1" on-click="Increment"/>
 

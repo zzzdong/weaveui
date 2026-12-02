@@ -99,7 +99,7 @@ impl GalleryVmCommands for GalleryVm {
 
     fn rename(&mut self, value: &str) {
         self.set_name(value);
-        self.set_status(format!("TextField：{value}"));
+        self.set_status(format!("Input：{value}"));
     }
 
     fn change_number(&mut self, value: &str) {

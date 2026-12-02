@@ -2170,7 +2170,7 @@ fn action_payload(tag: &str, attribute: &str) -> Payload {
         return Payload::None;
     }
     match tag {
-        "TextField" | "InputNumber" => Payload::Text,
+        "Input" | "InputNumber" => Payload::Text,
         "Slider" => Payload::Number,
         _ => Payload::None,
     }

@@ -8,8 +8,8 @@
 
 use crate::dom::{Display, Dom, Element, Style};
 use crate::widget::{
-    Alert, Avatar, Badge, Breadcrumb, Button, Card, Checkbox, Collapse, Ctx, Empty, InputNumber, Link, List, Loading,
-    Pagination, Progress, RadioGroup, Select, Slider, Statistic, Steps, Switch, Tabs, Tag, Text, TextField,
+    Alert, Avatar, Badge, Breadcrumb, Button, Card, Checkbox, Collapse, Ctx, Empty, Input, InputNumber, Link, List,
+    Loading, Pagination, Progress, RadioGroup, Select, Slider, Statistic, Steps, Switch, Tabs, Tag, Text,
 };
 
 use super::custom::CustomWidget;
@@ -85,7 +85,7 @@ pub(crate) enum Inner {
     Loading(Loading),
     Progress(Progress),
     Statistic(Statistic),
-    TextField(TextField),
+    Input(Input),
     InputNumber(InputNumber),
     Switch(Switch),
     Checkbox(Checkbox),
@@ -172,7 +172,7 @@ impl Control {
             Inner::Loading(l) => l.root,
             Inner::Progress(p) => p.root,
             Inner::Statistic(s) => s.root,
-            Inner::TextField(f) => f.root,
+            Inner::Input(f) => f.root,
             Inner::InputNumber(n) => n.root,
             Inner::Switch(s) => s.root,
             Inner::Checkbox(c) => c.root,
@@ -224,7 +224,7 @@ impl Control {
     /// 写输入框文本（`value` 绑定 + 字符串字段）。
     pub fn set_str(&mut self, cx: &mut Ctx<'_>, value: &str) {
         match &mut self.inner {
-            Inner::TextField(field) => field.set_value(cx, value),
+            Inner::Input(field) => field.set_value(cx, value),
             Inner::Custom(custom) => custom.set_str(cx, value),
             other => panic!("{} 不支持字符串 value 绑定", kind_of(other)),
         }
@@ -281,7 +281,7 @@ impl Control {
     pub fn set_enabled(&mut self, cx: &mut Ctx<'_>, enabled: bool) {
         match &mut self.inner {
             Inner::Button(button) => button.set_disabled(cx, !enabled),
-            Inner::TextField(field) => field.set_disabled(cx, !enabled),
+            Inner::Input(field) => field.set_disabled(cx, !enabled),
             Inner::Custom(custom) => custom.set_enabled(cx, enabled),
             other => panic!("{} 不支持 disabled 绑定", kind_of(other)),
         }
@@ -486,7 +486,7 @@ fn kind_of(inner: &Inner) -> &'static str {
         Inner::Loading(_) => "<Loading>",
         Inner::Progress(_) => "<Progress>",
         Inner::Statistic(_) => "<Statistic>",
-        Inner::TextField(_) => "<TextField>",
+        Inner::Input(_) => "<Input>",
         Inner::InputNumber(_) => "<InputNumber>",
         Inner::Switch(_) => "<Switch>",
         Inner::Checkbox(_) => "<Checkbox>",

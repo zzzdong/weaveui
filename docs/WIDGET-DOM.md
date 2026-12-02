@@ -522,7 +522,7 @@ DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
   `Divider` / `Tag` / `Progress` / `Checkbox` / `Switch` / `RadioGroup` / `Tabs` / `List` /
   `VirtualList` / `Tree` / `Select` / `MenuItem` / `MenuBar` / `Slider` / `Scroll` / `Message` /
   `Loading` / `Alert` / `Avatar` / `Badge` / `Breadcrumb` / `Card` / `Collapse` / `Empty` /
-  `Link` / `Pagination` / `Statistic` / `Steps` / `TextField` / `InputNumber`。
+  `Link` / `Pagination` / `Statistic` / `Steps` / `Input` / `InputNumber`。
 - 主题：TDesign token 表（浅色 / 深色 / 任意覆盖）、三档阴影、全量图标。
 - 输入：选区 / IME / 撤销 / 剪贴板 / 按词移动；拖放；右键与辅助键。
 - 浮层：居中 / 顶居中 / 锚定 / 指定坐标四种放置，遮罩是命中屏障，
@@ -540,7 +540,7 @@ DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
 - 布局脏边界内是整棵子树重建（`FlexNode` 不复用）。
 - 控件层仍有一部分同构样板（hover 状态机、行样式）。
 - 控件迁移：`Button` / `Checkbox` / `Switch` / `Link` / `Tag` / `Badge` / `Loading` /
-  `TextField` / `InputNumber` / `Slider` / `Tabs` / `List` / `RadioGroup` / `Breadcrumb` /
+  `Input` / `InputNumber` / `Slider` / `Tabs` / `List` / `RadioGroup` / `Breadcrumb` /
   `Collapse` / `Steps` / `Pagination` / `Select` / `MenuItem` / `MenuBar` / `VirtualList` /
   `Tree` / `Progress` / `Alert` / `Avatar` / `Statistic` / `Empty` / `Divider` / `Card` /
   `Row` / `Column` / `Center` / `Space` / `Grid` / `Scroll` / `Text` / `Message`
@@ -563,6 +563,11 @@ DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
 > `StyleMsg`）已整体删除；下面 2026-12-01 的条目里提到 `tell` / `StyleMsg` 的写法属于
 > 当时的历史记录，现行契约见 §4.2 / §4.3。
 
+- 2026-12-02：**Input 对齐 TDesign**。控件与 XML 标签由 `TextField` 改名为 `Input`；
+  高度取 `--td-comp-size-m`（32px）、左右内边距 `--td-comp-paddingLR-s`（8px）、1px 边框。
+  TDesign 的 `.t-input` 用 `width: 100%`，本布局没有百分比长度，改为建树时给
+  `min_width = 180px`（`set_width` 或 XML `width` 会清掉它）；`InputNumber` 内部数字按
+  `.t-align-center` 水平居中。
 - 2026-12-02：**DOM 直写改造**。写入权从严格 owner 放宽到「自己的逻辑子树」；全部控件
   改为句柄直接写节点，实例只保留瞬时交互态，持久语义（disabled / checked / expanded /
   selected）住 DOM；浮层新增 `Ctx::open_overlay_for(owner, spec)` 与 `OverlayHandle.owner`，
@@ -764,17 +769,17 @@ DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
   宿主点击后先改自己的状态，再发消息。`Link` 的悬停态、`Tag` / `Badge` 文本更新、
   `Loading` 的相位与帧预约都移入实例；`Loading` 消费自己的 `Timer`，宿主不再 tick。
   markup 对 `Checkbox` / `Switch` 的事件转发与 `sync` 分发删除，样式仍走 `StyleMsg`。
-- 2026-12-01：**B3 原语控件迁移**。`TextField` / `Slider` 的值仍在 DOM 原语状态里，
+- 2026-12-01：**B3 原语控件迁移**。`Input` / `Slider` 的值仍在 DOM 原语状态里，
   句柄提供 `value(cx)` 读回；写值、宽度、禁用、密码模式走 `tell`。
   `InputNumber` 的数值状态移入 `InputNumberWidget`，对外 `value(cx)` 从输入框文本解析；
-  内部 `TextField` 通过 `mount_control` 成为逻辑子实例，`set_width` / `set_value` 由
+  内部 `Input` 通过 `mount_control` 成为逻辑子实例，`set_width` / `set_value` 由
   父控件发消息。`InputNumber` 仍由宿主把 `Click` / `TextChanged` 翻译成 `step` / `commit`
   （B4 复合控件再统一收口）。
 - 2026-12-02：**lieterm 适配补充 API**。`Button` 增加 `set_icon` / `set_tooltip` /
   `set_width` / `set_border`，`Text` 增加 `set_visual`，容器增量支持 border / color / cursor，
   `Tabs` / `Divider` 增加窄宽度 setter，`MenuItem` 暴露实例句柄。lieterm 因而能去掉
   `Button.label`、裸 `NodeData::Icon`、重复 `append` 与整份 `apply_style`，并在输入清空时
-  正确使用 `TextField::set_value`。
+  正确使用 `Input::set_value`。
 - 2026-12-01：**清理与架构守卫**。删除无调用的控件事件 / 主题转发样板；新增
   `widget_contract_stays_logical` 守卫，禁止 `Widget` trait 出现
   measure / arrange / paint / hit_test / layout 等视觉协议。所有公开控件与容器均已是

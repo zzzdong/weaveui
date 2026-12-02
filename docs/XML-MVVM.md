@@ -81,7 +81,7 @@ layout/scene/render/text/platform                     （不变）
     <Text id="count" text="{count}"/>
   </Row>
 
-  <TextField id="name" placeholder="姓名" value="{name}" on-change="Rename"/>
+  <Input id="name" placeholder="姓名" value="{name}" on-change="Rename"/>
   <Switch  id="running" on="{running}" on-change="Toggle"/>
   <Slider  id="volume" min="0" max="100" value="{volume}" on-change="SetVolume"/>
   <Progress id="bar" value="{ratio}"/>
@@ -110,7 +110,7 @@ layout/scene/render/text/platform                     （不变）
 | 文本 / 展示 | `Text` `Button` `Tag` `Badge` `Avatar` `Link` `Loading` `Progress` `Statistic` `Divider` |
 | 反馈 / 空态 | `Alert` `Empty` |
 | 复合 / 选择 | `Select` `Tabs` `List` `RadioGroup` `Steps` `Pagination` `Breadcrumb` |
-| 表单 | `TextField` `InputNumber` `Switch` `Checkbox` `Slider` |
+| 表单 | `Input` `InputNumber` `Switch` `Checkbox` `Slider` |
 | 媒体 | `Icon`（`name` 取 `dom::Icon` 变体名） |
 | 结构 | `if`（显隐，见 §4.4） `for`（重复区，见 §4.5） `Dialog`（浮层，见 §4.6） `Window`（子窗口，见 §4.8） |
 
@@ -144,7 +144,7 @@ XML 版覆盖上表全部标签，未接入的六个控件只在纯代码版里�
 <Grid id="form" width="480" columns="78 1fr" gap="8 6">
   <Text span="2" text="连接信息" />
   <Text text="主机" />
-  <TextField id="host" />
+  <Input id="host" />
   <Text span="2" text="端口默认 22" />
 </Grid>
 ```
@@ -169,13 +169,13 @@ XML 版覆盖上表全部标签，未接入的六个控件只在纯代码版里�
 | 属性 | 可挂的标签 |
 |---|---|
 | `text` | `Text` `Button`（改文案） `Tag` `Avatar` `Loading` `Statistic` `Alert`（改文案节点） |
-| `value`（String） | `TextField` |
+| `value`（String） | `Input` |
 | `value`（数值） | `Slider` `Progress` `InputNumber` `Badge` |
 | `current` | `Steps` |
 | `page` | `Pagination` |
 | `selected` | `Select` `Tabs` `List` `RadioGroup` |
 | `on` / `checked` | `Switch` `Checkbox` |
-| `disabled` | `Button` `TextField` |
+| `disabled` | `Button` `Input` |
 | `test` | `<if>` |
 
 `Control` 在对不上的变体上 **panic**（编程错误，测试覆盖），不做静默套用；
@@ -514,7 +514,7 @@ impl CounterVmView {
 - 字段名 = `id` 把 `-` 换 `_`；重名 / 非法标识符是编译错误。
 - **每个 `id` 都生成一个 `Control` 字段**（根元素除外）；`sync` 统一重放样式与显隐。
 - 动作名必须能转成 `PascalCase` 枚举项（`"Increment"` → `Increment`）。
-- `on-change` 在 `TextField` 上等价于 `TextChanged` 命令；在 `Switch/Checkbox` 上是 `Click`。
+- `on-change` 在 `Input` 上等价于 `TextChanged` 命令；在 `Switch/Checkbox` 上是 `Click`。
 - 复合控件（`Tabs`/`Select`）的点击 key 是行节点，`action_of` 用 `index_of` 解析成
   `Action::Pick(usize)`（动作名里带 `Pick` 时）。
 - `<for>` 生成 **binder 字段**（不生成 `Control`）；模板里每个 `id` 生成行视图的 `Control` 字段。
@@ -616,7 +616,7 @@ impl Component for App {
 | 位置 | 生成的签名 |
 |---|---|
 | 普通 `on-click`（按钮等） | `fn name(&mut self)` |
-| `on-change` 在 `TextField` / `InputNumber` | `fn name(&mut self, value: &str)` |
+| `on-change` 在 `Input` / `InputNumber` | `fn name(&mut self, value: &str)` |
 | `on-change` 在 `Slider` | `fn name(&mut self, value: f64)` |
 | 行模板 / `Tabs`/`Select`/`List`/`RadioGroup`/`Pagination` | `fn name(&mut self, index: usize)` |
 | 行模板里的文本框 | `fn name(&mut self, index: usize, value: &str)` |

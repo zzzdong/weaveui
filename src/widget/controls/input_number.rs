@@ -1,26 +1,26 @@
 //! `input_number` 控件。
 //!
-//! 值住在内部 `TextField` 的文本里（原语状态是唯一真源）；`min/max/step` 是构造期配置，
+//! 值住在内部 `Input` 的文本里（原语状态是唯一真源）；`min/max/step` 是构造期配置，
 //! 句柄持一份用于夹值。实例只保留步进按钮的悬停态。
 
 use std::sync::Arc;
 
-use super::text_field::TextField;
+use super::input::Input;
 use super::util::font_spec;
 use crate::dom::{
     AlignItems, Cursor, Element, EventFlow, FlexDirection, JustifyContent, Length, NodeData, RawCommand, Style,
-    TextVerticalAnchor, UiEvent, UiEventKind, VisualStyle,
+    TextAlign, TextVerticalAnchor, UiEvent, UiEventKind, VisualStyle,
 };
 use crate::geom::{Corners, Edges, Size};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, BorderToken, ControlHeight, FontToken, RadiusToken, Shade, SizeToken, TextToken};
 
-/// 数字输入：`TextField` + 两个步进按钮。
+/// 数字输入：`Input` + 两个步进按钮。
 #[derive(Debug, Clone, Copy)]
 pub struct InputNumber {
     /// 根节点。
     pub root: Element,
-    field: TextField,
+    field: Input,
     dec: Element,
     inc: Element,
     min: f64,
@@ -32,7 +32,7 @@ super::util::impl_widget_handle!(InputNumber);
 
 pub(crate) struct InputNumberWidget {
     root: Element,
-    field: Option<TextField>,
+    field: Option<Input>,
     dec: Element,
     inc: Element,
     hovered: Option<Element>,
@@ -51,7 +51,7 @@ impl InputNumber {
         };
         let number = Self {
             root,
-            field: TextField::from_root(field_root),
+            field: Input::from_root(field_root),
             dec,
             inc,
             min,
@@ -170,8 +170,10 @@ impl Widget for InputNumberWidget {
         cx.set_layout(root, layout);
 
         let dec = stepper(cx, root, "−");
-        let field = TextField::build(cx, root, "0");
+        let field = Input::build(cx, root, "0");
         field.set_width(cx, 64.0);
+        // TDesign 双侧步进的数字居中展示（.t-align-center）。
+        cx.edit_visual(field.root, |visual| visual.text_align = TextAlign::Center);
         let inc = stepper(cx, root, "+");
 
         self.root = root;

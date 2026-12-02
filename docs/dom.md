@@ -390,7 +390,7 @@ impl Ctx<'_> {
 - **菜单行点击 → `request_text_edit(输入框, op)` → 关闭菜单**；菜单非模态、不含可聚焦节点，
   输入框在整个过程中保持焦点与光标。
 
-`TextField` 默认自带 4 项（剪切 / 复制 / 粘贴 / 全选），`set_context_menu(false)` 关闭；
+`Input` 默认自带 4 项（剪切 / 复制 / 粘贴 / 全选），`set_context_menu(false)` 关闭；
 开关写在 `NodeData::TextInput { context_menu }` 上，与其它持久语义一样住 DOM，句柄保持 `Copy`。
 
 不做：无选区 / 空剪贴板时的灰显（对应动作本来就是 no-op），右键选中词（需要另加命中→偏移）。

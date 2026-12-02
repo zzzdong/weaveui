@@ -37,7 +37,7 @@
 
     <Text font="@font-title-medium" text="表单"/>
     <Row gap="12" wrap="wrap" align="center">
-      <TextField id="name" placeholder="请输入文本" value="{name}" on-change="Rename"/>
+      <Input id="name" placeholder="请输入文本" value="{name}" on-change="Rename"/>
       <InputNumber id="number" min="0" max="10" step="1" value="{number}" on-change="ChangeNumber"/>
     </Row>
     <Row gap="12" wrap="wrap" align="center">

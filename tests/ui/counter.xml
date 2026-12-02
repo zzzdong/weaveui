@@ -6,7 +6,7 @@
   <Button id="inc" label="+1" on-click="Increment"/>
   <Text id="count" text="{count}"/>
 
-  <TextField id="name" placeholder="名字" value="{name}" on-change="Rename"/>
+  <Input id="name" placeholder="名字" value="{name}" on-change="Rename"/>
   <Switch id="flag" on="{flag}" on-change="Toggle"/>
   <Slider id="volume" min="0" max="100" value="{volume}" on-change="Volume"/>
   <Progress id="bar" value="{volume}"/>

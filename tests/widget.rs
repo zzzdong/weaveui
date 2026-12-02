@@ -10,9 +10,9 @@ use weaveui::dom::{
 use weaveui::runtime::{NoHost, Runtime};
 use weaveui::widget::ControlTone;
 use weaveui::widget::{
-    Button, Checkbox, Column, Component, Ctx, Dialog, Divider, Grid, InputNumber, List, Loading, MenuBar,
+    Button, Checkbox, Column, Component, Ctx, Dialog, Divider, Grid, Input, InputNumber, List, Loading, MenuBar,
     MenuBarAction, MenuItem, MenuItemAction, Message, MessageAction, Progress, RadioGroup, Row, Scroll, Select, Slider,
-    Switch, Tabs, TabsTheme, Tag, Text, TextField, Tree, TreeNode, WidgetHandle,
+    Switch, Tabs, TabsTheme, Tag, Text, Tree, TreeNode, WidgetHandle,
 };
 
 #[derive(Default)]
@@ -67,7 +67,7 @@ impl Component for Form {
         layout.width = weaveui::dom::Length::px(220.0);
         cx.set_layout(root, layout);
         cx.set_visual(root, visual);
-        self.field = TextField::build(cx, root, "名字").root;
+        self.field = Input::build(cx, root, "名字").root;
         self.echo = Text::build(cx, root, "", FontSpec::default()).root;
         self.button = Button::build(cx, root, "确定").root;
         root
@@ -1347,7 +1347,7 @@ fn siblings_hit_test_to_the_right_node() {
 }
 
 #[test]
-fn text_field_accepts_typing_and_reads_back() {
+fn input_accepts_typing_and_reads_back() {
     let mut runtime = Runtime::new(260, 160);
     let id = runtime.mount(Form::default()).id;
     let mut host = NoHost::default();
@@ -1912,7 +1912,7 @@ fn routed_event_is_delivered_once_per_widget() {
 #[derive(Default)]
 struct MigratedControlsHost {
     root: Element,
-    field: Option<TextField>,
+    field: Option<Input>,
     switch: Option<Switch>,
     tabs: Option<Tabs>,
     checkbox: Option<Checkbox>,
@@ -1935,7 +1935,7 @@ impl Component for MigratedControlsHost {
         layout.padding = weaveui::geom::Edges::all(8.0);
         cx.set_layout(self.root, layout);
         cx.set_visual(self.root, visual);
-        self.field = Some(TextField::build(cx, self.root, "名称"));
+        self.field = Some(Input::build(cx, self.root, "名称"));
         self.switch = Some(Switch::build(cx, self.root, false));
         self.tabs = Some(Tabs::build(cx, self.root, &["甲", "乙"], 0, TabsTheme::Normal));
         self.checkbox = Some(Checkbox::build(cx, self.root, "勾选", false));
@@ -1972,11 +1972,9 @@ fn migrated_controls_write_hover_styles_from_events() {
             .component_mut::<MigratedControlsHost>(host.id)
             .expect("宿主存在");
         vec![
-            (
-                "TextField",
-                widget.field.as_ref().expect("输入框存在").root,
-                |style| style.visual.border_color,
-            ),
+            ("Input", widget.field.as_ref().expect("输入框存在").root, |style| {
+                style.visual.border_color
+            }),
             ("Switch", widget.switch.as_ref().expect("开关存在").root, |style| {
                 style.visual.background
             }),
@@ -2874,7 +2872,7 @@ fn child_may_not_write_ancestor_nodes() {
 /// 点菜单行时，主树焦点必须留在输入框上（否则编辑动作无处可投）。
 #[derive(Default)]
 struct MenuFocusHost {
-    field: Option<TextField>,
+    field: Option<Input>,
     menu: Option<MenuItem>,
 }
 
@@ -2886,7 +2884,7 @@ impl Component for MenuFocusHost {
             ..LayoutStyle::default()
         };
         cx.set_layout(root, layout);
-        let field = TextField::build(cx, root, "输入");
+        let field = Input::build(cx, root, "输入");
         let menu = MenuItem::build(cx, root, "菜单", &["复制", "粘贴"]);
         self.field = Some(field);
         self.menu = Some(menu);
@@ -2947,14 +2945,14 @@ fn menu_row_click_keeps_the_editor_focus() {
 /// 程序化编辑动作：排队 → 下一帧回到派发期执行。
 #[derive(Default)]
 struct EditHost {
-    field: Option<TextField>,
+    field: Option<Input>,
     sent: bool,
 }
 
 impl Component for EditHost {
     fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
         let root = cx.create(NodeData::Div);
-        let field = TextField::build(cx, root, "输入");
+        let field = Input::build(cx, root, "输入");
         field.set_value(cx, "abc");
         self.field = Some(field);
         root
@@ -3011,13 +3009,13 @@ fn requested_text_edit_runs_on_the_next_frame() {
 /// 右键 → 菜单 → 粘贴，整条链路。
 #[derive(Default)]
 struct PasteHost {
-    field: Option<TextField>,
+    field: Option<Input>,
 }
 
 impl Component for PasteHost {
     fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
         let root = cx.create(NodeData::Div);
-        let field = TextField::build(cx, root, "输入");
+        let field = Input::build(cx, root, "输入");
         field.set_value(cx, "ab");
         self.field = Some(field);
         root
@@ -3025,7 +3023,7 @@ impl Component for PasteHost {
 }
 
 #[test]
-fn text_field_context_menu_pastes_from_clipboard() {
+fn input_context_menu_pastes_from_clipboard() {
     let mut runtime = Runtime::new(320, 200);
     let id = runtime.mount(PasteHost::default()).id;
     let mut host = NoHost {
@@ -3070,7 +3068,7 @@ fn text_field_context_menu_pastes_from_clipboard() {
 /// Dialog：开合是节点搬迁，内容不重建；关闭后焦点归还。
 #[derive(Default)]
 struct ModalHost {
-    field: Option<TextField>,
+    field: Option<Input>,
     dialog: Option<Dialog>,
     note: Option<Element>,
     round: u8,
@@ -3079,7 +3077,7 @@ struct ModalHost {
 impl Component for ModalHost {
     fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
         let root = cx.create(NodeData::Div);
-        let field = TextField::build(cx, root, "输入");
+        let field = Input::build(cx, root, "输入");
         let dialog = Dialog::build(cx, root, "确认");
         let note = cx.create_child(
             dialog.body,
