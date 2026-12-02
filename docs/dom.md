@@ -8,8 +8,8 @@
 ## 0. 一句话
 
 界面只有两层：**DOM 提供节点与写入原语**（div / text / image / scroll …），
-**Widget 是节点的语义封装**（button / tabs / table …）。控件在运行时是实例，用户手里拿的是
-只缓存 id 的**值句柄**；事件沿视觉树按归属自动派发，命令沿逻辑树冒泡。
+**Widget 是节点的语义封装**（button / tabs / table …）。用户手里拿的是持有节点句柄的
+**值句柄**，改控件就是直接写 DOM；控件在运行时还是实例，用来收事件、做主题同步。
 
 ---
 
@@ -107,10 +107,11 @@ RawCommand::Click { target: WidgetId, key: Some(node) }
 |---|---|---|---|
 | 节点 | `Element` | 用户面 | 这个盒子 / 这段文本在哪 |
 | 实例 | `WidgetId` | 框架内部 | 谁拥有这棵子树、谁收事件、谁做主题同步 |
-| 值句柄 | `Button { id, root }` | 用户面 | 我怎么改这个控件 |
+| 值句柄 | `Button { root, label }` | 用户面 | 我改哪个节点（直接写） |
 
 `Node.owner` 是节点到实例的绑定；`WidgetId` 由实例表发号，不出现在业务签名里。
-控件根节点就是它的视觉入口，因此不再引入第三个 id：`view()` 就是 `root: Element`。
+句柄里的 `root` 就是控件的视觉入口，不再引入第三个 id（早期草稿里的 `view() -> ElementId`
+就是这个 `root`）。
 
 ### 2.2 Widget 契约
 
@@ -122,16 +123,13 @@ pub trait Widget: Any + 'static {
     /// 节点级输入事件：沿视觉祖先链自动投递，返回是否停止冒泡。
     fn on_event(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow { EventFlow::Pass }
 
-    /// 幂等重写：换主题 / 改缩放时把当前值再写一遍。
+    /// 幂等重写：换主题 / 改缩放时重算自己托管的样式（不重写宿主写入的数据）。
     fn sync(&mut self, cx: &mut Ctx<'_>) {}
 
     /// 语义命令：返回是否消费（消费 = 停止冒泡）。
     fn on_command(&mut self, cmd: &RawCommand, cx: &mut Ctx<'_>) -> bool { false }
 
     fn tick(&mut self, dt: f64, cx: &mut Ctx<'_>) {}
-
-    /// 解释一条控件属性消息（宿主 setter 产生）。
-    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool { false }
 }
 ```
 
@@ -139,72 +137,78 @@ pub trait Widget: Any + 'static {
 布局、绘制顺序、命中、裁剪仍归 DOM；Widget 只负责「身份 + 生命周期 + 行为 + 主题基线」。
 需要新的视觉能力时扩展 `NodeData` / 原语行为，不要往 Widget 上加绘制接口。
 
-### 2.3 Button：句柄 + 实例 + 消息
+### 2.3 Button：句柄直接写 DOM
 
 ```rust
-// 用户面：轻量、可 Copy，不含状态机
-pub struct Button { id: WidgetId, pub root: Element }
-
-// 实例表：状态机 + 内部零件
-pub(crate) struct ButtonWidget {
-    root: Element,
+// 用户面：持有它要写的节点；没有状态机，也没有消息枚举
+pub struct Button {
+    pub root: Element,
     label: Element,
-    hovered: bool,
-    pressed: bool,
-    disabled: bool,
-    variant: ButtonVariant,
 }
 
-// 宿主 → 实例的属性消息（类型擦除后交给 apply_msg 解释）
-enum ButtonMsg {
-    Label(Arc<str>),
-    Variant(ButtonVariant),
-    Disabled(bool),
+// 实例表：只放瞬时交互态
+pub(crate) struct ButtonWidget {
+    root: Element,
+    hovered: bool,
+    pressed: bool,
 }
 ```
 
 ```rust
 impl Button {
     pub fn build(cx: &mut Ctx<'_>, parent: Element, text: &str) -> Self {
-        let handle = cx.mount_control(parent, ButtonWidget::new(text));
-        Self { id: handle.id, root: handle.root }
+        let handle = cx.mount_control(parent, ButtonWidget::new());
+        // 内部零件从根节点子序列取（`Card` 同法）
+        let label = cx.node(handle.root).expect("根节点存在").child_nodes()[0];
+        cx.set_text(label, text); // 文案由宿主写，控件不缓存
+        Self { root: handle.root, label }
     }
 
-    /// 改文案：内部发一条消息，批末应用到实例。
+    /// 改文案：一次 `set_text`，立即生效。
     pub fn set_label(&self, cx: &mut Ctx<'_>, text: &str) {
-        cx.tell(self.id, ButtonMsg::Label(text.into()));
+        cx.set_text(self.label, text);
+    }
+
+    /// 改宽度：只动自己关心的布局字段。
+    pub fn set_width(&self, cx: &mut Ctx<'_>, width: f64) {
+        cx.edit_layout(self.root, |layout| layout.width = Length::px(width));
     }
 }
 
 impl Widget for ButtonWidget {
     fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
         let root = cx.create(NodeData::Div);
-        let label = cx.create_child(root, NodeData::Text { .. });
-        cx.set_layout(root, ..);
-        cx.set_visual(root, ..);
+        cx.create_child(root, NodeData::Text { .. }); // 文案等宿主来写
         self.root = root;
-        self.label = label;
+        self.apply_style(cx);
         root
     }
 
     fn on_event(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow {
-        // 只改自己的视觉状态，然后重算样式
-        match event.kind { .. }
+        match event.kind { .. } // 只改 hovered / pressed
         self.apply_style(cx);
-        EventFlow::Pass          // 视觉态不阻止宿主观察同一事件
+        EventFlow::Pass // 视觉态不阻止宿主观察同一事件
     }
 
-    fn sync(&mut self, cx: &mut Ctx<'_>) { self.apply_style(cx); }
-
-    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool { .. }
+    fn sync(&mut self, cx: &mut Ctx<'_>) {
+        self.apply_style(cx);
+    }
 }
 ```
+
+`apply_style` 只用 `edit_layout` / `edit_visual` 改**自己托管的字段**（背景、边框、文字色、高度），
+所以宿主写进来的宽度、文案、tooltip 不会被 hover 或换主题擦掉。
+
+需要跨事件存活的语义也一样住 DOM，不住实例：禁用写成 `PointerEvents::None`（不可命中，
+自然收不到事件），勾选写成一个可见的标记节点，展开写成内容容器的显隐。控件在 `sync` 里
+按节点现状重算样式，任何时候读回来的都是真值。
 
 宿主调用形状：
 
 ```rust
 let btn = Button::build(cx, page, "提交");   // 建
-btn.set_label(cx, "已提交");                 // 改（消息）
+btn.set_label(cx, "已提交");                 // 改：直接写节点
+btn.set_width(cx, 120.0);                    // 改：只重排
 // 不写 btn.on_event(...)、不写 btn.sync(...)：框架自动派发
 ```
 
@@ -233,9 +237,29 @@ let btn = Button::build(cx, col.root, "OK");   // 视觉上是 Column 的孩子
 插入点（`Card::body`、`Collapse::content`）暴露成 `Element`，宿主往里建节点；控件卸载时
 按逻辑树递归，宿主注入的节点随视觉子树一起消失，但不会连带卸载宿主实例。
 
-### 2.5 为什么状态不能放宿主
+### 2.5 写入权：自己 + 直接子实例的根子树
 
-把 `hovered` / `pressed` / `variant` 放在业务组件的结构体里，就必然要求宿主手工转发：
+控件节点归控件实例（事件 / 主题 / 定时器按归属自动到达），但宿主必须能改它——否则每个
+setter 都要退化成消息。因此写入权分两档：
+
+| 目标节点 | 允许？ |
+|---|---|
+| `owner(node) == me` | 允许 |
+| `owner(node)` 是 `me` 的**直接逻辑子实例** | 允许（父写子根，含其子树） |
+| `owner(node)` 是 `me` 的祖先 / 兄弟 | 禁止（debug panic） |
+| 删除控件根 | 禁止，必须走 `Ctx::unmount` |
+
+配套两条纪律：
+
+1. **控件不缓存可被宿主写的数据**（文案、值、tooltip、宽度…）。DOM 是这些值的唯一真源，
+   实例需要时读回；否则宿主的写入会在下一次 `sync` 被实例的旧字段覆盖。
+2. **控件写自己托管的样式一律 `edit_*`**，只碰它算出来的字段，宿主写的其它字段因此能存活。
+   反过来，宿主直接写控件托管的字段（例如 `background`）会在 hover / 换主题时被重算覆盖 ——
+   与 CSS 里 `:hover` 优先于自定义规则同理，要定制外观请用控件 setter。
+
+### 2.6 既然能直写，为什么还需要实例
+
+只有 DOM + 构造函数也能拼出界面，但有两件事没法解决：
 
 | 做法 | 结果 |
 |---|---|
@@ -244,9 +268,8 @@ let btn = Button::build(cx, col.root, "OK");   // 视觉上是 Column 的孩子
 | `Element → 控件状态` 的槽位表 | 第二套控件身份，与实例表语义重叠，已回退 |
 | 控件自己占一个 owner | **采用**：事件 / 主题 / 定时器都按归属自动到达 |
 
-代价是「宿主不能直接改控件根的样式」（写入权仍是 `owner == me`），因此 setter 走
-`tell`（类型化消息，批末在目标入表后应用）。这条通道有两个硬护栏：目标必须是直接逻辑子、
-轮数有界；它不是通用消息总线，公开面只有强类型句柄方法。
+实例只承担三件事：**收事件、算主题样式、被卸载时级联清理**。它不持有业务状态与持久配置，
+所以「读旧字段覆盖新值」这类问题不会发生。
 
 ---
 
@@ -323,11 +346,11 @@ PointerUp（命中 button 的根节点）
 |---|---|
 | I1 | 视觉结构（父子、顺序）唯一真源是 DOM；逻辑父子唯一真源是实例表，不另存 parent |
 | I2 | `Node.owner` 是节点到实例的绑定，不是第三棵树 |
-| I3 | 属性写入只允许 `owner == me`；跨实例写只走 `tell`（强类型、批末、目标为直接子） |
+| I3 | 写入权 = `owner == me`，或目标是 `me` 的直接逻辑子实例的根子树；子写父、兄弟互写禁止 |
 | I4 | 结构写入的父节点必须在调用方逻辑子树内；删除控件根必须走 `unmount` |
 | I5 | 事件沿视觉 owner 链自动派发；`Pass` 继续，`Handled` 停止 |
 | I6 | 命令的 `target` 永远是 origin，接收者由路由游标表示；未消费沿逻辑树冒泡 |
-| I7 | 主题同步按逻辑先序两阶段：先 `sync` 收消息，批末应用，最后 XML 重放 |
+| I7 | 主题同步按逻辑先序：控件先 `sync`，XML 样式最后重放，保证覆盖顺序稳定 |
 | I8 | Widget 不承担 measure / arrange / paint / hit；扩展视觉能力只加 `NodeData` |
 
 ---
@@ -339,9 +362,10 @@ PointerUp（命中 button 的根节点）
 | 标签风格 | HTML 小写 `<button>` | TDesign 大写 `<Button>` | 保留现状，词表大小写只是写法 |
 | 事件订阅 | `cx.emit_event(root, Event::Hover)` 声明兴趣 | 运行时对 owner 派发全部节点事件 | 可作为性能优化后加，不是正确性前提 |
 | 控件身份 | `WidgetId` 内部 + `root: Element` | 同左 | 已一致 |
-| 属性写入 | `tell` 消息 | 同左 | 已一致 |
+| 属性写入 | 句柄直写 DOM（`set_text` / `edit_*`） | `tell` + `apply_msg` + `StyleMsg` 消息通道 | **需改造**：删除消息通道，写入权放宽到直接子实例 |
+| 控件状态 | 实例只持瞬时交互态（hover / pressed） | 实例缓存 `disabled` / `variant` / `checked` 等 | **需改造**：持久语义归还 DOM 或业务状态 |
 | 容器 | 不存 children | 同左（行是节点、逻辑子归实例表） | 已一致 |
 
-结论：第 1、2 层的用户面形态已经落地；本文剩余价值是把「控件为什么必须有实例身份、
-容器为什么不转发事件、状态为什么不能放宿主」写成可引用的判据，避免后续再走回
-手动转发或槽位表。
+结论：第 1、2 层的用户面形态基本落地；与本文的差距集中在**写入通道**——去掉消息、
+让句柄直写 DOM，并把持久语义从实例字段搬回 DOM。这样「改控件」= 一次 `Ctx` 写入，
+不需要每个控件再定义一套 `Msg` 枚举。
