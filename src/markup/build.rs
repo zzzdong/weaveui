@@ -625,18 +625,8 @@ pub(crate) fn container_defaults(cx: &mut Ctx<'_>, node: Element, tag: &str) {
         }
         _ => {}
     }
-    if let Some(owner) = cx.owner_of(node).filter(|owner| *owner != cx.widget_id()) {
-        cx.tell(
-            owner,
-            crate::widget::StyleMsg {
-                layout: style.layout,
-                visual: style.visual,
-            },
-        );
-    } else {
-        cx.set_layout(node, style.layout);
-        cx.set_visual(node, style.visual);
-    }
+    cx.set_layout(node, style.layout);
+    cx.set_visual(node, style.visual);
 }
 
 // ---- 属性取值 ----

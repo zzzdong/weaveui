@@ -417,23 +417,8 @@ impl Control {
         }
         let mut style = current;
         style.layout.display = display;
-        let parts = style;
-        // 容器控件（Column/Row/Grid…）的根归属实例自己，宿主只能发样式消息。
-        match cx.owner_of(node) {
-            Some(owner) if owner != cx.widget_id() => {
-                cx.tell(
-                    owner,
-                    crate::widget::StyleMsg {
-                        layout: parts.layout,
-                        visual: parts.visual,
-                    },
-                );
-            }
-            _ => {
-                cx.set_layout(node, parts.layout);
-                cx.set_visual(node, parts.visual);
-            }
-        }
+        cx.set_layout(node, style.layout);
+        cx.set_visual(node, style.visual);
     }
 }
 

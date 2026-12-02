@@ -381,12 +381,16 @@ impl WidgetTree {
         actions.extend(new_actions);
     }
 
-    /// 主题变化：按逻辑先序（父先子）让每个实例幂等重写自己的节点。
+    /// 主题变化：按逻辑后序（子先父）让每个实例幂等重写自己的节点。
+    ///
+    /// 子先父保证宿主 / XML 的样式覆盖在控件基线之后落地：控件 `sync` 只重算自己的
+    /// 托管字段，宿主随后重放 XML 声明，最终值以覆盖为准。
     pub(crate) fn sync_widgets(&mut self, dom: &mut Dom, theme: &Rc<UiTheme>) -> Vec<(WidgetId, CommandOutcome)> {
         let mut order = Vec::new();
         for id in self.roots.clone() {
             self.collect_logical_order(id, &mut order);
         }
+        order.reverse();
         let mut out = Vec::new();
         let mut mounts = Vec::new();
         let mut unmounts = Vec::new();

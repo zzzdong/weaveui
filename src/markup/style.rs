@@ -37,15 +37,8 @@ pub(crate) fn apply(cx: &mut Ctx<'_>, node: Element, attrs: &[(String, String)])
         }
     }
     if touched {
-        match cx.owner_of(node) {
-            Some(owner) if owner != cx.widget_id() => {
-                cx.tell(owner, crate::widget::StyleMsg { layout, visual });
-            }
-            _ => {
-                cx.set_layout(node, layout);
-                cx.set_visual(node, visual);
-            }
-        }
+        cx.set_layout(node, layout);
+        cx.set_visual(node, visual);
     }
 }
 

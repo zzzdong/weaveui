@@ -71,8 +71,6 @@ pub use checkbox::Checkbox;
 pub use collapse::Collapse;
 pub use column::Column;
 pub use component::Component;
-#[cfg(feature = "markup")]
-pub(crate) use ctx::StyleMsg;
 pub use ctx::{Ctx, OverlayHandle, WidgetHandle};
 pub use divider::Divider;
 pub use empty::Empty;
