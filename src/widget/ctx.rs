@@ -103,6 +103,18 @@ impl<'a> Ctx<'a> {
         self.owner
     }
 
+    /// 某个根节点背后的实例句柄（`root` 的归属就是实例 id）。
+    ///
+    /// 节点不属于任何实例时（`Grid::configure` 这类工具路径、或已卸载节点）返回
+    /// `WidgetId::null()`，调用方可先看 `WidgetHandle::id.is_null()`。
+    #[must_use]
+    pub fn handle_of(&self, root: Element) -> WidgetHandle {
+        WidgetHandle {
+            id: self.owner_of(root).unwrap_or_else(WidgetId::null),
+            root,
+        }
+    }
+
     /// 逻辑父实例（顶层 Widget 返回 `None`）。
     #[must_use]
     pub fn parent_id(&self) -> Option<WidgetId> {
@@ -391,7 +403,7 @@ impl<'a> Ctx<'a> {
     /// 3. 浮层内容的写入权按该实例的逻辑子树校验。
     ///
     /// `owner` 取 `WidgetHandle::id`（`mount` 的返回值）或任意控件句柄的
-    /// `handle().id`，必须是自己或自己的逻辑后代，否则 debug 下 panic。
+    /// `handle(cx).id`，必须是自己或自己的逻辑后代，否则 debug 下 panic。
     /// 典型用法是宿主替子控件开下拉 / 菜单，而把「关不关」的决定权留在子控件手里；
     /// 自己开层用
     /// [`Ctx::open_overlay`]。

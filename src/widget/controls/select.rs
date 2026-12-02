@@ -22,7 +22,6 @@ use crate::widget::theme::{
 /// 选择器值句柄。
 #[derive(Debug, Clone)]
 pub struct Select {
-    id: WidgetId,
     /// 触发器根节点。
     pub root: Element,
     parts: SelectParts,
@@ -88,7 +87,6 @@ impl Select {
             cx.set_text(label, Arc::clone(&items[index]));
         }
         Self {
-            id: handle.id,
             root,
             parts,
             items,
@@ -146,13 +144,15 @@ impl Select {
         if self.state.get().open.is_some() {
             self.parts.close(cx, &self.state);
         } else {
-            self.parts.open(cx, self.id, &self.state);
+            let owner = cx.handle_of(self.root).id;
+            self.parts.open(cx, owner, &self.state);
         }
     }
 
     /// 展开。
     pub fn open(&self, cx: &mut Ctx<'_>) {
-        self.parts.open(cx, self.id, &self.state);
+        let owner = cx.handle_of(self.root).id;
+        self.parts.open(cx, owner, &self.state);
     }
 
     /// 收起。

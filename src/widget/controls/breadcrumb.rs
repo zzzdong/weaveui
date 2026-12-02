@@ -14,7 +14,6 @@ use crate::widget::theme::{FontToken, Shade, TextToken};
 /// 面包屑值句柄。
 #[derive(Debug, Clone)]
 pub struct Breadcrumb {
-    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
     /// 各级文案节点。
@@ -36,7 +35,6 @@ impl Breadcrumb {
         let labels: Vec<Arc<str>> = labels.iter().map(|label| Arc::from(*label)).collect();
         let handle = cx.mount_control(parent, BreadcrumbWidget::new(labels));
         Self {
-            id: handle.id,
             root: handle.root,
             items: text_children(cx, handle.root),
         }

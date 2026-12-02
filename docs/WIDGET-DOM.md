@@ -265,16 +265,18 @@ impl Button {
     pub fn build(cx: &mut Ctx, parent: Element, label: &str) -> Self;
     pub fn set_label(&self, cx: &mut Ctx, text: &str);      // 直接 cx.set_text
     pub fn set_disabled(&self, cx: &mut Ctx, disabled: bool);
-    pub fn handle(&self) -> WidgetHandle;                   // 全部值句柄统一有
+    pub fn handle(&self, cx: &Ctx<'_>) -> WidgetHandle;      // 全部值句柄统一有
 }
 ```
 
-**所有值句柄都暴露 `handle() -> WidgetHandle`**：`id` 是背后实例身份，`root` 是该实例的
-根节点。给任意控件配浮层时写
-`cx.open_overlay_for(button.handle().id, OverlaySpec::anchored(button.handle().root))`，
-卸载写 `cx.unmount(button.handle())`；不必再为取 id 单独暴露字段或方法。
-`Grid::configure` / 内部重建的 `TextField` 这类不挂新实例的工具句柄复用宿主实例 id，
-`root` 是它们自己的节点。
+**所有值句柄都暴露 `handle(cx) -> WidgetHandle`**：句柄只存 `root`，实例 `id` 由
+`Node.owner` 反查（`Ctx::handle_of`），不保存第二份身份——复制一份 id 才会出现
+「工具路径伪造 id」这类错。给任意控件配浮层时写
+`cx.open_overlay_for(button.handle(cx).id, OverlaySpec::anchored(button.root))`，
+卸载写 `cx.unmount(button.handle(cx))`。
+
+`Grid::configure` 这类操作既有节点的工具路径不挂新实例，节点归调用方，所以
+`handle(cx)` 返回的就是调用方实例（`root` 是那个节点），不要拿它去 `unmount`。
 
 **句柄直接写 DOM，没有属性消息通道**：`set_label` 就是一次 `cx.set_text(label, ..)`，
 `set_variant` 这类影响样式的配置改完共享状态后立即重绘。实例只保留瞬时交互态
@@ -782,7 +784,7 @@ DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
   `NodeData::Scroll` 结构节点。`Baseline::Scroll` 在控件实例上跳过直写。
 - 2026-12-01：**Message 迁移**。Message 改为隐藏 Widget 实例：主树里只挂零尺寸隐藏根，
   浮层由实例自己打开并持有；到期 `Timer` 由实例消费并关闭浮层，再
-  `notify_parent(MessageAction::Closed)`。宿主收到动作后用 `cx.unmount(message.handle())`
+  `notify_parent(MessageAction::Closed)`。宿主收到动作后用 `cx.unmount(message.handle(cx))`
   回收实例。`is_timer` / `close` 的手动轮询路径删除。
 - 2026-12-01：**Text 原语迁移**。`Text` 成为 Widget 实例，内容与字体移入实例，
   `set_text` 走 `tell`。文本内容没有独立状态机，`Ctx::set_text` 对 `Kind::Text` 放宽为

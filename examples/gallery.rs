@@ -224,7 +224,7 @@ impl Component for Gallery {
             RawCommand::Click { key: Some(key), .. } => {
                 if self.toast_button.as_ref().is_some_and(|button| *key == button.root) {
                     if let Some(old) = self.toast.take() {
-                        cx.unmount(old.handle());
+                        cx.unmount(old.handle(cx));
                     }
                     self.toast = Some(Message::show(cx, "操作已完成", 2.0));
                     return true;
@@ -337,7 +337,7 @@ impl Component for Gallery {
     fn on_child_action(&mut self, _from: WidgetId, action: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
         if action.downcast_ref::<MessageAction>().is_some() {
             if let Some(toast) = self.toast.take() {
-                cx.unmount(toast.handle());
+                cx.unmount(toast.handle(cx));
             }
             return true;
         }

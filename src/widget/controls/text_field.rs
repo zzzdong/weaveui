@@ -20,7 +20,6 @@ use crate::widget::theme::{
 /// 单行输入框值句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct TextField {
-    id: crate::dom::WidgetId,
     /// 根节点（就是 `TextInput` 本身）。
     pub root: Element,
 }
@@ -56,18 +55,12 @@ impl TextField {
     /// 在父节点下建一个单行输入框。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, placeholder: &str) -> Self {
         let handle = cx.mount_control(parent, TextFieldWidget::new(Arc::from(placeholder)));
-        Self {
-            id: handle.id,
-            root: handle.root,
-        }
+        Self { root: handle.root }
     }
 
-    /// 由根节点重建只读句柄（组合控件读回用），id 复用当前实例。
-    pub(crate) fn from_root(cx: &Ctx<'_>, root: Element) -> Self {
-        Self {
-            id: cx.widget_id(),
-            root,
-        }
+    /// 由根节点重建只读句柄（组合控件读回用）。
+    pub(crate) fn from_root(root: Element) -> Self {
+        Self { root }
     }
 
     /// 当前文本（原语状态是唯一真源）。

@@ -11,7 +11,6 @@ use crate::widget::theme::{ColorToken, Family, FontToken, RadiusToken, Shade, Te
 /// 头像句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Avatar {
-    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
     /// 文字节点。
@@ -36,7 +35,6 @@ impl Avatar {
             .expect("头像必须有文字节点");
         cx.set_text(label, initial(text));
         Self {
-            id: handle.id,
             root: handle.root,
             label,
         }

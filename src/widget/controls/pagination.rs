@@ -27,7 +27,6 @@ pub(crate) struct PageState {
 /// 分页值句柄。
 #[derive(Debug, Clone)]
 pub struct Pagination {
-    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
     prev: Element,
@@ -75,7 +74,6 @@ impl Pagination {
         let state_value = state.get();
         PaginationWidget::render(cx, &prev, &next, &pages, &labels, state_value);
         Self {
-            id: handle.id,
             root,
             prev,
             next,

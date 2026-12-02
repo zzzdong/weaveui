@@ -70,7 +70,6 @@ pub(crate) struct MenuParts {
 /// 菜单值句柄。
 #[derive(Debug, Clone)]
 pub struct MenuItem {
-    pub(crate) id: crate::dom::WidgetId,
     /// 触发器根节点。
     pub root: Element,
     parts: MenuParts,
@@ -107,12 +106,7 @@ impl MenuItem {
             rows,
             width: 160.0,
         };
-        Self {
-            id: handle.id,
-            root,
-            parts,
-            state,
-        }
+        Self { root, parts, state }
     }
 
     /// 改触发器基础样式与悬停底色。
@@ -133,11 +127,8 @@ impl MenuItem {
 
     /// 实例句柄（宿主区分动作来源用）。
     #[must_use]
-    pub const fn handle(&self) -> WidgetHandle {
-        WidgetHandle {
-            id: self.id,
-            root: self.root,
-        }
+    pub fn handle(&self, cx: &Ctx<'_>) -> WidgetHandle {
+        cx.handle_of(self.root)
     }
 
     /// 点中的是触发器。
@@ -163,14 +154,16 @@ impl MenuItem {
         if self.state.borrow().open.is_some() {
             self.parts.close(cx, &self.state);
         } else {
+            let owner = cx.handle_of(self.root).id;
             self.parts
-                .open(cx, self.id, OverlaySpec::anchored(self.root), &self.state);
+                .open(cx, owner, OverlaySpec::anchored(self.root), &self.state);
         }
     }
 
     /// 在窗口逻辑坐标打开（右键菜单）。
     pub fn open_at(&self, cx: &mut Ctx<'_>, x: f64, y: f64) {
-        self.parts.open(cx, self.id, OverlaySpec::at(x, y), &self.state);
+        let owner = cx.handle_of(self.root).id;
+        self.parts.open(cx, owner, OverlaySpec::at(x, y), &self.state);
     }
 
     /// 收起菜单。

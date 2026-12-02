@@ -8,7 +8,6 @@ use crate::widget::ctx::Ctx;
 /// 居中容器句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Center {
-    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
 }
@@ -24,7 +23,7 @@ impl Center {
         layout.justify_content = JustifyContent::Center;
         let handle = ContainerWidget::new(layout, VisualStyle::default()).mount(cx, parent);
         let root = handle.root;
-        Self { id: handle.id, root }
+        Self { root }
     }
 
     fn apply(self, cx: &mut Ctx<'_>, delta: ContainerDelta) -> Self {

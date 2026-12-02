@@ -16,7 +16,6 @@ use crate::widget::theme::{BgToken, BorderToken, FontToken, PaddingLr, RadiusTok
 /// 复选框值句柄：勾选状态直接写在方框节点上。
 #[derive(Debug, Clone, Copy)]
 pub struct Checkbox {
-    id: crate::dom::WidgetId,
     /// 根节点（点击目标）。
     pub root: Element,
     boxed: Element,
@@ -49,7 +48,6 @@ impl Checkbox {
         cx.set_text(label_node, label);
         CheckboxWidget::write_checked(cx, boxed, checked);
         Self {
-            id: handle.id,
             root: handle.root,
             boxed,
             label: label_node,

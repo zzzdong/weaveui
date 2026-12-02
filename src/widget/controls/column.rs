@@ -9,7 +9,6 @@ use crate::widget::theme::BgToken;
 /// 纵向容器句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Column {
-    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
 }
@@ -28,7 +27,7 @@ impl Column {
             .theme_bg(BgToken::Container)
             .mount(cx, parent);
         let root = handle.root;
-        Self { id: handle.id, root }
+        Self { root }
     }
 
     /// 链式加入一个子控件。

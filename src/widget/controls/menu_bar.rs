@@ -21,7 +21,6 @@ pub enum MenuBarAction {
 /// 菜单栏值句柄。
 #[derive(Debug, Clone)]
 pub struct MenuBar {
-    id: crate::dom::WidgetId,
     /// 菜单栏根节点。
     pub root: Element,
     menus: Rc<RefCell<Vec<MenuItem>>>,
@@ -46,7 +45,6 @@ impl MenuBar {
         let menus = Rc::new(RefCell::new(Vec::new()));
         let handle = cx.mount_control(parent, MenuBarWidget::new(height, entries, Rc::clone(&menus)));
         Self {
-            id: handle.id,
             root: handle.root,
             menus,
         }
@@ -134,7 +132,11 @@ impl Widget for MenuBarWidget {
         let Some(action) = action.downcast_ref::<MenuItemAction>() else {
             return false;
         };
-        let index = self.menus.borrow().iter().position(|menu| menu.id == from);
+        let index = self
+            .menus
+            .borrow()
+            .iter()
+            .position(|menu| cx.owner_of(menu.root) == Some(from));
         let Some(index) = index else {
             return false;
         };

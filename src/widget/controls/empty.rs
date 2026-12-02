@@ -11,7 +11,6 @@ use crate::widget::theme::{FontToken, TextToken};
 /// 空状态句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Empty {
-    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
     /// 说明节点。
@@ -36,7 +35,6 @@ impl Empty {
         };
         cx.set_text(text_node, text);
         Self {
-            id: handle.id,
             root: handle.root,
             text: text_node,
         }

@@ -174,9 +174,10 @@ XML 里 `<Window id="settings" open="{show}" vm="SettingsVm" title="设置" widt
 - **句柄即身份**：命令带 `target: WidgetId` 与 `key: Element`；复合控件把行存成 `Vec<Element>`，
   点击直接比较句柄，不再有 `child_key` / 槽位算术。`target` 是 origin，冒泡时由路由游标
   表示当前接收者。`NodeId` 只存在于 `Dom` 内部的 slotmap 里，业务面只出现不透明的 `Element`。
-  每个控件值句柄都有 `handle() -> WidgetHandle`：给任意控件配浮层用
-  `cx.open_overlay_for(button.handle().id, OverlaySpec::anchored(button.handle().root))`，
-  卸载用 `cx.unmount(button.handle())`。
+  每个控件值句柄都有 `handle(cx) -> WidgetHandle`（`id` 由根节点归属反查，不另存一份）：
+  给任意控件配浮层用
+  `cx.open_overlay_for(button.handle(cx).id, OverlaySpec::anchored(button.root))`，
+  卸载用 `cx.unmount(button.handle(cx))`。
 - **控件自动派发**：全部公开控件（含 `Button` / `TextField` / `Tabs` / `Select` / `MenuBar` /
   `VirtualList` / `Tree` / `Message`，以及 `Card` / `Row` / `Column` / `Grid` / `Scroll` 等容器）
   都是 `WidgetTree` 实例，事件与主题同步由框架派发；宿主只维护业务状态并调用 setter。

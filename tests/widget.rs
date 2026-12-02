@@ -737,7 +737,7 @@ impl Component for Toaster {
             && *key == self.button
         {
             if let Some(old) = self.message.take() {
-                cx.unmount(old.handle());
+                cx.unmount(old.handle(cx));
             }
             self.message = Some(Message::show(cx, "已保存", 1.0));
             return true;
@@ -755,7 +755,7 @@ impl Component for Toaster {
             return false;
         }
         if let Some(message) = self.message.take() {
-            cx.unmount(message.handle());
+            cx.unmount(message.handle(cx));
         }
         true
     }

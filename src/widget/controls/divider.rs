@@ -10,7 +10,6 @@ use crate::widget::theme::BorderToken;
 /// 一条分隔线（1 逻辑像素，撑满父宽）。
 #[derive(Debug, Clone)]
 pub struct Divider {
-    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
     state: Rc<Cell<DividerState>>,
@@ -35,7 +34,6 @@ impl Divider {
         let state = Rc::new(Cell::new(DividerState::default()));
         let handle = cx.mount_control(parent, DividerWidget::new(Rc::clone(&state)));
         Self {
-            id: handle.id,
             root: handle.root,
             state,
         }

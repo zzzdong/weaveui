@@ -13,7 +13,6 @@ use crate::widget::theme::{BgToken, BorderToken, ControlTone, FontToken, RadiusT
 /// 步骤条值句柄。
 #[derive(Debug, Clone)]
 pub struct Steps {
-    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
     marks: Vec<Element>,
@@ -41,7 +40,6 @@ impl Steps {
         let current = current.min(marks.len().saturating_sub(1));
         StepsWidget::render(cx, &marks, &labels_nodes, current);
         Self {
-            id: handle.id,
             root: handle.root,
             marks,
             labels: labels_nodes,

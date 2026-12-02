@@ -45,7 +45,6 @@ pub(crate) struct MessageState {
 /// 消息条值句柄。
 #[derive(Debug, Clone)]
 pub struct Message {
-    handle: WidgetHandle,
     /// 隐藏持有节点（关闭后可 `Ctx::unmount` 回收实例）。
     pub root: Element,
     state: Rc<Cell<MessageState>>,
@@ -71,7 +70,6 @@ impl Message {
         let state = Rc::new(Cell::new(MessageState::default()));
         let handle = cx.mount_hidden(MessageWidget::new(kind, text.into(), seconds, Rc::clone(&state)));
         Self {
-            handle,
             root: handle.root,
             state,
         }
@@ -79,13 +77,14 @@ impl Message {
 
     /// 卸载用句柄。
     #[must_use]
-    pub const fn handle(&self) -> WidgetHandle {
-        self.handle
+    pub fn handle(&self, cx: &Ctx<'_>) -> WidgetHandle {
+        cx.handle_of(self.root)
     }
 
     /// 手动关闭（幂等）：直接卸载实例，浮层随归属级联关闭。
     pub fn close(&self, cx: &mut Ctx<'_>) {
-        cx.unmount(self.handle);
+        let handle = cx.handle_of(self.root);
+        cx.unmount(handle);
     }
 
     /// 换文案：直接写内容节点。

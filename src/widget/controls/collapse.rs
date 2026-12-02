@@ -14,7 +14,6 @@ use crate::widget::theme::{BgToken, BorderToken, FontToken, RadiusToken, TextTok
 /// 折叠面板值句柄；宿主往 `content` 里建自己的子树。
 #[derive(Debug, Clone, Copy)]
 pub struct Collapse {
-    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
     /// 标题行。
@@ -46,7 +45,6 @@ impl Collapse {
             layout.display = if expanded { Display::Flex } else { Display::None };
         });
         Self {
-            id: handle.id,
             root: handle.root,
             header,
             content,

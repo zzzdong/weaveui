@@ -9,7 +9,6 @@ use crate::widget::theme::{BgToken, RadiusToken, Shade};
 /// 进度条值句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Progress {
-    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
     fill: Element,
@@ -33,7 +32,6 @@ impl Progress {
             (children[0], children[1])
         };
         let progress = Self {
-            id: handle.id,
             root: handle.root,
             fill,
             rest,

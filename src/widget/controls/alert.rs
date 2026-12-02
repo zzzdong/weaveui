@@ -25,7 +25,6 @@ pub enum AlertTheme {
 /// 告警条句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Alert {
-    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
     /// 文案节点。
@@ -51,7 +50,6 @@ impl Alert {
         };
         cx.set_text(message_node, message);
         Self {
-            id: handle.id,
             root: handle.root,
             message: message_node,
         }

@@ -59,7 +59,6 @@ pub struct Dialog {
     panel: Element,
     title: Element,
     state: Rc<Cell<DialogState>>,
-    id: crate::dom::WidgetId,
 }
 
 super::util::impl_widget_handle!(Dialog);
@@ -95,7 +94,6 @@ impl Dialog {
             panel,
             title: title_node,
             state,
-            id: handle.id,
         }
     }
 
@@ -127,7 +125,8 @@ impl Dialog {
         if state.mask {
             spec = spec.mask(cx.theme().misc(MiscToken::MaskActive));
         }
-        let handle = cx.open_overlay_for(self.id, spec);
+        let owner = cx.handle_of(self.root).id;
+        let handle = cx.open_overlay_for(owner, spec);
         cx.append(handle.root, self.panel);
         self.state.set(DialogState {
             open: Some(handle),

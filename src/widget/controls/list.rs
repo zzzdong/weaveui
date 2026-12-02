@@ -15,7 +15,6 @@ use crate::widget::theme::{BgToken, BorderToken, FontToken, MiscToken, PaddingLr
 /// 可滚动列表值句柄。
 #[derive(Debug, Clone)]
 pub struct List {
-    id: crate::dom::WidgetId,
     /// 根节点（`ScrollView`）。
     pub root: Element,
     rows: Vec<(Element, Element)>,
@@ -54,7 +53,6 @@ impl List {
             ListWidget::render_row(cx, &rows, position, initial);
         }
         Self {
-            id: handle.id,
             root: handle.root,
             rows,
             state,
