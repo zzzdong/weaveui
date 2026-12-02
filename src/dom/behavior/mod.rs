@@ -276,6 +276,7 @@ mod tests {
             secure: false,
             passive: false,
             ime: true,
+            context_menu: true,
             placeholder_color: None,
             selection_color: None,
         }

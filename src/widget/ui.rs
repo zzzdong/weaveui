@@ -5,7 +5,7 @@
 use crate::dom::{Dom, RawCommand, UiEvent, WidgetId};
 
 use super::component::{Component, ComponentAdapter};
-use super::ctx::{self, EffectSink, MountSink, Widget, WidgetHandle};
+use super::ctx::{self, EffectSink, MountSink, PendingEdit, Widget, WidgetHandle};
 use super::router::{CommandRouter, RouteReport};
 use super::theme::UiTheme;
 use super::tree::{CommandOutcome, WidgetTree};
@@ -32,6 +32,11 @@ impl UiRuntime {
     #[must_use]
     pub fn theme(&self) -> &UiTheme {
         self.tree.theme()
+    }
+
+    /// 取走本帧排队等待执行的编辑动作。
+    pub(crate) fn take_edits(&mut self) -> Vec<PendingEdit> {
+        self.tree.take_edits()
     }
 
     /// 切换主题（下一帧统一 `sync`）。
@@ -67,6 +72,7 @@ impl UiRuntime {
                     posted: &mut posted,
                     timers: &mut timers,
                     actions: &mut actions,
+                    edits: self.tree.edits(),
                 },
                 MountSink {
                     mounts: &mut mounts,

@@ -8,7 +8,7 @@ use std::any::Any;
 use std::rc::Rc;
 
 use super::arena::{Arena, Reserver};
-use super::ctx::{Ctx, EffectSink, MountSink};
+use super::ctx::{Ctx, EffectSink, MountSink, PendingEdit, PendingEdits};
 use super::theme::UiTheme;
 
 /// 一次定时请求。
@@ -110,6 +110,8 @@ pub struct WidgetTree {
     theme_dirty: bool,
     /// 主题是**共享只读**的：派发期只做引用计数克隆，不复制 token 表。
     theme: Rc<UiTheme>,
+    /// 程序化编辑动作队列：控件写入，`Runtime` 帧首取走并投递。
+    edits: PendingEdits,
 }
 
 impl WidgetTree {
@@ -121,7 +123,20 @@ impl WidgetTree {
             roots: Vec::new(),
             theme_dirty: false,
             theme: Rc::new(UiTheme::default()),
+            edits: PendingEdits::default(),
         }
+    }
+
+    /// 程序化编辑队列的共享句柄（写入端）。
+    #[must_use]
+    pub(crate) fn edits(&self) -> PendingEdits {
+        Rc::clone(&self.edits)
+    }
+
+    /// 取走本帧排队的编辑动作。
+    #[must_use]
+    pub(crate) fn take_edits(&self) -> Vec<PendingEdit> {
+        self.edits.borrow_mut().drain(..).collect()
     }
 
     /// 当前主题（只读借用）。
@@ -238,6 +253,7 @@ impl WidgetTree {
         let reserver = self.widgets.reserver();
         let scope = self.subtree_ids(parent);
         let grandparent = self.parent_of(parent);
+        let edits = self.edits();
         let Some(slot) = self.widgets.get_mut(parent) else {
             return;
         };
@@ -257,6 +273,7 @@ impl WidgetTree {
                 posted: &mut posted,
                 timers: &mut timers,
                 actions: &mut new_actions,
+                edits,
             },
             MountSink {
                 mounts: &mut new_mounts,
@@ -318,6 +335,7 @@ impl WidgetTree {
         let reserver = self.widgets.reserver();
         let parent = self.parent_of(id);
         let scope = self.subtree_ids(id);
+        let edits = self.edits();
         let Some(slot) = self.widgets.get_mut(id) else {
             return;
         };
@@ -338,6 +356,7 @@ impl WidgetTree {
                     posted: &mut posted,
                     timers: &mut timers,
                     actions: &mut actions,
+                    edits,
                 },
                 MountSink {
                     mounts: &mut mounts,
@@ -452,6 +471,7 @@ impl WidgetTree {
         let reserver = self.widgets.reserver();
         let parent = self.parent_of(id);
         let scope = self.subtree_ids(id);
+        let edits = self.edits();
         let slot = self.widgets.get_mut(id)?;
         let mut posted = Vec::new();
         let mut timers = Vec::new();
@@ -470,6 +490,7 @@ impl WidgetTree {
                     posted: &mut posted,
                     timers: &mut timers,
                     actions: &mut actions,
+                    edits,
                 },
                 MountSink {
                     mounts: &mut mounts,
@@ -496,6 +517,7 @@ impl WidgetTree {
         let reserver = self.widgets.reserver();
         let parent = self.parent_of(id);
         let scope = self.subtree_ids(id);
+        let edits = self.edits();
         let slot = self.widgets.get_mut(id)?;
         let mut posted = Vec::new();
         let mut timers = Vec::new();
@@ -514,6 +536,7 @@ impl WidgetTree {
                     posted: &mut posted,
                     timers: &mut timers,
                     actions: &mut actions,
+                    edits,
                 },
                 MountSink {
                     mounts: &mut mounts,
@@ -543,6 +566,7 @@ impl WidgetTree {
         for id in ids {
             let parent = self.parent_of(id);
             let scope = self.subtree_ids(id);
+            let edits = self.edits();
             let Some(slot) = self.widgets.get_mut(id) else {
                 continue;
             };
@@ -563,6 +587,7 @@ impl WidgetTree {
                         posted: &mut posted,
                         timers: &mut timers,
                         actions: &mut actions,
+                        edits,
                     },
                     MountSink {
                         mounts: &mut mounts,

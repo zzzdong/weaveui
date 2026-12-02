@@ -94,6 +94,8 @@ pub struct Runtime {
     frame_clipboard: Option<Arc<str>>,
     /// 本帧要写回宿主的剪贴板文本（拷贝 / 剪切）。
     pending_clipboard: Vec<String>,
+    /// 模态浮层打开前的焦点：遮罩消失后归还给它。
+    modal_focus: Option<Element>,
     /// 全窗口唯一的字形测量引擎：布局与插入符定位共用同一份缓存。
     measures: Rc<TextEngine>,
     /// 窗口时钟（秒）：`dt` 的累加。撤销合并窗口、连击判定都用它。
@@ -145,6 +147,7 @@ impl Runtime {
             caret: CaretBlink::default(),
             cursor: Cursor::Default,
             blur_pending: false,
+            modal_focus: None,
             frame_clipboard: None,
             pending_clipboard: Vec::new(),
             measures: Rc::clone(&measures),
@@ -547,6 +550,12 @@ impl Runtime {
         self.blur_pending = true;
     }
 
+    /// 当前焦点输入框（没有焦点时为 `None`）。
+    #[must_use]
+    pub fn focused(&self) -> Option<Element> {
+        self.focused
+    }
+
     /// 把焦点实体的盒子登记为损伤，让旧光标像素被下一帧重绘覆盖。
     fn damage_caret(&mut self, id: Element) {
         if let Some(node) = self.store.get(id) {
@@ -559,7 +568,14 @@ impl Runtime {
     /// 与编辑快捷键走同一套原语实现（`RawEventKind::Edit`）；没有焦点时静默忽略。
     pub fn edit(&mut self, action: EditAction) {
         if let Some(id) = self.focused {
-            self.push(RawEventKind::Edit(action), Some(id));
+            self.apply_edit(id, action);
+        }
+    }
+
+    /// 把编辑动作投给指定输入框；目标不是当前焦点就静默忽略（焦点是唯一入口）。
+    fn apply_edit(&mut self, target: Element, action: EditAction) {
+        if self.focused == Some(target) {
+            self.push(RawEventKind::Edit(action), Some(target));
         }
     }
 
@@ -616,6 +632,12 @@ impl Runtime {
         // 旧光标区域登记损伤，三个事实缺一不可。
         if std::mem::take(&mut self.blur_pending) {
             self.apply_focus(None, &mut report);
+        }
+
+        // 0a. 控件在上一帧排队的编辑动作：回到事件期执行，与快捷键同一条路径。
+        // 放在取事件之前，`wants_clipboard` 才会把排队中的 Paste 算进去。
+        for edit in self.ui.take_edits() {
+            self.apply_edit(edit.target, edit.action);
         }
 
         // 0. 事件 → 命中 → 沿祖先路由 → 原语行为
@@ -738,6 +760,13 @@ impl Runtime {
                 match &kind {
                     RawEventKind::SecondaryDown { x, y } => {
                         self.secondary_pressed = hit;
+                        // 右键落在输入框上时接管焦点（与原生一致）：菜单动作要投给焦点
+                        // 输入框，所以必须先让它拿到焦点；落在别处不改变焦点。
+                        if let Some(id) = hit
+                            && let Some(focus) = self.focus_target(id)
+                        {
+                            self.apply_focus(Some(focus), &mut report);
+                        }
                         if let Some(id) = hit {
                             self.route_widget_event(
                                 id,
@@ -890,9 +919,14 @@ impl Runtime {
                     self.pressed = bar.is_none().then_some(start);
                     if bar.is_none() {
                         self.begin_drag(start, Point::new(*x, *y));
-                        // 点击输入框才接管键盘焦点；点别处一律失焦（IME 与光标跟着收）。
-                        let focus = self.focus_target(start);
-                        self.apply_focus(focus, &mut report);
+                        // 点击输入框才接管键盘焦点；点主树别处一律失焦（IME 与光标跟着收）。
+                        // 浮层内的按压不改变主树焦点：否则「粘贴」这类菜单项会先把目标
+                        // 输入框失焦，编辑动作无处可投。
+                        match (self.focus_target(start), self.store.in_overlay(start)) {
+                            (Some(focus), _) => self.apply_focus(Some(focus), &mut report),
+                            (None, false) => self.apply_focus(None, &mut report),
+                            (None, true) => {}
+                        }
                     }
                 }
                 RawEventKind::PointerUp { .. } => {
@@ -952,8 +986,16 @@ impl Runtime {
                 self.scale,
             );
             if self.store.top_modal_root().is_some() {
+                // 打开前记下焦点，遮罩期间主树不可交互。
+                if self.modal_focus.is_none() {
+                    self.modal_focus = self.focused;
+                }
                 self.apply_focus(None, &mut report);
                 self.update_hover(None, &mut report);
+            } else if let Some(previous) = self.modal_focus.take() {
+                // 遮罩消失：把焦点还给打开它的输入框（可能已随结构卸载）。
+                let restore = self.store.contains(previous);
+                self.apply_focus(restore.then_some(previous), &mut report);
             }
         }
         for id in crate::layout::dirty::lift(&self.store, &inv.layout) {

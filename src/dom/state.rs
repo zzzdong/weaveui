@@ -277,6 +277,7 @@ mod tests {
             selection_color: None,
             passive: false,
             ime: true,
+            context_menu: true,
         }
     }
 

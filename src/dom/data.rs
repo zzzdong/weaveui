@@ -207,6 +207,8 @@ pub enum NodeData {
         passive: bool,
         /// 聚焦时是否允许平台打开 IME。
         ime: bool,
+        /// 右键是否弹出编辑菜单（剪切 / 复制 / 粘贴 / 全选）；开关住 DOM，句柄保持 `Copy`。
+        context_menu: bool,
     },
     /// 图片。
     Image {

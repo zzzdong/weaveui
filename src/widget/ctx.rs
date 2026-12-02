@@ -7,12 +7,13 @@
 //! 也就不会绕过 `Ctx` 去操作节点表。
 
 use std::any::Any;
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::dom::{
-    Dom, Element, EventFlow, LayoutStyle, Node, NodeData, OverlayEntry, OverlaySpec, PrimitiveState, RawCommand, Style,
-    UiEvent, VisualStyle, WidgetId,
+    Dom, EditAction, Element, EventFlow, LayoutStyle, Node, NodeData, OverlayEntry, OverlaySpec, PrimitiveState,
+    RawCommand, Style, UiEvent, VisualStyle, WidgetId,
 };
 
 use super::arena::Reserver;
@@ -20,11 +21,24 @@ use super::component::{Component, ComponentAdapter};
 use super::theme::UiTheme;
 use super::tree::{PendingAction, PendingMount, PendingUnmount, TimerRequest};
 
-/// 命令、定时器、控制消息与向上动作的写入通道。
+/// 一条待执行的程序化编辑动作。
+#[derive(Debug, Clone)]
+pub(crate) struct PendingEdit {
+    /// 目标输入框。
+    pub(crate) target: Element,
+    /// 编辑动作。
+    pub(crate) action: EditAction,
+}
+
+/// 程序化编辑动作队列：控件写入，`Runtime` 帧首取走。
+pub(crate) type PendingEdits = Rc<RefCell<Vec<PendingEdit>>>;
+
+/// 命令、定时器、编辑动作与向上动作的写入通道。
 pub(crate) struct EffectSink<'a> {
     pub(crate) posted: &'a mut Vec<RawCommand>,
     pub(crate) timers: &'a mut Vec<TimerRequest>,
     pub(crate) actions: &'a mut Vec<PendingAction>,
+    pub(crate) edits: PendingEdits,
 }
 
 /// 挂载 / 卸载请求与 id 发号器。
@@ -49,6 +63,7 @@ pub struct Ctx<'a> {
     posted: &'a mut Vec<RawCommand>,
     timers: &'a mut Vec<TimerRequest>,
     actions: &'a mut Vec<PendingAction>,
+    edits: PendingEdits,
     mounts: &'a mut Vec<PendingMount>,
     unmounts: &'a mut Vec<PendingUnmount>,
     removed: &'a mut Vec<WidgetId>,
@@ -74,6 +89,7 @@ impl<'a> Ctx<'a> {
             posted: effects.posted,
             timers: effects.timers,
             actions: effects.actions,
+            edits: effects.edits,
             mounts: mounts.mounts,
             unmounts: mounts.unmounts,
             removed: mounts.removed,
@@ -174,6 +190,16 @@ impl<'a> Ctx<'a> {
     pub fn set_value(&mut self, node: Element, value: &str) {
         self.assert_write(node);
         self.dom.set_value(node, value);
+    }
+
+    /// 请求对某个输入框执行程序化编辑（右键菜单 / 控件联动）。
+    ///
+    /// 编辑需要 `Env`（剪贴板、插入符几何），只在事件派发期可用，因此这里只排队：
+    /// `Runtime` 在下一帧开头把它转成 `RawEventKind::Edit` 投给该输入框，
+    /// 与快捷键走同一套实现。目标当前没有焦点时静默忽略。
+    pub fn request_text_edit(&mut self, node: Element, action: EditAction) {
+        self.assert_write(node);
+        self.edits.borrow_mut().push(PendingEdit { target: node, action });
     }
 
     /// 程序化写滑块值。
@@ -293,6 +319,7 @@ impl<'a> Ctx<'a> {
                     posted: &mut posted,
                     timers: &mut timers,
                     actions: &mut actions,
+                    edits: Rc::clone(&self.edits),
                 },
                 MountSink {
                     mounts: &mut mounts,

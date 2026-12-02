@@ -258,6 +258,19 @@ impl Dom {
         self.nodes.get(id.node()).and_then(|node| node.parent)
     }
 
+    /// `id` 是否落在某层浮层里（含浮层根自身）。
+    #[must_use]
+    pub fn in_overlay(&self, id: Element) -> bool {
+        let mut current = Some(id);
+        while let Some(node) = current {
+            if self.overlays.iter().any(|entry| entry.root == node) {
+                return true;
+            }
+            current = self.parent_of(node);
+        }
+        false
+    }
+
     /// 子节点切片（顺序即绘制序）。
     #[must_use]
     pub fn children(&self, id: Element) -> &[Element] {
@@ -799,6 +812,7 @@ mod tests {
                 secure: false,
                 passive: false,
                 ime: true,
+                context_menu: true,
                 placeholder_color: None,
                 selection_color: None,
             },
