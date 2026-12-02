@@ -167,7 +167,7 @@ impl Grid {
         let mut layout = cx.node(node).map_or_else(Default::default, |node| *node.layout_style());
         layout.grid_item.column_span = columns.max(1);
         layout.grid_item.row_span = rows.max(1);
-        cx.set_layout_external(node, layout);
+        cx.set_layout(node, layout);
     }
 
     /// 跨整行。

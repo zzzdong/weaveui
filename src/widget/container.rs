@@ -174,6 +174,6 @@ pub(crate) fn patch_existing(cx: &mut Ctx<'_>, root: Element, delta: &ContainerD
         layout.display = crate::dom::Display::Grid;
         layout.grid_columns = columns;
     }
-    cx.set_layout_external(root, layout);
-    cx.set_visual_external(root, visual);
+    cx.set_layout(root, layout);
+    cx.set_visual(root, visual);
 }

@@ -122,17 +122,20 @@ impl<'a> Ctx<'a> {
 
     /// 挂到父节点末尾。
     pub fn append(&mut self, parent: Element, child: Element) {
-        self.assert_structure_parent(parent);
-        self.assert_owned(child);
+        self.assert_write(parent);
+        self.assert_write(child);
         self.dom.attach(parent, child);
     }
 
-    /// 结构写入只允许进入自己的逻辑子树（宿主可往 Card body 放节点）。
-    fn assert_structure_parent(&self, parent: Element) {
-        let owner = self.dom.owner_of(parent);
+    /// 写入权：自己的逻辑子树（自己 + 逻辑后代）。
+    ///
+    /// 控件节点归属控件实例（事件 / 主题 / 定时器按归属自动到达），但宿主必须能改它——
+    /// 否则每个 setter 都要退化成消息。子写父、兄弟互写仍被拒绝，避免跨实例偷改。
+    fn assert_write(&self, node: Element) {
+        let owner = self.dom.owner_of(node);
         debug_assert!(
             owner == Some(self.owner) || owner.is_some_and(|owner| self.structure_owners.contains(&owner)),
-            "Widget 只能往自己的逻辑子树里写结构"
+            "Widget 只能写自己逻辑子树内的节点"
         );
     }
 
@@ -141,72 +144,44 @@ impl<'a> Ctx<'a> {
     /// 子树里可能挂着别的 Widget（`Ctx::mount` 的产物）：它们随结构一起消失，
     /// 实例身份交回批末清理。自己拥有的节点不在此列——重建自己的子节点不该卸载自己。
     pub fn remove(&mut self, node: Element) {
-        self.assert_structure_parent(node);
+        self.assert_write(node);
         let removed = self.dom.remove_subtree(node);
         self.take_owners(removed.owners);
     }
 
     /// 写布局属性：只产生重排通道的失效。
     pub fn set_layout(&mut self, node: Element, layout: LayoutStyle) {
-        self.assert_visual_write(node);
+        self.assert_write(node);
         self.dom.set_layout(node, layout);
     }
 
     /// 写视觉属性：只产生重绘通道的失效。
     pub fn set_visual(&mut self, node: Element, visual: VisualStyle) {
-        self.assert_visual_write(node);
+        self.assert_write(node);
         self.dom.set_visual(node, visual.clone());
-    }
-
-    /// 文本叶子没有独立状态机，宿主只存 `root` 时允许在逻辑子树内改样式；
-    /// 其它控件节点仍要求严格 owner。
-    fn assert_visual_write(&self, node: Element) {
-        let is_text = self
-            .dom
-            .get(node)
-            .is_some_and(|node| node.data().kind() == crate::dom::Kind::Text);
-        if is_text {
-            self.assert_structure_parent(node);
-        } else {
-            self.assert_owned(node);
-        }
-    }
-
-    /// 写既有节点的布局（工具路径：调用方明确知道这是逻辑子树内的节点）。
-    pub(crate) fn set_layout_external(&mut self, node: Element, layout: LayoutStyle) {
-        self.assert_structure_parent(node);
-        self.dom.set_layout(node, layout);
-    }
-
-    /// 写既有节点的视觉属性（工具路径）。
-    pub(crate) fn set_visual_external(&mut self, node: Element, visual: VisualStyle) {
-        self.assert_structure_parent(node);
-        self.dom.set_visual(node, visual);
     }
 
     /// 写数据。
     pub fn set_data(&mut self, node: Element, data: NodeData) {
-        self.assert_owned(node);
+        self.assert_write(node);
         self.dom.set_data(node, data);
     }
 
     /// 写文本内容（只对 `Text` 节点生效）。
     pub fn set_text(&mut self, node: Element, text: impl Into<Arc<str>>) {
-        // 文本内容没有独立状态机，宿主把 Text 句柄只存成 `root` 时允许直接改写；
-        // 控件自己的 `sync` 不会重写文本，因此不会出现两份内容打架。
-        self.assert_visual_write(node);
+        self.assert_write(node);
         self.dom.set_text(node, text);
     }
 
     /// 程序化写输入框文本（编辑真值仍是原语状态）。
     pub fn set_value(&mut self, node: Element, value: &str) {
-        self.assert_owned(node);
+        self.assert_write(node);
         self.dom.set_value(node, value);
     }
 
     /// 程序化写滑块值。
     pub fn set_slider(&mut self, node: Element, value: f64) {
-        self.assert_owned(node);
+        self.assert_write(node);
         self.dom.set_slider(node, value);
     }
 
@@ -214,7 +189,7 @@ impl<'a> Ctx<'a> {
     ///
     /// 已挂载的节点会被先摘再插，因此同一个方法兼顾插入、移动与列表重排。
     pub fn insert_before(&mut self, parent: Element, child: Element, before: Option<Element>) {
-        self.assert_structure_parent(parent);
+        self.assert_write(parent);
         // 子节点可以是本实例创建的普通节点，也可以是已挂在本实例逻辑子树里的控件根；
         // 只校验目标容器归属，避免把 reorder 误判成跨实例写入。
         self.dom.insert_before(parent, child, before);
@@ -222,7 +197,7 @@ impl<'a> Ctx<'a> {
 
     /// 写入悬停提示（气泡由 Runtime 统一绘制，不是节点内容）。
     pub fn set_tooltip(&mut self, node: Element, text: Option<Arc<str>>) {
-        self.assert_owned(node);
+        self.assert_write(node);
         self.dom.set_tooltip(node, text);
     }
 
@@ -312,7 +287,7 @@ impl<'a> Ctx<'a> {
 
     /// 挂载任意运行时单元（框架内部：`Ctx::mount` 之外没有第二个入口）。
     pub(crate) fn mount_any(&mut self, parent: Element, mut widget: impl Widget) -> WidgetHandle {
-        self.assert_structure_parent(parent);
+        self.assert_write(parent);
         let id = self.reserver.reserve();
         let mut posted = Vec::new();
         let mut timers = Vec::new();
@@ -393,7 +368,7 @@ impl<'a> Ctx<'a> {
 
     /// 关掉一层浮层（连内容子树一起删）。
     pub fn close_overlay(&mut self, handle: OverlayHandle) {
-        self.assert_owned(handle.root);
+        self.assert_write(handle.root);
         if let Some(removed) = self.dom.close_overlay(handle.root) {
             self.take_owners(removed.owners);
         }
@@ -404,14 +379,6 @@ impl<'a> Ctx<'a> {
         let owner = self.owner;
         self.removed
             .extend(owners.into_iter().filter(|removed| *removed != owner));
-    }
-
-    fn assert_owned(&self, node: Element) {
-        debug_assert_eq!(
-            self.dom.owner_of(node),
-            Some(self.owner),
-            "Widget 只能写自己创建/拥有的节点"
-        );
     }
 }
 
