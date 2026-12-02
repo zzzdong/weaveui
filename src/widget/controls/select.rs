@@ -10,7 +10,7 @@ use crate::dom::{
     VisualStyle, WidgetId,
 };
 use crate::geom::{Corners, Edges};
-use crate::widget::ctx::{Ctx, OverlayHandle, StyleMsg, Widget};
+use crate::widget::ctx::{Ctx, OverlayHandle, Widget};
 use crate::widget::theme::{
     BgToken, BorderToken, ControlHeight, FontToken, PaddingLr, RadiusToken, Shade, SizeToken, TextToken,
 };
@@ -26,12 +26,12 @@ pub struct Select {
     rows: Vec<Element>,
 }
 
+/// 浮层开合与选项选中仍由实例处理：浮层句柄与行迁移跨帧存活，只能由实例拥有。
 enum SelectMsg {
     Toggle,
     Open,
     Close,
     Select(usize),
-    Width(f64),
 }
 
 pub(crate) struct SelectWidget {
@@ -43,7 +43,6 @@ pub(crate) struct SelectWidget {
     rows: Vec<Element>,
     selected: Option<usize>,
     open: Option<OverlayHandle>,
-    width: f64,
     hovered: Option<Element>,
 }
 
@@ -83,9 +82,9 @@ impl Select {
         self.items.iter().position(|item| **item == value)
     }
 
-    /// 设置触发器宽度。
+    /// 设置触发器宽度（只写宽度，主题同步不会覆盖）。
     pub fn set_width(&self, cx: &mut Ctx<'_>, width: f64) {
-        cx.tell(self.id, SelectMsg::Width(width));
+        cx.edit_layout(self.root, |layout| layout.width = Length::px(width));
     }
 
     /// 链式设置触发器宽度。
@@ -145,7 +144,6 @@ impl SelectWidget {
             rows: Vec::new(),
             selected,
             open: None,
-            width: 180.0,
             hovered: None,
         }
     }
@@ -155,7 +153,6 @@ impl SelectWidget {
         let padding = theme.px(SizeToken::PaddingLr(PaddingLr::S));
         let mut layout = LayoutStyle::default();
         let mut visual = VisualStyle::default();
-        layout.width = Length::px(self.width);
         layout.height = Length::px(theme.px(SizeToken::Comp(ControlHeight::M)));
         layout.direction = FlexDirection::Row;
         layout.align_items = AlignItems::Center;
@@ -223,7 +220,7 @@ impl SelectWidget {
             .bounds(self.root)
             .map(|rect| rect.width())
             .filter(|value| *value > 0.0)
-            .unwrap_or(self.width);
+            .unwrap_or(180.0);
         let handle = cx.open_overlay(
             OverlaySpec::anchored(self.root)
                 .gap(4.0)
@@ -376,11 +373,6 @@ impl Widget for SelectWidget {
     }
 
     fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
-        if let Some(style) = msg.downcast_ref::<StyleMsg>() {
-            cx.set_layout(self.root, style.layout);
-            cx.set_visual(self.root, style.visual.clone());
-            return true;
-        }
         let Some(msg) = msg.downcast_ref::<SelectMsg>() else {
             return false;
         };
@@ -395,10 +387,6 @@ impl Widget for SelectWidget {
             SelectMsg::Open => self.open_menu(cx),
             SelectMsg::Close => self.close_menu(cx),
             SelectMsg::Select(index) => self.select(cx, *index),
-            SelectMsg::Width(width) => {
-                self.width = *width;
-                self.apply_trigger(cx);
-            }
         }
         true
     }

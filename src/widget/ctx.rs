@@ -319,8 +319,15 @@ impl<'a> Ctx<'a> {
         };
         self.dom.attach(parent, root);
         // 子实例是本实例的逻辑后代：挂载后父级可以继续往它的容器里写结构。
+        // build 期间新挂上的孙辈还没入表，这里一并纳入写入白名单，否则宿主在
+        // 同一个 build 里写「刚建好的复合控件内部的输入框」会被判成越界。
         if !self.structure_owners.contains(&id) {
             self.structure_owners.push(id);
+        }
+        for mounted in &mounts {
+            if !self.structure_owners.contains(&mounted.id) {
+                self.structure_owners.push(mounted.id);
+            }
         }
         self.posted.extend(posted);
         self.timers.extend(timers);

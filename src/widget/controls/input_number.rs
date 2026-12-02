@@ -1,33 +1,31 @@
 //! `input_number` 控件。
+//!
+//! 值住在内部 `TextField` 的文本里（原语状态是唯一真源）；`min/max/step` 是构造期配置，
+//! 句柄持一份用于夹值。实例只保留步进按钮的悬停态。
+
+use std::sync::Arc;
 
 use super::text_field::TextField;
 use super::util::font_spec;
 use crate::dom::{
-    AlignItems, Cursor, Element, EventFlow, FlexDirection, JustifyContent, LayoutStyle, Length, NodeData, RawCommand,
-    Style, TextVerticalAnchor, UiEvent, UiEventKind, VisualStyle, WidgetId,
+    AlignItems, Cursor, Element, EventFlow, FlexDirection, JustifyContent, Length, NodeData, RawCommand, Style,
+    TextVerticalAnchor, UiEvent, UiEventKind, VisualStyle,
 };
 use crate::geom::{Corners, Edges, Size};
-use crate::widget::ctx::{Ctx, StyleMsg, Widget};
+use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, BorderToken, ControlHeight, FontToken, RadiusToken, Shade, SizeToken, TextToken};
-use std::any::Any;
-use std::sync::Arc;
 
 /// 数字输入：`TextField` + 两个步进按钮。
 #[derive(Debug, Clone, Copy)]
 pub struct InputNumber {
-    id: WidgetId,
     /// 根节点。
     pub root: Element,
     field: TextField,
     dec: Element,
     inc: Element,
     min: f64,
-}
-
-enum InputNumberMsg {
-    Value(f64),
-    Step(f64),
-    Commit(Arc<str>),
+    max: f64,
+    step: f64,
 }
 
 pub(crate) struct InputNumberWidget {
@@ -35,10 +33,6 @@ pub(crate) struct InputNumberWidget {
     field: Option<TextField>,
     dec: Element,
     inc: Element,
-    value: f64,
-    min: f64,
-    max: f64,
-    step: f64,
     hovered: Option<Element>,
 }
 
@@ -47,21 +41,23 @@ impl InputNumber {
     pub fn build(cx: &mut Ctx<'_>, parent: Element, value: f64, min: f64, max: f64, step: f64) -> Self {
         let (min, max) = if min <= max { (min, max) } else { (max, min) };
         let step = if step.is_finite() && step > 0.0 { step } else { 1.0 };
-        let handle = cx.mount_control(parent, InputNumberWidget::new(value, min, max, step));
+        let handle = cx.mount_control(parent, InputNumberWidget::new());
         let root = handle.root;
-        let (dec, inc, field_root) = {
-            let node = cx.node(root).expect("数字输入根节点存在");
-            let children = node.child_nodes();
-            (children[0], children[2], children[1])
+        let (dec, field_root, inc) = {
+            let children = cx.node(root).expect("数字输入根节点存在").child_nodes();
+            (children[0], children[1], children[2])
         };
-        Self {
-            id: handle.id,
+        let number = Self {
             root,
             field: TextField::from_root(field_root),
             dec,
             inc,
             min,
-        }
+            max,
+            step,
+        };
+        number.write_value(cx, value);
+        number
     }
 
     /// 当前值（从输入框文本读回）。
@@ -114,73 +110,62 @@ impl InputNumber {
 
     /// 步进 `steps` 格（负数即减小），夹到量程。
     pub fn step(&self, cx: &mut Ctx<'_>, steps: f64) {
-        cx.tell(self.id, InputNumberMsg::Step(steps));
+        let next = self.value(cx) + steps * self.step;
+        self.write_value(cx, next);
     }
 
     /// 直接写值：夹到量程并同步输入框文本。
     pub fn set_value(&self, cx: &mut Ctx<'_>, value: f64) {
-        cx.tell(self.id, InputNumberMsg::Value(value));
+        self.write_value(cx, value);
     }
 
     /// 提交输入框文本：解析失败时保持原值（只把文本改回当前值）。
     pub fn commit(&self, cx: &mut Ctx<'_>, text: &str) {
-        cx.tell(self.id, InputNumberMsg::Commit(Arc::from(text)));
-    }
-}
-
-impl InputNumberWidget {
-    fn new(value: f64, min: f64, max: f64, step: f64) -> Self {
-        Self {
-            root: Element::default(),
-            field: None,
-            dec: Element::default(),
-            inc: Element::default(),
-            value: value.clamp(min, max),
-            min,
-            max,
-            step,
-            hovered: None,
+        match text.trim().parse::<f64>() {
+            Ok(parsed) => self.write_value(cx, parsed),
+            Err(_) => self.write_value(cx, self.value(cx)),
         }
     }
 
-    fn set_value(&mut self, cx: &mut Ctx<'_>, value: f64) {
+    fn write_value(&self, cx: &mut Ctx<'_>, value: f64) {
         let clamped = if value.is_finite() {
             value.clamp(self.min, self.max)
         } else {
             self.min
         };
-        if clamped == self.value {
-            return;
-        }
-        self.value = clamped;
-        self.write_text(cx);
+        self.field.set_value(cx, &format_number(clamped));
     }
+}
 
-    fn write_text(&self, cx: &mut Ctx<'_>) {
-        if let Some(field) = self.field {
-            field.set_value(cx, &format_number(self.value));
+impl InputNumberWidget {
+    fn new() -> Self {
+        Self {
+            root: Element::default(),
+            field: None,
+            dec: Element::default(),
+            inc: Element::default(),
+            hovered: None,
         }
     }
 
     fn apply_steppers(&self, cx: &mut Ctx<'_>) {
         let parts = stepper_style(cx, self.hovered == Some(self.dec));
-        cx.set_layout(self.dec, parts.layout);
-        cx.set_visual(self.dec, parts.visual);
+        cx.edit_layout(self.dec, |layout| *layout = parts.layout);
+        cx.edit_visual(self.dec, |visual| *visual = parts.visual);
         let parts = stepper_style(cx, self.hovered == Some(self.inc));
-        cx.set_layout(self.inc, parts.layout);
-        cx.set_visual(self.inc, parts.visual);
+        cx.edit_layout(self.inc, |layout| *layout = parts.layout);
+        cx.edit_visual(self.inc, |visual| *visual = parts.visual);
     }
 }
 
 impl Widget for InputNumberWidget {
     fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
         let root = cx.create(NodeData::Div);
-        let mut layout = LayoutStyle::default();
+        let mut layout = crate::dom::LayoutStyle::default();
         layout.direction = FlexDirection::Row;
         layout.align_items = AlignItems::Center;
         layout.gap = Size::new(4.0, 4.0);
         cx.set_layout(root, layout);
-        cx.set_visual(root, VisualStyle::default());
 
         let dec = stepper(cx, root, "−");
         let field = TextField::build(cx, root, "0");
@@ -192,7 +177,6 @@ impl Widget for InputNumberWidget {
         self.dec = dec;
         self.inc = inc;
         self.apply_steppers(cx);
-        self.write_text(cx);
         root
     }
 
@@ -212,26 +196,6 @@ impl Widget for InputNumberWidget {
     fn sync(&mut self, cx: &mut Ctx<'_>) {
         self.apply_steppers(cx);
     }
-
-    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
-        if let Some(style) = msg.downcast_ref::<StyleMsg>() {
-            cx.set_layout(self.root, style.layout);
-            cx.set_visual(self.root, style.visual.clone());
-            return true;
-        }
-        let Some(msg) = msg.downcast_ref::<InputNumberMsg>() else {
-            return false;
-        };
-        match msg {
-            InputNumberMsg::Value(value) => self.set_value(cx, *value),
-            InputNumberMsg::Step(steps) => self.set_value(cx, self.value + steps * self.step),
-            InputNumberMsg::Commit(text) => match text.trim().parse::<f64>() {
-                Ok(parsed) => self.set_value(cx, parsed),
-                Err(_) => self.write_text(cx),
-            },
-        }
-        true
-    }
 }
 
 fn format_number(value: f64) -> String {
@@ -245,7 +209,7 @@ fn format_number(value: f64) -> String {
 /// 步进按钮样式。
 fn stepper_style(cx: &Ctx<'_>, hovered: bool) -> Style {
     let theme = cx.theme();
-    let mut layout = LayoutStyle::default();
+    let mut layout = crate::dom::LayoutStyle::default();
     let mut visual = VisualStyle::default();
     layout.width = Length::px(28.0);
     layout.height = Length::px(theme.px(SizeToken::Comp(ControlHeight::M)));
@@ -290,7 +254,7 @@ fn stepper(cx: &mut Ctx<'_>, parent: Element, glyph: &str) -> Element {
             font: font_spec(cx.theme().font(FontToken::BodyMedium)),
         },
     );
-    cx.set_layout(label, LayoutStyle::default());
+    cx.set_layout(label, crate::dom::LayoutStyle::default());
     cx.set_visual(label, text_visual);
     button
 }
