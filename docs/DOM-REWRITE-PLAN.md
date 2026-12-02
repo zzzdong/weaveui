@@ -2,8 +2,12 @@
 
 > 状态：**待执行**（2026-12-02）。
 > 设计依据：`docs/dom.md`（DOM 原语层 + Widget 封装，目标形态）。
-> 现行实现规格：`docs/WIDGET-DOM.md`、`docs/XML-MVVM.md`（改造期间以本文为准，落地后回写规格）。
+> 现行实现规格：`docs/WIDGET-DOM.md`、`docs/XML-MVVM.md`（落地后回写规格）。
 > 分支：`feat/dom-direct-write`（`main` 停在 `7122fb6`，文档提交不落 main）。
+
+**执行方式**：这是以**分支为单位**的一次性重构。按 `AGENTS.md` 原则，不保留兼容层、
+过渡双路径与 `deprecated` 包装；下面的 S1–S5 只是工作切分，**不要求每阶段独立编译或
+独立回滚**——中间态可以编译不过、测试可以红，合入前一次性通过门禁即可。
 
 ## 0. 目标与完成判据
 
@@ -43,7 +47,7 @@ cargo check --examples --all-features
   属性写入还卡在 `assert_owned`，这就是消息通道存在的唯一理由。
 - `Text` 叶子早就走 `assert_visual_write` 放行（`ctx.rs:161-170`），说明「宿主写子控件节点」
   在语义上已经成立，只是范围太小。
-- 测试不引用 `tell` / `StyleMsg`（`grep` 在 `tests/` 为 0），说明测试都是行为断言，
+- 测试不引用 `tell` / `StyleMsg`（`tests/` 里 grep 为 0），说明测试都是行为断言，
   协议删除不会直接打穿测试。
 
 ## 2. 目标形态
@@ -74,109 +78,72 @@ fn apply_style(&self, cx: &mut Ctx<'_>) {
 }
 ```
 
-## 3. 分批计划
+## 3. 改造阶段
 
-**每一批都必须独立可编译、可回滚**；按文件分片（一个控件一个文件），避免互相踩行。
-
-### B0 分支（已完成）
-
-- `feat/dom-direct-write` 承载文档提交；`main` 回到 `7122fb6`（尚未推送，无远端影响）。
-
-### B1 写入权放宽（不改任何调用点）· 1 人日
+### S1 协议与写入权（先拆通道，让编译器逼出所有调用点）· 1 人日
 
 范围：
 
-- `widget/ctx.rs`：`assert_owned` / `assert_visual_write` / `assert_structure_parent` 合为
-  `assert_write`（逻辑子树白名单），删除 Text 特例；
+- `widget/ctx.rs`：删 `tell` 与 `EffectSink.tells`；`assert_owned` / `assert_visual_write` /
+  `assert_structure_parent` 合为 `assert_write`（逻辑子树白名单），删 Text 特例；
 - `set_layout_external` / `set_visual_external` 合并进 `set_layout` / `set_visual`
   （调用点只有 `container.rs:177-178`、`grid.rs:170`）；
-- `append` / `insert_before` / `remove` 保持现有结构校验，`remove` 对控件根的拒绝逻辑不变。
+- `widget/tree.rs`：删 `PendingTell`、`apply_tells`、各处 `tells` 向量与 flush 参数；
+- `widget/component.rs`：删 `apply_msg` 转发；
+- `widget/mod.rs`：删 `StyleMsg` 导出。
 
-验收：
+本阶段结束时全仓必然编译不过（30 个控件的 `apply_msg` / `*Msg` 失去宿主），这是预期结果：
+编译器会给出完整的迁移清单，S2 逐文件修完。
 
-- 现有测试全绿（此时所有 setter 仍走消息，行为不变）；
-- 新增 debug 断言测试：父写子控件节点合法 / 写兄弟节点 panic / 写祖先节点 panic；
-- `cargo check --no-default-features --all-targets` 通过。
+### S2 控件直写迁移 · 5 人日
 
-风险：把断言放宽后，任何原本被静默拦住的越界写入会变成 debug panic。用全量测试兜底，
-逐条确认 panic 是「本来就该允许」的写入。
+32 个控件全部改成「句柄持有要写的节点 + setter 直写 + 实例只留瞬时态」。
+波次只是工作顺序，**不要求每波结束时可编译**。
 
-### B2 纯数据控件改直写 · 2.5 人日
+**波次 1 纯数据（13）**：`Text`、`Link`、`Tag`、`Badge`、`Avatar`、`Statistic`、`Divider`、
+`Progress`、`Empty`、`Alert`、`Card`、`Button`、`Container`（`Column` / `Row` / `Grid` /
+`Center` / `Space` 的共用底座）。
 
-范围（13 个，全部 `*Msg` 只有文本 / 数值 / 静态配置）：
+**波次 2 选中 / 值（10）**：`Tabs`、`RadioGroup`、`List`、`Breadcrumb`、`Steps`、`Pagination`、
+`Slider`、`TextField`、`Select`（触发器文案）、`InputNumber`（值 / 步进）。
 
-`Text`、`Link`、`Tag`、`Badge`、`Avatar`、`Statistic`、`Divider`、`Progress`、`Empty`、
-`Alert`、`Card`（`set_title`）、`Button`（`set_label` / `set_width` / `set_border` / `set_tooltip`）、
-`Container`（`Column` / `Row` / `Grid` / `Center` / `Space` 的共用底座）。
+**波次 3 结构 / 池（9）**：`Checkbox`、`Switch`、`Collapse`、`MenuItem`、`MenuBar`、`Loading`、
+`Tree`、`VirtualList`、`Message`。
 
-做法：
+每个控件的固定动作：
 
-- 句柄补上要写的节点字段（`label` / `value` / `title` 等），`build` 时从根节点子序列取；
-- 删该控件的 `*Msg` 枚举与 `apply_msg`；
-- `build` 把初值写进节点，控件实例不再存文本 / 数值；
-- 控件 `sync` 从整份 `set_layout` / `set_visual` 改成 `edit_*`，只碰自己算出来的字段。
+1. 删 `*Msg` 枚举与 `apply_msg`；
+2. 句柄补上要写的节点字段（`label` / `value` / `title` / 行节点…），`build` 时从根节点子序列取；
+3. 初值在 `build` 里直接写进节点，实例不再缓存文本 / 数值 / 配置；
+4. `sync` 从整份 `set_layout` / `set_visual` 改成 `edit_*`，只碰自己算出来的字段；
+5. 步进按钮、行点击这类交互仍产生命令，宿主调句柄 setter 回写。
 
-验收：`tests/widget.rs` / `tests/tdesign_widgets.rs` 对应断言不变；主题切换后配色仍更新。
-
-风险：`Button::set_icon` 需要新增节点，句柄要保证插在文本前（顺序断言）。
-
-### B3 复合与状态控件 · 3.5 人日
-
-分两组，先易后难：
-
-**B3a 选中 / 值类（句柄持行节点，纯样式函数）**
-
-`Tabs`、`RadioGroup`、`List`、`Breadcrumb`、`Steps`、`Pagination`、`Slider`、`TextField`、
-`Select`（触发器文案）、`InputNumber`（值 / 步进）。
-
-- 选中态改为「按行句柄写样式」，句柄已有 `index_of` / 行节点缓存；
-- `InputNumber` 的 `min/max/step` 是构造期配置，允许句柄持有副本（不是可变状态）；
-  值从内部输入框节点读回（`cx.value(input)`），夹值后写文本；
-- 步进按钮的点击仍产生 `Click` 命令给宿主，宿主调 `set_value`，控件不再自管。
-
-**B3b 结构 / 池类（需要先决定语义落点）**
-
-`Checkbox`、`Switch`、`Collapse`、`Select`（浮层开合）、`MenuItem` / `MenuBar`、
-`Loading`、`Tree`、`VirtualList`、`Message`。
-
-- 勾选 / 开关：改成「标记节点存在与否 + `PointerEvents`」，控件 `sync` 读节点现状；
-- 折叠：展开 = 内容容器 `display` 切换，句柄直写；
-- 浮层：开合仍由实例处理（`OverlayDismiss` 是命令），句柄只提供 `open()` / `close()` 直写入口；
-- 行池（`VirtualList` / `Tree`）：`select(index)` 这类需要重绑窗口的 API **本轮不做直写**，
-  在文档里标注为「需要实例参与，保留命令路径」；
-- `Loading` 的 tick 与 `Message` 的定时器归实例不变。
-
-验收：`tests/widget.rs` 的勾选 / 单选 / 折叠 / 下拉 / 树 / 虚拟列表用例全绿；
-实例字段只剩 `hovered` / `pressed` / `focused` 与池状态。
-
-风险：B3b 是唯一可能推翻「无消息」承诺的一批。若某控件确实需要实例参与，
-允许保留**该控件内部**的私有方法，但**不恢复 `tell` 通道**、不恢复类型擦除消息。
-
-### B4 markup 收口 · 1 人日
-
-范围：
+### S3 markup 与宏收口 · 1 人日
 
 - `markup/control.rs:418-433`（`set_visible` 的 tell 分支）→ `edit_layout`；
 - `markup/style.rs:36-47`（样式重放）→ `set_layout` / `set_visual`；
 - `markup/build.rs:628-636`（主题基线）→ 同上；`build.rs:513-517` 的 tooltip 守卫随之简化；
 - `Control::sync` 里解释 `StyleMsg` 的分支删除；
-- 确认宏（`weaveui-macros`）不生成 `tell` / `StyleMsg`（当前 grep 为 0，改造后回归验证）。
+- `weaveui-macros` 确认不生成 `tell` / `StyleMsg`（当前为 0，改造后回归验证）。
 
-验收：`cargo test --all-features`（含 markup）、`cargo run --example xml_counter --features markup`。
+### S4 状态语义落点 · 1.5 人日
 
-### B5 删除消息通道 · 1 人日
+持久语义一律离开实例字段，落到 DOM 或业务状态。逐控件对照表：
 
-范围：
+| 控件 | 语义 | 落点 |
+|---|---|---|
+| `Button` | disabled | `PointerEvents::None` + 禁用色（控件托管字段） |
+| `Checkbox` / `Switch` | checked / on | 标记节点存在与否；`sync` 读节点现状 |
+| `Collapse` | expanded | 内容容器 `display` |
+| `Tabs` / `RadioGroup` / `List` | selected | 行样式，句柄按行节点写 |
+| `InputNumber` | value | 输入框原语状态（`cx.value` 读回） |
+| `Select` / `MenuItem` | open | 浮层句柄归实例，开合走命令（**例外**） |
+| `VirtualList` / `Tree` | selected / expanded | 行池重绑需要实例参与（**例外**，保留命令路径） |
+| `Loading` / `Message` | 帧与定时 | 实例自带 `tick` / `wake_in`，不涉及写入 |
 
-- `widget/ctx.rs`：删 `tell`、`EffectSink.tells`；
-- `widget/tree.rs`：删 `PendingTell`、`apply_tells`、各处 `tells` 向量与 flush 参数；
-- `widget/component.rs`：删 `apply_msg` 转发；
-- `widget/mod.rs`：删 `StyleMsg` 导出；
-- 全仓 grep 收口。
+例外项只允许保留控件**内部**的私有方法，不恢复 `tell` 通道、不恢复类型擦除消息。
 
-验收：§0 的 grep 归零；`cargo test --all-features` 全绿。
-
-### B6 测试与文档 · 1 人日
+### S5 门禁、测试与文档 · 1.5 人日
 
 新增断言（钉住不变量）：
 
@@ -186,13 +153,13 @@ fn apply_style(&self, cx: &mut Ctx<'_>) {
 | 写兄弟实例节点 → debug panic | 写入权 I3 |
 | 控件 `sync`（换主题）后，宿主写入的 `width` / 文案仍在 | 托管字段清单 |
 | `set_label` 后同帧布局读到新宽度 | 直写立即生效 |
-| 删除 pass-through 的 `tell` 后行为不变 | 回归 |
+| 勾选 / 折叠 / 下拉 / 树 / 虚拟列表行为与改造前一致 | 回归 |
 
-文档：
+文档回写：
 
 - `docs/WIDGET-DOM.md` §4.2 / §4.3 / §4.4 按新写入权与「无消息」重写；
 - `docs/CONTROL-AS-WIDGET.md` 标注被本文取代（保留历史）；
-- `AGENTS.md` 避坑清单：删「不要再写转发」相关表述里的消息通道，补「控件 `sync` 只 `edit_*`」；
+- `AGENTS.md` 避坑清单：删消息通道相关表述，补「控件 `sync` 只 `edit_*`」「持久语义住 DOM」；
 - `README.md` 能力边界同步。
 
 ## 4. 关键决策（需确认）
@@ -201,37 +168,36 @@ fn apply_style(&self, cx: &mut Ctx<'_>) {
 |---|---|---|
 | D1 | 写入权白名单 | 直接复用 `subtree_ids`（自己 + 逻辑后代），不新增第二份白名单 |
 | D2 | 控件托管字段 | 每个控件在 `WIDGET-DOM.md` 列一张「`apply` 写的字段」表；宿主写这些字段会被覆盖，写其它字段安全 |
-| D3 | 结构 / 池类控件 | `VirtualList::select`、`Tree` 展开等需要实例重排的 API 本轮不做直写，保留命令路径并在文档标注 |
+| D3 | 结构 / 池类控件 | `VirtualList::select`、`Tree` 展开等需要实例重排的 API 不做直写，保留命令路径并在文档标注 |
 | D4 | `Ref` 绑定 | 不在本轮；单独立项，见 `docs/dom.md` §3.4 |
 
 ## 5. 风险与护栏
 
 | 风险 | 护栏 |
 |---|---|
-| R1 主题 `sync` 覆盖宿主写入 | D2 托管字段表 + B6 回归测试 |
+| R1 主题 `sync` 覆盖宿主写入 | D2 托管字段表 + S5 回归测试 |
 | R2 写入权放宽后跨实例误写 | debug 断言 + 兄弟 / 祖先 panic 测试 |
-| R3 控件状态拆分遗漏（勾选、选中、展开） | B3 逐控件 checklist，每控件提交一次 |
-| R4 批次过大难回滚 | 每批独立提交、按文件分片；B1–B5 都能单独回滚 |
+| R3 控件状态拆分遗漏（勾选、选中、展开） | S4 对照表逐控件核对 |
+| R4 中间态不可编译 / 不可运行 | 以分支为单位开发，中间不发布、不合入；合入前一次性过 §0 门禁 |
 | R5 直写绕过失效上报 | 所有写入仍只经 `Ctx`，不新增旁路 |
 
 ## 6. 工作量
 
-| 批次 | 内容 | 人日 |
+| 阶段 | 内容 | 人日 |
 |---|---|---|
-| B0 | 分支与基线 | 0.2 |
-| B1 | 写入权放宽 | 1 |
-| B2 | 纯数据控件 13 个 | 2.5 |
-| B3 | 复合 / 状态控件 19 个 | 3.5 |
-| B4 | markup 收口 | 1 |
-| B5 | 删除消息通道 | 1 |
-| B6 | 测试与文档 | 1 |
-| | **合计（含缓冲 12–13）** | **10.2** |
+| S1 | 协议删除与写入权 | 1 |
+| S2 | 控件直写迁移 32 个 | 5 |
+| S3 | markup 与宏收口 | 1 |
+| S4 | 状态语义落点 | 1.5 |
+| S5 | 门禁、测试与文档 | 1.5 |
+| | **合计（含缓冲 11–12）** | **10** |
 
-不含：`Ref` 响应式绑定（B7，另行评估）。
+不含：`Ref` 响应式绑定（D4，另行评估）。
 
 ## 7. 提交规范
 
-- 每批一个或数个提交，标题用中文 conventional commit：
-  `refactor(widget): 写入权放宽到逻辑子树`、`refactor(widget): Button 改直写 DOM`；
-- 只 `git add -u`（避免把构建产物带进提交）；
-- 只提交不推送；推送前先跑 §0 的全部门禁。
+- 提交只用于留痕，允许中间态编译不过（WIP）；不要求每个提交可运行。
+- 一个控件或一组相关文件一个提交，标题用中文 conventional commit：
+  `refactor(widget): 删除控件属性消息通道`、`refactor(widget): Button 改直写 DOM`。
+- 只 `git add -u`（避免把构建产物带进提交）；只提交不推送。
+- 合入前可整体 squash，或按用户要求保留阶段提交。
