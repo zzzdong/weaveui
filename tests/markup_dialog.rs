@@ -2,7 +2,7 @@
 
 #![cfg(feature = "markup")]
 
-use weaveui::dom::{Element, EventFlow, NodeData, RawCommand, UiEvent};
+use weaveui::dom::{Display, Element, EventFlow, NodeData, RawCommand, UiEvent};
 use weaveui::markup::CommandFlow;
 use weaveui::runtime::{NoHost, Runtime};
 use weaveui::view_model;
@@ -101,10 +101,21 @@ fn dialog(runtime: &mut Runtime, handle: WidgetHandle) -> Option<&DialogVmConfir
 }
 
 #[test]
-fn open_binding_builds_the_overlay_and_close_drops_it() {
+fn open_binding_toggles_the_overlay_and_keeps_content() {
     let (mut runtime, handle) = mount();
     assert!(runtime.store().overlays().is_empty(), "初始不打开");
-    assert!(dialog(&mut runtime, handle).is_none());
+
+    // 内容常驻：关着的时候控件就在，持有根 display: none。
+    let (question, holder) = {
+        let dlg = dialog(&mut runtime, handle).expect("内容常驻");
+        assert!(!dlg.is_open());
+        (dlg.question.node(), dlg.root())
+    };
+    assert_eq!(
+        runtime.store().get(holder).expect("持有根存在").style().layout.display,
+        Display::None,
+        "关着时持有根不可见"
+    );
 
     {
         let app = runtime.component_mut::<App>(handle.id).unwrap();
@@ -112,10 +123,10 @@ fn open_binding_builds_the_overlay_and_close_drops_it() {
     }
     frame(&mut runtime);
     assert_eq!(runtime.store().overlays().len(), 1);
-    let panel_root = {
-        let dlg = dialog(&mut runtime, handle).expect("浮层视图");
-        dlg.root()
-    };
+    assert!(dialog(&mut runtime, handle).expect("浮层视图").is_open());
+    let panel = dialog(&mut runtime, handle).expect("浮层视图").panel();
+    let overlay_root = runtime.store().overlays()[0].root;
+    assert!(runtime.store().belongs_to(panel, overlay_root), "打开后面板搬进浮层根");
 
     {
         let app = runtime.component_mut::<App>(handle.id).unwrap();
@@ -123,8 +134,13 @@ fn open_binding_builds_the_overlay_and_close_drops_it() {
     }
     frame(&mut runtime);
     assert!(runtime.store().overlays().is_empty(), "关闭后浮层出栈");
-    assert!(dialog(&mut runtime, handle).is_none());
-    assert!(runtime.store().get(panel_root).is_none(), "面板子树整体回收");
+    assert!(!dialog(&mut runtime, handle).expect("浮层视图").is_open());
+    assert!(
+        runtime.store().get(question).is_some(),
+        "关闭不重建内容：同一个问句节点还在"
+    );
+    assert!(runtime.store().belongs_to(panel, holder), "关闭后面板搬回持有根");
+    assert!(runtime.store().get(question).is_some(), "内容节点未被回收");
 }
 
 #[test]
@@ -229,21 +245,26 @@ fn escape_maps_to_the_on_dismiss_action() {
 }
 
 #[test]
-fn dialog_is_not_materialized_in_the_main_tree() {
+fn closed_dialog_content_is_hidden_not_hittable() {
     let (mut runtime, handle) = mount();
-    // 关闭状态下主树里没有面板节点，只有一个占位也没有
     let root = {
         let app = runtime.component_mut::<App>(handle.id).unwrap();
         app.view.as_ref().unwrap().root
     };
-    let texts: Vec<String> = runtime
-        .store()
-        .children(root)
-        .iter()
-        .filter_map(|node| match runtime.store().get(*node)?.data() {
-            NodeData::Text { content, .. } => Some(content.to_string()),
-            _ => None,
-        })
-        .collect();
-    assert!(!texts.iter().any(|text| text.contains("确定要提交")), "{texts:?}");
+    let (holder, question) = {
+        let dlg = dialog(&mut runtime, handle).expect("浮层视图");
+        (dlg.root(), dlg.question.node())
+    };
+    assert_eq!(
+        runtime.store().get(holder).unwrap().style().layout.display,
+        Display::None,
+        "关闭状态下整棵内容不可见"
+    );
+    assert!(runtime.store().children(root).contains(&holder), "持有根常驻在视图根下");
+    {
+        let app = runtime.component_mut::<App>(handle.id).unwrap();
+        app.vm.set_question("问句");
+    }
+    frame(&mut runtime);
+    assert_eq!(text_of(&runtime, question), "问句", "关闭状态下内容照样跟着 VM 更新");
 }

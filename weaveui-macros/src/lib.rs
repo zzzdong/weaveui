@@ -203,7 +203,9 @@ struct DialogSpec {
     outside: bool,
     /// `on-dismiss="Close"`：框架送来的关闭请求映射成哪个动作。
     dismiss_action: Option<String>,
-    /// 面板模板（`<Div id="{id}__panel">…</Div>`）。
+    /// 面板属性（`<Dialog padding="8">` 这类静态样式，落到控件的面板节点上）。
+    attrs: Vec<(String, String)>,
+    /// 内容模板（子元素序列化，建到 `Dialog::body` 里）。
     template_xml: String,
     /// 面板里的 id / 绑定 / 动作（绑定字段属于 **VM**）。
     scope: Scope,
@@ -749,9 +751,14 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
         let field = &dialog.ident;
         let dlg_ident = format_ident!("{}{}Dialog", ident, pascal(&field.to_string()));
         let open = format_ident!("{}", dialog.open);
-        let panel_id = format!("{}__panel", field);
         let template = &dialog.template_xml;
         let (mask, escape, outside) = (dialog.mask, dialog.escape, dialog.outside);
+        let dismiss_policy = match (escape, outside) {
+            (true, true) => quote! { ::weaveui::dom::DismissPolicy::All },
+            (true, false) => quote! { ::weaveui::dom::DismissPolicy::Escape },
+            (false, true) => quote! { ::weaveui::dom::DismissPolicy::Outside },
+            (false, false) => quote! { ::weaveui::dom::DismissPolicy::None },
+        };
 
         let inner_idents: BTreeMap<String, Ident> = dialog
             .scope
@@ -796,7 +803,7 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
             let variant = format_ident!("{name}");
             quote! {
                 if let ::weaveui::dom::RawCommand::OverlayDismiss { key, .. } = command
-                    && *key == self.handle.root
+                    && self.dialog.was_dismissed(*key)
                 {
                     return Some(#action_ident::#variant);
                 }
@@ -804,19 +811,17 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
         });
 
         dialog_struct_fields.push(quote! { pub #field: Option<#dlg_ident> });
-        dialog_inits.push(quote! { #field: None });
+        // 内容常驻：视图 build 时就建好 Dialog（关着时 `display: none`），
+        // 开合只切浮层，不重建内容。
+        dialog_inits.push(quote! { #field: Some(#dlg_ident::build(cx, root)) });
         dialog_blocks.push(quote! {
-            if vm.#open {
-                match &mut self.#field {
-                    Some(dialog) => dialog.apply(cx, vm),
-                    None => {
-                        let mut dialog = #dlg_ident::build(cx);
-                        dialog.apply(cx, vm);
-                        self.#field = Some(dialog);
-                    }
+            if let Some(dialog) = &mut self.#field {
+                if vm.#open {
+                    dialog.open(cx);
+                } else {
+                    dialog.close(cx);
                 }
-            } else if let Some(dialog) = self.#field.take() {
-                cx.close_overlay(dialog.handle);
+                dialog.apply(cx, vm);
             }
         });
         dialog_lookups.push(quote! {
@@ -846,46 +851,71 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
             }
         });
 
+        let attr_pairs = dialog
+            .attrs
+            .iter()
+            .map(|(name, value)| quote! { (#name.to_string(), #value.to_string()) });
+
         dialog_defs.push(quote! {
-            /// `<Dialog>` 的浮层视图：面板 + 内容控件。
+            /// `<Dialog>` 的浮层视图：控件壳 + 内容控件。
             #[allow(dead_code)]
             #vis struct #dlg_ident {
-                handle: ::weaveui::widget::OverlayHandle,
-                panel: ::weaveui::markup::Control,
+                dialog: ::weaveui::widget::Dialog,
                 #(#inner_fields,)*
                 actions: ::std::collections::HashMap<::weaveui::dom::Element, #action_ident>,
             }
 
             #[allow(dead_code)]
             impl #dlg_ident {
-                fn build(cx: &mut ::weaveui::widget::Ctx<'_>) -> Self {
-                    let spec = ::weaveui::markup::dialog_spec(cx, #mask, #escape, #outside);
-                    let handle = cx.open_overlay(spec);
-                    let mut built = ::weaveui::markup::build_in(cx, handle.root, #template);
+                fn build(
+                    cx: &mut ::weaveui::widget::Ctx<'_>,
+                    parent: ::weaveui::dom::Element,
+                ) -> Self {
+                    let dialog = ::weaveui::widget::Dialog::build(cx, parent, "");
+                    dialog.set_mask(#mask);
+                    dialog.set_dismiss(#dismiss_policy);
+                    // `<Dialog>` 上的静态样式落到面板：控件默认样式是读-改-写，
+                    // 用户写的 `padding` / `gap` 覆盖默认值。
+                    ::weaveui::markup::apply_attrs(cx, dialog.panel(), &[#(#attr_pairs),*]);
+                    let mut built = ::weaveui::markup::build_in(cx, dialog.body, #template);
                     let mut actions = ::std::collections::HashMap::new();
                     #(#action_inserts)*
                     Self {
-                        panel: built.take(#panel_id),
                         #(#inner_takes,)*
-                        handle,
+                        dialog,
                         actions,
                     }
                 }
 
-                /// 浮层根节点（`OverlayDismiss.key` 与锚定用）。
+                /// 隐藏持有根（内容常驻，关着时 `display: none`）。
                 #[must_use]
                 pub fn root(&self) -> ::weaveui::dom::Element {
-                    self.handle.root
+                    self.dialog.root
+                }
+
+                /// 当前是否展开。
+                #[must_use]
+                pub fn is_open(&self) -> bool {
+                    self.dialog.is_open()
+                }
+
+                fn open(&self, cx: &mut ::weaveui::widget::Ctx<'_>) {
+                    self.dialog.open(cx);
+                }
+
+                fn close(&self, cx: &mut ::weaveui::widget::Ctx<'_>) {
+                    self.dialog.close(cx);
                 }
 
                 /// 面板节点（样式声明挂在它身上）。
                 #[must_use]
                 pub fn panel(&self) -> ::weaveui::dom::Element {
-                    self.panel.node()
+                    self.dialog.panel()
                 }
 
-                /// 把 VM 值写进面板（幂等；浮层打开期间每次 flush 都会重放）。
+                /// 把 VM 值写进内容（幂等；开合期间每次 flush 都会重放）。
                 fn apply(&mut self, cx: &mut ::weaveui::widget::Ctx<'_>, vm: &#ident) {
+                    let _ = cx;
                     #(#applies)*
                 }
 
@@ -923,7 +953,7 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
                 }
 
                 fn sync(&mut self, cx: &mut ::weaveui::widget::Ctx<'_>) {
-                    self.panel.sync(cx);
+                    let _ = cx;
                     #(self.#inner_syncs.sync(cx);)*
                 }
             }
@@ -1327,8 +1357,9 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
                 );
                 let mut actions = ::std::collections::HashMap::new();
                 #(#action_inserts)*
+                let root = built.root();
                 let mut view = Self {
-                    root: built.root(),
+                    root,
                     root_structural: built.root_structural(),
                     #(#takes,)*
                     #(#binder_inits,)*
@@ -1750,45 +1781,23 @@ fn walk(
             ));
         }
 
-        let panel_id = format!("{id}__panel");
-        let mut template = String::from("<Div id=\"");
-        template.push_str(&panel_id);
-        template.push('"');
-
-        // 面板的默认样式（对话卡片）：没有这些，`<Dialog>` 内容会直接浮在遮罩上，
-        // 看起来"背景是透明的"。用户显式写的同名属性优先（后写覆盖先写）。
-        const PANEL_DEFAULTS: &[(&str, &str)] = &[
-            ("bg", "@bg-color-container"),
-            ("radius", "@radius-medium"),
-            ("padding", "24"),
-            ("gap", "12"),
-            ("shadow", "@shadow-3"),
-            ("min-width", "240"),
-        ];
-        let declared: Vec<&str> = node.attributes().map(|attribute| attribute.name()).collect();
-        for (name, value) in PANEL_DEFAULTS {
-            if declared.iter().any(|existing| existing == name) {
-                continue;
-            }
-            template.push(' ');
-            template.push_str(name);
-            template.push_str("=\"");
-            template.push_str(value);
-            template.push('"');
-        }
-
+        let mut attrs: Vec<(String, String)> = Vec::new();
         for attribute in node.attributes() {
             if matches!(attribute.name(), "id" | "open" | "mask" | "dismiss" | "on-dismiss") {
                 continue;
             }
-            template.push(' ');
-            template.push_str(attribute.name());
-            template.push_str("=\"");
-            escape_into(&mut template, attribute.value());
-            template.push('"');
+            let value = attribute.value();
+            if value.contains('{') {
+                return Err(Error::new(
+                    Span::call_site(),
+                    format!("<Dialog id=\"{id}\"> 的属性暂不支持绑定（`{{字段}}`）"),
+                ));
+            }
+            attrs.push((attribute.name().to_owned(), value.to_owned()));
         }
-        template.push('>');
 
+        // `build_in` 只接受单根文档：内容统一裹一层无样式容器（面板样式由控件面板承担）。
+        let mut template = format!("<Div id=\"{id}__body\">");
         let mut inner = Scope::default();
         let mut inner_fors = Vec::new();
         for child in node.children().filter(|child| child.is_element()) {
@@ -1817,6 +1826,7 @@ fn walk(
             escape,
             outside,
             dismiss_action,
+            attrs,
             template_xml: template,
             scope: inner,
         });

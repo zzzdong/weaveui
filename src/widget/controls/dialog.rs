@@ -13,7 +13,9 @@ use crate::dom::{
 };
 use crate::geom::{Corners, Edges, Size};
 use crate::widget::ctx::{Ctx, OverlayHandle, Widget};
-use crate::widget::theme::{BgToken, BorderToken, FontToken, MiscToken, RadiusToken, SizeToken, TextToken};
+use crate::widget::theme::{
+    BgToken, BorderToken, FontToken, MiscToken, RadiusToken, ShadowToken, SizeToken, TextToken,
+};
 
 /// Dialog 向宿主报告的动作。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,10 +24,27 @@ pub enum DialogAction {
     Dismissed,
 }
 
-/// 跨帧状态：当前打开的浮层句柄。
-#[derive(Debug, Default, Clone, Copy)]
+/// 跨帧状态：浮层句柄、关闭策略，以及最近一次被 dismiss 的浮层身份。
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct DialogState {
     open: Option<OverlayHandle>,
+    /// 是否带遮罩（模态）。
+    mask: bool,
+    /// 关闭策略（Esc / 点外部）。
+    dismiss: DismissPolicy,
+    /// 让宿主（markup 的 `on-dismiss` 映射）事后还能认领这次关闭请求。
+    last_dismissed: Option<Element>,
+}
+
+impl Default for DialogState {
+    fn default() -> Self {
+        Self {
+            open: None,
+            mask: true,
+            dismiss: DismissPolicy::All,
+            last_dismissed: None,
+        }
+    }
 }
 
 /// 模态对话框句柄；宿主往 `body` / `footer` 里建自己的子树。
@@ -84,19 +103,34 @@ impl Dialog {
         self.state.get().open.is_some()
     }
 
+    /// 面板节点（用户声明的样式挂在它身上）。
+    #[must_use]
+    pub fn panel(&self) -> Element {
+        self.panel
+    }
+
+    /// 这次关闭请求是不是本对话框发起的（markup 用它认领 `on-dismiss`）。
+    #[must_use]
+    pub fn was_dismissed(&self, key: Element) -> bool {
+        self.state.get().last_dismissed == Some(key)
+    }
+
     /// 展开：开一层模态浮层，并把面板搬进去。
     pub fn open(&self, cx: &mut Ctx<'_>) {
         if self.is_open() {
             return;
         }
-        let mask = cx.theme().misc(MiscToken::MaskActive);
-        let spec = OverlaySpec::centered()
-            .fit_content()
-            .dismiss(DismissPolicy::All)
-            .mask(mask);
+        let state = self.state.get();
+        let mut spec = OverlaySpec::centered().fit_content().dismiss(state.dismiss);
+        if state.mask {
+            spec = spec.mask(cx.theme().misc(MiscToken::MaskActive));
+        }
         let handle = cx.open_overlay_for(self.id, spec);
         cx.append(handle.root, self.panel);
-        self.state.set(DialogState { open: Some(handle) });
+        self.state.set(DialogState {
+            open: Some(handle),
+            ..state
+        });
     }
 
     /// 收起：面板搬回隐藏持有根，再关浮层。
@@ -107,12 +141,27 @@ impl Dialog {
         };
         cx.append(self.root, self.panel);
         cx.close_overlay(handle);
-        self.state.set(DialogState::default());
+        let state = self.state.get();
+        self.state.set(DialogState { open: None, ..state });
     }
 
     /// 换标题。
     pub fn set_title(&self, cx: &mut Ctx<'_>, title: &str) {
         cx.set_text(self.title, title);
+    }
+
+    /// 是否带遮罩（模态）。默认 `true`；`false` 时不拦截下层交互。
+    pub fn set_mask(&self, mask: bool) {
+        let mut state = self.state.get();
+        state.mask = mask;
+        self.state.set(state);
+    }
+
+    /// 关闭策略（Esc / 点外部）。默认两者都拦。
+    pub fn set_dismiss(&self, dismiss: DismissPolicy) {
+        let mut state = self.state.get();
+        state.dismiss = dismiss;
+        self.state.set(state);
     }
 
     /// 面板宽度（像素）。
@@ -139,7 +188,8 @@ impl DialogWidget {
         };
         cx.append(self.root, self.panel);
         cx.close_overlay(handle);
-        self.state.set(DialogState::default());
+        let state = self.state.get();
+        self.state.set(DialogState { open: None, ..state });
         true
     }
 
@@ -151,10 +201,12 @@ impl DialogWidget {
         let radius = theme.radius(RadiusToken::Medium);
         let primary = theme.text(TextToken::Primary);
         let secondary = theme.text(TextToken::Secondary);
+        let shadow = theme.shadow(ShadowToken::Three);
         cx.edit_visual(self.panel, |visual| {
             visual.background = background;
             visual.border_color = border;
             visual.corner_radius = Corners::all(radius);
+            visual.shadow = Some(shadow);
         });
         cx.edit_visual(self.title, |visual| {
             visual.color = primary;
@@ -177,6 +229,7 @@ impl Widget for DialogWidget {
         cx.edit_layout(panel, |layout| {
             layout.direction = FlexDirection::Column;
             layout.width = Length::px(360.0);
+            layout.min_width = Length::px(240.0);
             layout.padding = Edges::new(20.0, 24.0, 20.0, 24.0);
             layout.gap = Size::new(0.0, 12.0);
             layout.border = Edges::all(1.0);
@@ -230,10 +283,15 @@ impl Widget for DialogWidget {
         let open = self.state.get().open;
         match command {
             RawCommand::OverlayDismiss { key, .. } if open.is_some_and(|handle| handle.key == *key) => {
+                // 自己收起，但**不消费**：宿主（markup 的 `on-dismiss`）还要把这次请求
+                // 映射成业务动作，所以命令继续沿逻辑树冒泡。
                 if self.close(cx) {
+                    let mut state = self.state.get();
+                    state.last_dismissed = Some(*key);
+                    self.state.set(state);
                     cx.notify_parent(DialogAction::Dismissed);
                 }
-                true
+                false
             }
             RawCommand::Click { key: Some(key), .. } if *key == self.close => {
                 if self.close(cx) {
