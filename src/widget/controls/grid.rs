@@ -9,9 +9,12 @@ use crate::widget::theme::BgToken;
 /// Grid 容器句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Grid {
+    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
 }
+
+super::util::impl_widget_handle!(Grid);
 
 impl Grid {
     /// 在父节点下建一个 Grid 容器。
@@ -21,10 +24,11 @@ impl Grid {
         layout.grid_columns = GridTracks::new(columns);
         let mut visual = VisualStyle::default();
         visual.background = cx.theme().bg(BgToken::Container);
-        let root = ContainerWidget::new(layout, visual)
+        let handle = ContainerWidget::new(layout, visual)
             .theme_bg(BgToken::Container)
             .mount(cx, parent);
-        Self { root }
+        let root = handle.root;
+        Self { id: handle.id, root }
     }
 
     /// 把已有节点配置成 Grid 容器（工具路径，不进入 `WidgetTree`）。
@@ -37,7 +41,11 @@ impl Grid {
                 ..ContainerDelta::default()
             },
         );
-        Self { root }
+        // 工具路径不挂新实例：节点仍归当前 Widget，句柄复用它的 id。
+        Self {
+            id: cx.widget_id(),
+            root,
+        }
     }
 
     /// 链式加入一个子控件。

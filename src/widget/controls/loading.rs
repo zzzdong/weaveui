@@ -11,10 +11,13 @@ use crate::widget::theme::{FontToken, PaddingLr, Shade, SizeToken, TextToken};
 /// 加载指示值句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Loading {
+    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
     icon: Element,
 }
+
+super::util::impl_widget_handle!(Loading);
 
 pub(crate) struct LoadingWidget {
     root: Element,
@@ -32,6 +35,7 @@ impl Loading {
             .and_then(|node| node.child_nodes().first().copied())
             .expect("加载指示必须有图标节点");
         let loading = Self {
+            id: handle.id,
             root: handle.root,
             icon,
         };

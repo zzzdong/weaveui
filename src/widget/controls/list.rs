@@ -15,11 +15,14 @@ use crate::widget::theme::{BgToken, BorderToken, FontToken, MiscToken, PaddingLr
 /// 可滚动列表值句柄。
 #[derive(Debug, Clone)]
 pub struct List {
+    id: crate::dom::WidgetId,
     /// 根节点（`ScrollView`）。
     pub root: Element,
     rows: Vec<(Element, Element)>,
     state: Rc<Cell<ListState>>,
 }
+
+super::util::impl_widget_handle!(List);
 
 /// 列表状态：选中行与悬停行（悬停是元素比较，选中是下标）。
 #[derive(Debug, Default, Clone, Copy)]
@@ -51,6 +54,7 @@ impl List {
             ListWidget::render_row(cx, &rows, position, initial);
         }
         Self {
+            id: handle.id,
             root: handle.root,
             rows,
             state,

@@ -11,6 +11,7 @@ use crate::widget::theme::{BgToken, BorderToken, FontToken, RadiusToken, SizeTok
 /// 卡片句柄；宿主往 `body` 里建自己的子树。
 #[derive(Debug, Clone, Copy)]
 pub struct Card {
+    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
     /// 标题节点。
@@ -18,6 +19,8 @@ pub struct Card {
     /// 内容容器。
     pub body: Element,
 }
+
+super::util::impl_widget_handle!(Card);
 
 pub(crate) struct CardWidget {
     root: Element,
@@ -35,6 +38,7 @@ impl Card {
         };
         cx.set_text(title_node, title);
         Self {
+            id: handle.id,
             root: handle.root,
             title: title_node,
             body,

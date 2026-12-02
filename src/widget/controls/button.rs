@@ -47,12 +47,15 @@ pub(crate) struct ButtonState {
 /// 按钮句柄：持有要写的节点与共享状态，不含视觉样式。
 #[derive(Debug, Clone)]
 pub struct Button {
+    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
     label: Element,
     state: Rc<Cell<ButtonState>>,
     icon: Rc<Cell<Option<Element>>>,
 }
+
+super::util::impl_widget_handle!(Button);
 
 /// 实例表里的按钮：收事件、按主题重算样式。
 pub(crate) struct ButtonWidget {
@@ -76,6 +79,7 @@ impl Button {
             .expect("按钮文本节点存在");
         cx.set_text(label, text);
         Self {
+            id: handle.id,
             root,
             label,
             state,

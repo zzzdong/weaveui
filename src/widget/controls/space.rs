@@ -8,9 +8,12 @@ use crate::widget::ctx::Ctx;
 /// 间隔容器句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Space {
+    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
 }
+
+super::util::impl_widget_handle!(Space);
 
 impl Space {
     /// 在父节点下建一个容器。
@@ -18,8 +21,9 @@ impl Space {
         let mut layout = LayoutStyle::default();
         layout.direction = direction;
         layout.gap = Size::new(gap, gap);
-        let root = ContainerWidget::new(layout, VisualStyle::default()).mount(cx, parent);
-        Self { root }
+        let handle = ContainerWidget::new(layout, VisualStyle::default()).mount(cx, parent);
+        let root = handle.root;
+        Self { id: handle.id, root }
     }
 
     fn apply(self, cx: &mut Ctx<'_>, delta: ContainerDelta) -> Self {

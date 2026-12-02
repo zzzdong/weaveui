@@ -8,9 +8,12 @@ use crate::widget::ctx::Ctx;
 /// 居中容器句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Center {
+    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
 }
+
+super::util::impl_widget_handle!(Center);
 
 impl Center {
     /// 在父节点下建一个居中容器。
@@ -19,8 +22,9 @@ impl Center {
         layout.direction = crate::dom::FlexDirection::Column;
         layout.align_items = AlignItems::Center;
         layout.justify_content = JustifyContent::Center;
-        let root = ContainerWidget::new(layout, VisualStyle::default()).mount(cx, parent);
-        Self { root }
+        let handle = ContainerWidget::new(layout, VisualStyle::default()).mount(cx, parent);
+        let root = handle.root;
+        Self { id: handle.id, root }
     }
 
     fn apply(self, cx: &mut Ctx<'_>, delta: ContainerDelta) -> Self {

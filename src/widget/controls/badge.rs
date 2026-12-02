@@ -13,11 +13,14 @@ use crate::widget::theme::{ControlTone, FontToken, RadiusToken};
 /// 徽标值句柄。
 #[derive(Debug, Clone)]
 pub struct Badge {
+    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
     label: Element,
     state: Rc<Cell<Option<u32>>>,
 }
+
+super::util::impl_widget_handle!(Badge);
 
 pub(crate) struct BadgeWidget {
     root: Element,
@@ -36,6 +39,7 @@ impl Badge {
             .expect("徽标必须有文本节点");
         cx.set_text(label, count.map_or_else(String::new, |value| value.to_string()));
         Self {
+            id: handle.id,
             root: handle.root,
             label,
             state,

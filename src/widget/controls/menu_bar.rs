@@ -21,10 +21,13 @@ pub enum MenuBarAction {
 /// 菜单栏值句柄。
 #[derive(Debug, Clone)]
 pub struct MenuBar {
+    id: crate::dom::WidgetId,
     /// 菜单栏根节点。
     pub root: Element,
     menus: Rc<RefCell<Vec<MenuItem>>>,
 }
+
+super::util::impl_widget_handle!(MenuBar);
 
 pub(crate) struct MenuBarWidget {
     root: Element,
@@ -43,6 +46,7 @@ impl MenuBar {
         let menus = Rc::new(RefCell::new(Vec::new()));
         let handle = cx.mount_control(parent, MenuBarWidget::new(height, entries, Rc::clone(&menus)));
         Self {
+            id: handle.id,
             root: handle.root,
             menus,
         }

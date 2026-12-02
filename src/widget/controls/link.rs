@@ -10,10 +10,13 @@ use crate::widget::theme::{FontToken, Shade, TextToken};
 /// 文字链接值句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Link {
+    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
     label: Element,
 }
+
+super::util::impl_widget_handle!(Link);
 
 pub(crate) struct LinkWidget {
     root: Element,
@@ -31,6 +34,7 @@ impl Link {
             .expect("链接必须有文本节点");
         cx.set_text(label, text);
         Self {
+            id: handle.id,
             root: handle.root,
             label,
         }

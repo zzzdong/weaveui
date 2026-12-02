@@ -390,9 +390,10 @@ impl<'a> Ctx<'a> {
     /// 2. 该实例卸载时浮层级联关闭；
     /// 3. 浮层内容的写入权按该实例的逻辑子树校验。
     ///
-    /// `owner` 取 `WidgetHandle::id`（`mount` 的返回值）或控件句柄内部的实例身份，
-    /// 必须是自己或自己的逻辑后代，否则 debug 下 panic。典型用法是宿主替子控件开
-    /// 下拉 / 菜单，而把「关不关」的决定权留在子控件手里；自己开层用
+    /// `owner` 取 `WidgetHandle::id`（`mount` 的返回值）或任意控件句柄的
+    /// `handle().id`，必须是自己或自己的逻辑后代，否则 debug 下 panic。
+    /// 典型用法是宿主替子控件开下拉 / 菜单，而把「关不关」的决定权留在子控件手里；
+    /// 自己开层用
     /// [`Ctx::open_overlay`]。
     pub fn open_overlay_for(&mut self, owner: WidgetId, spec: OverlaySpec) -> OverlayHandle {
         debug_assert!(

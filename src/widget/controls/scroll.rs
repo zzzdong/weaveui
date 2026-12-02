@@ -10,9 +10,12 @@ use crate::widget::theme::{BgToken, MiscToken};
 /// 通用滚动容器句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Scroll {
+    id: crate::dom::WidgetId,
     /// 根节点（就是 `ScrollView`，内容作为它的子节点）。
     pub root: Element,
 }
+
+super::util::impl_widget_handle!(Scroll);
 
 pub(crate) struct ScrollWidget {
     root: Element,
@@ -24,14 +27,20 @@ impl Scroll {
     /// 在父节点下建一个滚动容器。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, width: f64, height: f64) -> Self {
         let handle = cx.mount_control(parent, ScrollWidget::new(Some(width), Some(height)));
-        Self { root: handle.root }
+        Self {
+            id: handle.id,
+            root: handle.root,
+        }
     }
 
     /// 尺寸交给外部样式（markup 的 `width` / `height` / `grow`）。
     #[cfg(feature = "markup")]
     pub(crate) fn build_auto(cx: &mut Ctx<'_>, parent: Element) -> Self {
         let handle = cx.mount_control(parent, ScrollWidget::new(None, None));
-        Self { root: handle.root }
+        Self {
+            id: handle.id,
+            root: handle.root,
+        }
     }
 
     /// 当前滚动偏移（`ScrollState` 是唯一真相）。

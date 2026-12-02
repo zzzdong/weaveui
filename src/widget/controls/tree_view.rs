@@ -82,10 +82,13 @@ pub(crate) struct TreeData {
 /// 树值句柄。
 #[derive(Debug, Clone)]
 pub struct Tree {
+    id: crate::dom::WidgetId,
     /// 根节点（`ScrollView`）。
     pub root: Element,
     data: Rc<RefCell<TreeData>>,
 }
+
+super::util::impl_widget_handle!(Tree);
 
 pub(crate) struct TreeWidget {
     root: Element,
@@ -104,7 +107,11 @@ impl Tree {
         }));
         let handle = cx.mount_control(parent, TreeWidget::new(Rc::clone(&data)));
         let root = handle.root;
-        Self { root, data }
+        Self {
+            id: handle.id,
+            root,
+            data,
+        }
     }
 
     /// 某节点的行根。

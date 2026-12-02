@@ -12,10 +12,13 @@ use crate::widget::theme::TextToken;
 /// 文本叶子句柄。
 #[derive(Debug, Clone)]
 pub struct Text {
+    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
     state: Rc<Cell<TextState>>,
 }
+
+super::util::impl_widget_handle!(Text);
 
 /// 文本颜色：token 跟随主题，raw 值保持原样。
 #[derive(Debug, Clone, Copy)]
@@ -57,6 +60,7 @@ impl Text {
         let handle = cx.mount_control(parent, TextWidget::new(Rc::clone(&state), font));
         cx.set_text(handle.root, content);
         Self {
+            id: handle.id,
             root: handle.root,
             state,
         }

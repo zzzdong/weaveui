@@ -36,11 +36,14 @@ pub(crate) struct TabsState {
 /// 选项卡值句柄。
 #[derive(Debug, Clone)]
 pub struct Tabs {
+    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
     rows: Vec<(Element, Element, Element)>,
     state: Rc<Cell<TabsState>>,
 }
+
+super::util::impl_widget_handle!(Tabs);
 
 pub(crate) struct TabsWidget {
     root: Element,
@@ -66,6 +69,7 @@ impl Tabs {
         state.set(value);
         TabsWidget::render(cx, &rows, value);
         Self {
+            id: handle.id,
             root: handle.root,
             rows,
             state,

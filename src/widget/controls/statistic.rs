@@ -11,10 +11,13 @@ use crate::widget::theme::{FontToken, TextToken};
 /// 统计值句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Statistic {
+    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
     value: Element,
 }
+
+super::util::impl_widget_handle!(Statistic);
 
 pub(crate) struct StatisticWidget {
     root: Element,
@@ -33,6 +36,7 @@ impl Statistic {
         cx.set_text(label_node, label);
         cx.set_text(value_node, value);
         Self {
+            id: handle.id,
             root: handle.root,
             value: value_node,
         }

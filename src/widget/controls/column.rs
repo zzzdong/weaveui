@@ -9,9 +9,12 @@ use crate::widget::theme::BgToken;
 /// 纵向容器句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Column {
+    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
 }
+
+super::util::impl_widget_handle!(Column);
 
 impl Column {
     /// 在父节点下建一个纵向容器。
@@ -21,10 +24,11 @@ impl Column {
         layout.padding = Edges::all(padding);
         let mut visual = VisualStyle::default();
         visual.background = cx.theme().bg(BgToken::Container);
-        let root = ContainerWidget::new(layout, visual)
+        let handle = ContainerWidget::new(layout, visual)
             .theme_bg(BgToken::Container)
             .mount(cx, parent);
-        Self { root }
+        let root = handle.root;
+        Self { id: handle.id, root }
     }
 
     /// 链式加入一个子控件。

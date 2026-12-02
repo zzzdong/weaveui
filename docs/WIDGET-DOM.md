@@ -265,8 +265,16 @@ impl Button {
     pub fn build(cx: &mut Ctx, parent: Element, label: &str) -> Self;
     pub fn set_label(&self, cx: &mut Ctx, text: &str);      // 直接 cx.set_text
     pub fn set_disabled(&self, cx: &mut Ctx, disabled: bool);
+    pub fn handle(&self) -> WidgetHandle;                   // 全部值句柄统一有
 }
 ```
+
+**所有值句柄都暴露 `handle() -> WidgetHandle`**：`id` 是背后实例身份，`root` 是该实例的
+根节点。给任意控件配浮层时写
+`cx.open_overlay_for(button.handle().id, OverlaySpec::anchored(button.handle().root))`，
+卸载写 `cx.unmount(button.handle())`；不必再为取 id 单独暴露字段或方法。
+`Grid::configure` / 内部重建的 `TextField` 这类不挂新实例的工具句柄复用宿主实例 id，
+`root` 是它们自己的节点。
 
 **句柄直接写 DOM，没有属性消息通道**：`set_label` 就是一次 `cx.set_text(label, ..)`，
 `set_variant` 这类影响样式的配置改完共享状态后立即重绘。实例只保留瞬时交互态

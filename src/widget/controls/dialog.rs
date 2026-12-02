@@ -62,6 +62,8 @@ pub struct Dialog {
     id: crate::dom::WidgetId,
 }
 
+super::util::impl_widget_handle!(Dialog);
+
 pub(crate) struct DialogWidget {
     root: Element,
     panel: Element,

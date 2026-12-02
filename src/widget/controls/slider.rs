@@ -8,11 +8,14 @@ use crate::widget::theme::{BgToken, ControlHeight, Shade, SizeToken, TextToken};
 /// 滑块值句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Slider {
+    id: crate::dom::WidgetId,
     /// 根节点（就是 `Slider` 原语本身，也是拖动捕获目标）。
     pub root: Element,
     min: f64,
     max: f64,
 }
+
+super::util::impl_widget_handle!(Slider);
 
 pub(crate) struct SliderWidget {
     root: Element,
@@ -27,6 +30,7 @@ impl Slider {
     pub fn build(cx: &mut Ctx<'_>, parent: Element, min: f64, max: f64, value: f64) -> Self {
         let handle = cx.mount_control(parent, SliderWidget::new(min, max, value));
         Self {
+            id: handle.id,
             root: handle.root,
             min,
             max,

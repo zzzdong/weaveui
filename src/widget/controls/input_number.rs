@@ -18,6 +18,7 @@ use crate::widget::theme::{BgToken, BorderToken, ControlHeight, FontToken, Radiu
 /// 数字输入：`TextField` + 两个步进按钮。
 #[derive(Debug, Clone, Copy)]
 pub struct InputNumber {
+    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
     field: TextField,
@@ -27,6 +28,8 @@ pub struct InputNumber {
     max: f64,
     step: f64,
 }
+
+super::util::impl_widget_handle!(InputNumber);
 
 pub(crate) struct InputNumberWidget {
     root: Element,
@@ -48,8 +51,9 @@ impl InputNumber {
             (children[0], children[1], children[2])
         };
         let number = Self {
+            id: handle.id,
             root,
-            field: TextField::from_root(field_root),
+            field: TextField::from_root(cx, field_root),
             dec,
             inc,
             min,

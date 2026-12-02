@@ -30,6 +30,8 @@ pub struct Select {
     state: Rc<Cell<SelectState>>,
 }
 
+super::util::impl_widget_handle!(Select);
+
 /// 选择器状态：选中项、展开的浮层、悬停项。
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct SelectState {

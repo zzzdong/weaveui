@@ -50,11 +50,14 @@ pub(crate) struct VirtualParts {
 /// 虚拟列表值句柄。
 #[derive(Debug, Clone)]
 pub struct VirtualList {
+    id: crate::dom::WidgetId,
     /// 根节点（`ScrollView`）。
     pub root: Element,
     parts: VirtualParts,
     state: Rc<RefCell<VirtualState>>,
 }
+
+super::util::impl_widget_handle!(VirtualList);
 
 pub(crate) struct VirtualListWidget {
     parts: VirtualParts,
@@ -90,7 +93,12 @@ impl VirtualList {
             rows,
         };
         Self::rebind(cx, &parts, &state, 0);
-        Self { root, parts, state }
+        Self {
+            id: handle.id,
+            root,
+            parts,
+            state,
+        }
     }
 
     /// 总行数。

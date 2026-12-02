@@ -16,11 +16,14 @@ use crate::widget::theme::{BgToken, BorderToken, FontToken, PaddingLr, Shade, Si
 /// 单选项组值句柄。
 #[derive(Debug, Clone)]
 pub struct RadioGroup {
+    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
     rows: Vec<(Element, Element)>,
     state: Rc<Cell<RadioState>>,
 }
+
+super::util::impl_widget_handle!(RadioGroup);
 
 /// 单选状态：选中下标 + 悬停行。
 #[derive(Debug, Default, Clone, Copy)]
@@ -51,6 +54,7 @@ impl RadioGroup {
         Self::render(cx, &rows, initial);
         Self::write_dots(cx, &rows, initial.selected);
         Self {
+            id: handle.id,
             root: handle.root,
             rows,
             state,

@@ -11,11 +11,14 @@ use crate::widget::theme::{ControlHeight, ControlTone, FontToken, PaddingLr, Rad
 /// 浅底标签值句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Tag {
+    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
     /// 文本子节点（外部探针用）。
     pub label: Element,
 }
+
+super::util::impl_widget_handle!(Tag);
 
 pub(crate) struct TagWidget {
     root: Element,
@@ -30,6 +33,7 @@ impl Tag {
         let label = first_text(cx, handle.root);
         cx.set_text(label, text);
         Self {
+            id: handle.id,
             root: handle.root,
             label,
         }

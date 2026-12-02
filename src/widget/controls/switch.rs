@@ -10,10 +10,13 @@ use crate::widget::theme::{BgToken, ControlHeight, Shade, SizeToken, TextToken};
 /// 开关值句柄：打开状态直接写在节点上。
 #[derive(Debug, Clone, Copy)]
 pub struct Switch {
+    id: crate::dom::WidgetId,
     /// 根节点（点击目标）。
     pub root: Element,
     thumb: Element,
 }
+
+super::util::impl_widget_handle!(Switch);
 
 pub(crate) struct SwitchWidget {
     root: Element,
@@ -31,6 +34,7 @@ impl Switch {
         };
         SwitchWidget::write_on(cx, handle.root, thumb, on, false);
         Self {
+            id: handle.id,
             root: handle.root,
             thumb,
         }

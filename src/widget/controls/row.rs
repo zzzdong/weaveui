@@ -8,9 +8,12 @@ use crate::widget::ctx::Ctx;
 /// 横向容器句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Row {
+    id: crate::dom::WidgetId,
     /// 根节点。
     pub root: Element,
 }
+
+super::util::impl_widget_handle!(Row);
 
 impl Row {
     /// 在父节点下建一个横向容器。
@@ -19,8 +22,9 @@ impl Row {
         layout.direction = crate::dom::FlexDirection::Row;
         layout.padding = Edges::all(padding);
         layout.align_items = AlignItems::Center;
-        let root = ContainerWidget::new(layout, VisualStyle::default()).mount(cx, parent);
-        Self { root }
+        let handle = ContainerWidget::new(layout, VisualStyle::default()).mount(cx, parent);
+        let root = handle.root;
+        Self { id: handle.id, root }
     }
 
     /// 链式加入一个子控件。

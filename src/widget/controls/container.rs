@@ -50,8 +50,8 @@ impl ContainerWidget {
         self
     }
 
-    pub(crate) fn mount(self, cx: &mut Ctx<'_>, parent: Element) -> Element {
-        cx.mount_control(parent, self).root
+    pub(crate) fn mount(self, cx: &mut Ctx<'_>, parent: Element) -> crate::widget::WidgetHandle {
+        cx.mount_control(parent, self)
     }
 }
 
