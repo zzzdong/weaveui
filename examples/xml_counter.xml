@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 与 counter.rs 同款界面：一个绑定文本的 Text、一个触发动作的 Button。 -->
-<Column id="root" fill="viewport" padding="24" gap="12" align="start">
-  <Text id="count" text="{count}"/>
-  <Button id="inc" label="+1" on-click="Increment"/>
+<!-- 与 counter.rs 同款界面：居中显示的数字，加 / 减 / 重置三个按钮。 -->
+<Column id="root" fill="viewport" align="center" justify="center" gap="16">
+  <Text id="count" font="@font-title-large" text="{count}"/>
+  <Row gap="8" align="center">
+    <Button id="dec" label="−1" on-click="Decrement"/>
+    <Button id="reset" label="Reset" on-click="Reset"/>
+    <Button id="inc" label="+1" on-click="Increment"/>
+  </Row>
 </Column>
