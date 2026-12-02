@@ -1,75 +1,81 @@
 //! `badge` 控件：数字 / 圆点徽标。
 
-use std::any::Any;
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use super::util::font_spec;
-use crate::dom::{AlignItems, Element, JustifyContent, LayoutStyle, Length, NodeData, VisualStyle, WidgetId};
+use crate::dom::{AlignItems, Element, FlexDirection, JustifyContent, LayoutStyle, Length, NodeData};
 use crate::geom::Corners;
-use crate::widget::ctx::{Ctx, StyleMsg, Widget};
+use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{ControlTone, FontToken, RadiusToken};
 
 /// 徽标值句柄。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Badge {
-    id: WidgetId,
     /// 根节点。
     pub root: Element,
-}
-
-enum BadgeMsg {
-    Count(Option<u32>),
+    label: Element,
+    state: Rc<Cell<Option<u32>>>,
 }
 
 pub(crate) struct BadgeWidget {
     root: Element,
     label: Element,
-    text: Arc<str>,
-    dot: bool,
+    state: Rc<Cell<Option<u32>>>,
 }
 
 impl Badge {
     /// 在父节点下建一个徽标；`None` 表示红点。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, count: Option<u32>) -> Self {
-        let handle = cx.mount_control(parent, BadgeWidget::new(count));
+        let state = Rc::new(Cell::new(count));
+        let handle = cx.mount_control(parent, BadgeWidget::new(Rc::clone(&state)));
+        let label = cx
+            .node(handle.root)
+            .and_then(|node| node.child_nodes().first().copied())
+            .expect("徽标必须有文本节点");
+        cx.set_text(label, count.map_or_else(String::new, |value| value.to_string()));
         Self {
-            id: handle.id,
             root: handle.root,
+            label,
+            state,
         }
     }
 
     /// 改写计数；`None` 切回红点。
     pub fn set_count(&self, cx: &mut Ctx<'_>, count: Option<u32>) {
-        cx.tell(self.id, BadgeMsg::Count(count));
+        self.state.set(count);
+        cx.set_text(self.label, count.map_or_else(String::new, |value| value.to_string()));
+        BadgeWidget::render(cx, self.root, count);
     }
 }
 
 impl BadgeWidget {
-    fn new(count: Option<u32>) -> Self {
+    fn new(state: Rc<Cell<Option<u32>>>) -> Self {
         Self {
             root: Element::default(),
             label: Element::default(),
-            text: count.map_or_else(|| "".into(), |value| value.to_string().into()),
-            dot: count.is_none(),
+            state,
         }
     }
 
-    fn apply(&self, cx: &mut Ctx<'_>) {
+    fn render(cx: &mut Ctx<'_>, root: Element, state: Option<u32>) {
         let theme = cx.theme_shared();
         let colors = theme.tone(ControlTone::Danger);
-        let size = if self.dot { 6.0 } else { 18.0 };
-        let mut layout = LayoutStyle::default();
-        let mut visual = VisualStyle::default();
-        layout.direction = crate::dom::FlexDirection::Row;
-        layout.align_items = AlignItems::Center;
-        layout.justify_content = JustifyContent::Center;
-        layout.width = Length::px(size);
-        layout.height = Length::px(size);
-        visual.background = colors.fill;
-        visual.color = colors.on_fill;
-        visual.corner_radius = Corners::all(theme.radius(RadiusToken::Round));
-        cx.set_layout(self.root, layout);
-        cx.set_visual(self.root, visual);
+        let size = if state.is_some() { 18.0 } else { 6.0 };
+        let radius = theme.radius(RadiusToken::Round);
+        cx.edit_layout(root, |layout| {
+            layout.direction = FlexDirection::Row;
+            layout.align_items = AlignItems::Center;
+            layout.justify_content = JustifyContent::Center;
+            layout.width = Length::px(size);
+            layout.height = Length::px(size);
+        });
+        cx.edit_visual(root, |visual| {
+            visual.background = colors.fill;
+            visual.color = colors.on_fill;
+            visual.corner_radius = Corners::all(radius);
+        });
     }
 }
 
@@ -80,33 +86,18 @@ impl Widget for BadgeWidget {
         let label = cx.create_child(
             root,
             NodeData::Text {
-                content: Arc::clone(&self.text),
+                content: Arc::from(""),
                 font: font_spec(theme.font(FontToken::BodySmall)),
             },
         );
+        cx.set_layout(label, LayoutStyle::default());
         self.root = root;
         self.label = label;
-        self.apply(cx);
+        Self::render(cx, root, self.state.get());
         root
     }
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
-        self.apply(cx);
-    }
-
-    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
-        if let Some(style) = msg.downcast_ref::<StyleMsg>() {
-            cx.set_layout(self.root, style.layout);
-            cx.set_visual(self.root, style.visual.clone());
-            return true;
-        }
-        let Some(BadgeMsg::Count(count)) = msg.downcast_ref::<BadgeMsg>() else {
-            return false;
-        };
-        self.dot = count.is_none();
-        self.text = count.map_or_else(|| "".into(), |value| value.to_string().into());
-        cx.set_text(self.label, Arc::clone(&self.text));
-        self.apply(cx);
-        true
+        Self::render(cx, self.root, self.state.get());
     }
 }

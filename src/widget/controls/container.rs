@@ -1,12 +1,12 @@
-//! 容器控件的共享实现：布局 / 视觉状态在实例里，链式 setter 走增量消息。
+//! 容器控件的共享实现：构造期写一次布局 / 视觉，链式 setter 直接读写节点。
+//!
+//! 容器没有自己的持久状态：布局与视觉都在 DOM 上，setter 用
+//! [`patch_existing`] 做读-改-写；实例只在主题切换时重算背景 token。
 
-use std::any::Any;
-
-use crate::dom::{
-    AlignItems, Element, GridTracks, JustifyContent, LayoutStyle, Length, NodeData, VisualStyle, WidgetId,
-};
+use crate::dom::{AlignItems, Element, GridTracks, JustifyContent, LayoutStyle, Length, NodeData, VisualStyle};
 use crate::geom::{Color, Edges, Size};
-use crate::widget::ctx::{Ctx, StyleMsg, Widget};
+use crate::widget::ctx::{Ctx, Widget};
+use crate::widget::theme::BgToken;
 
 /// 一次容器属性增量。
 #[derive(Debug, Default, Clone)]
@@ -26,14 +26,12 @@ pub(crate) struct ContainerDelta {
     pub(crate) grid_columns: Option<GridTracks>,
 }
 
-pub(crate) enum ContainerMsg {
-    Apply(ContainerDelta),
-}
-
 pub(crate) struct ContainerWidget {
     pub(crate) root: Element,
-    pub(crate) layout: LayoutStyle,
-    pub(crate) visual: VisualStyle,
+    layout: LayoutStyle,
+    visual: VisualStyle,
+    /// 背景取自主题 token：主题切换时按 token 重算。
+    theme_bg: Option<BgToken>,
 }
 
 impl ContainerWidget {
@@ -42,60 +40,18 @@ impl ContainerWidget {
             root: Element::default(),
             layout,
             visual,
+            theme_bg: None,
         }
     }
 
-    pub(crate) fn mount(self, cx: &mut Ctx<'_>, parent: Element) -> (WidgetId, Element) {
-        let handle = cx.mount_control(parent, self);
-        (handle.id, handle.root)
+    /// 背景跟随主题 token（`Column` / `Grid` 用）。
+    pub(crate) fn theme_bg(mut self, token: BgToken) -> Self {
+        self.theme_bg = Some(token);
+        self
     }
 
-    fn apply(&self, cx: &mut Ctx<'_>) {
-        cx.set_layout(self.root, self.layout);
-        cx.set_visual(self.root, self.visual.clone());
-    }
-
-    fn patch(&mut self, delta: ContainerDelta) {
-        if let Some(gap) = delta.gap {
-            self.layout.gap = gap;
-        }
-        if let Some(padding) = delta.padding {
-            self.layout.padding = padding;
-        }
-        if let Some(width) = delta.width {
-            self.layout.width = width;
-        }
-        if let Some(height) = delta.height {
-            self.layout.height = height;
-        }
-        if let Some(align) = delta.align_items {
-            self.layout.align_items = align;
-        }
-        if let Some(justify) = delta.justify_content {
-            self.layout.justify_content = justify;
-        }
-        if let Some(grow) = delta.flex_grow {
-            self.layout.flex_grow = grow;
-        }
-        if let Some(border) = delta.border {
-            self.layout.border = border;
-        }
-        if let Some(color) = delta.border_color {
-            self.visual.border_color = color;
-        }
-        if let Some(color) = delta.color {
-            self.visual.color = color;
-        }
-        if let Some(cursor) = delta.cursor {
-            self.visual.cursor = cursor;
-        }
-        if let Some(background) = delta.background {
-            self.visual.background = background;
-        }
-        if let Some(columns) = delta.grid_columns {
-            self.layout.display = crate::dom::Display::Grid;
-            self.layout.grid_columns = columns;
-        }
+    pub(crate) fn mount(self, cx: &mut Ctx<'_>, parent: Element) -> Element {
+        cx.mount_control(parent, self).root
     }
 }
 
@@ -103,30 +59,23 @@ impl Widget for ContainerWidget {
     fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
         let root = cx.create(NodeData::Div);
         self.root = root;
-        self.apply(cx);
+        cx.set_layout(root, self.layout);
+        cx.set_visual(root, self.visual.clone());
         root
     }
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
-        self.apply(cx);
-    }
-
-    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
-        if let Some(style) = msg.downcast_ref::<StyleMsg>() {
-            cx.set_layout(self.root, style.layout);
-            cx.set_visual(self.root, style.visual.clone());
-            return true;
-        }
-        let Some(ContainerMsg::Apply(delta)) = msg.downcast_ref::<ContainerMsg>() else {
-            return false;
+        let Some(token) = self.theme_bg else {
+            return;
         };
-        self.patch(delta.clone());
-        self.apply(cx);
-        true
+        let background = cx.theme().bg(token);
+        cx.edit_visual(self.root, |visual| visual.background = background);
     }
 }
 
 /// 把增量应用到“未实例化”的既有节点（`Grid::configure` 工具路径）。
+///
+/// 用户面可见的容器 setter 也走这里：读当前样式 → 打补丁 → 写回，只动 delta 指定的字段。
 pub(crate) fn patch_existing(cx: &mut Ctx<'_>, root: Element, delta: &ContainerDelta) {
     let mut layout = cx
         .node(root)

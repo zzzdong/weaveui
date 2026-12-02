@@ -1,14 +1,13 @@
 //! `space` 控件：可配置方向的间隔容器。
 
-use super::container::{ContainerDelta, ContainerMsg, ContainerWidget};
-use crate::dom::{AlignItems, Element, FlexDirection, JustifyContent, LayoutStyle, VisualStyle, WidgetId};
+use super::container::{ContainerDelta, ContainerWidget, patch_existing};
+use crate::dom::{AlignItems, Element, FlexDirection, JustifyContent, LayoutStyle, VisualStyle};
 use crate::geom::Size;
 use crate::widget::ctx::Ctx;
 
 /// 间隔容器句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Space {
-    id: WidgetId,
     /// 根节点。
     pub root: Element,
 }
@@ -19,12 +18,12 @@ impl Space {
         let mut layout = LayoutStyle::default();
         layout.direction = direction;
         layout.gap = Size::new(gap, gap);
-        let (id, root) = ContainerWidget::new(layout, VisualStyle::default()).mount(cx, parent);
-        Self { id, root }
+        let root = ContainerWidget::new(layout, VisualStyle::default()).mount(cx, parent);
+        Self { root }
     }
 
     fn apply(self, cx: &mut Ctx<'_>, delta: ContainerDelta) -> Self {
-        cx.tell(self.id, ContainerMsg::Apply(delta));
+        patch_existing(cx, self.root, &delta);
         self
     }
 

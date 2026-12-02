@@ -1,14 +1,13 @@
 //! `center` 容器。
 
-use super::container::{ContainerDelta, ContainerMsg, ContainerWidget};
-use crate::dom::{AlignItems, Element, JustifyContent, LayoutStyle, Length, VisualStyle, WidgetId};
+use super::container::{ContainerDelta, ContainerWidget, patch_existing};
+use crate::dom::{AlignItems, Element, JustifyContent, LayoutStyle, Length, VisualStyle};
 use crate::geom::{Color, Edges, Size};
 use crate::widget::ctx::Ctx;
 
 /// 居中容器句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Center {
-    id: WidgetId,
     /// 根节点。
     pub root: Element,
 }
@@ -20,12 +19,12 @@ impl Center {
         layout.direction = crate::dom::FlexDirection::Column;
         layout.align_items = AlignItems::Center;
         layout.justify_content = JustifyContent::Center;
-        let (id, root) = ContainerWidget::new(layout, VisualStyle::default()).mount(cx, parent);
-        Self { id, root }
+        let root = ContainerWidget::new(layout, VisualStyle::default()).mount(cx, parent);
+        Self { root }
     }
 
     fn apply(self, cx: &mut Ctx<'_>, delta: ContainerDelta) -> Self {
-        cx.tell(self.id, ContainerMsg::Apply(delta));
+        patch_existing(cx, self.root, &delta);
         self
     }
 

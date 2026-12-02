@@ -1,9 +1,7 @@
 //! `grid` 容器：简易 Grid 的 retained 控件封装。
 
-use super::container::{ContainerDelta, ContainerMsg, ContainerWidget, patch_existing};
-use crate::dom::{
-    AlignItems, Element, GridTrackSize, GridTracks, JustifyContent, LayoutStyle, Length, VisualStyle, WidgetId,
-};
+use super::container::{ContainerDelta, ContainerWidget, patch_existing};
+use crate::dom::{AlignItems, Element, GridTrackSize, GridTracks, JustifyContent, LayoutStyle, Length, VisualStyle};
 use crate::geom::{Color, Edges, Size};
 use crate::widget::ctx::Ctx;
 use crate::widget::theme::BgToken;
@@ -11,7 +9,6 @@ use crate::widget::theme::BgToken;
 /// Grid 容器句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Grid {
-    id: Option<WidgetId>,
     /// 根节点。
     pub root: Element,
 }
@@ -24,8 +21,10 @@ impl Grid {
         layout.grid_columns = GridTracks::new(columns);
         let mut visual = VisualStyle::default();
         visual.background = cx.theme().bg(BgToken::Container);
-        let (id, root) = ContainerWidget::new(layout, visual).mount(cx, parent);
-        Self { id: Some(id), root }
+        let root = ContainerWidget::new(layout, visual)
+            .theme_bg(BgToken::Container)
+            .mount(cx, parent);
+        Self { root }
     }
 
     /// 把已有节点配置成 Grid 容器（工具路径，不进入 `WidgetTree`）。
@@ -38,7 +37,7 @@ impl Grid {
                 ..ContainerDelta::default()
             },
         );
-        Self { id: None, root }
+        Self { root }
     }
 
     /// 链式加入一个子控件。
@@ -54,11 +53,7 @@ impl Grid {
     }
 
     fn apply(self, cx: &mut Ctx<'_>, delta: ContainerDelta) -> Self {
-        if let Some(id) = self.id {
-            cx.tell(id, ContainerMsg::Apply(delta));
-        } else {
-            patch_existing(cx, self.root, &delta);
-        }
+        patch_existing(cx, self.root, &delta);
         self
     }
 

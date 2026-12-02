@@ -1,86 +1,73 @@
 //! `empty` 控件：空状态插画与说明。
 
-use std::any::Any;
 use std::sync::Arc;
 
 use super::util::font_spec;
-use crate::dom::{
-    AlignItems, Element, FlexDirection, Icon, LayoutStyle, NodeData, PointerEvents, VisualStyle, WidgetId,
-};
+use crate::dom::{AlignItems, Element, FlexDirection, Icon, LayoutStyle, NodeData, PointerEvents};
 use crate::geom::{Edges, Size};
-use crate::widget::ctx::{Ctx, StyleMsg, Widget};
+use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{FontToken, TextToken};
 
 /// 空状态句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Empty {
-    id: WidgetId,
     /// 根节点。
     pub root: Element,
     /// 说明节点。
     pub text: Element,
 }
 
-enum EmptyMsg {
-    Text(Arc<str>),
-}
-
 pub(crate) struct EmptyWidget {
     root: Element,
     icon: Element,
     text: Element,
-    message: Arc<str>,
 }
 
 impl Empty {
     /// 在父节点下建一个空状态。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, text: &str) -> Self {
-        let handle = cx.mount_control(parent, EmptyWidget::new(Arc::from(text)));
-        let root = handle.root;
-        let children = cx.node(root).expect("空状态根节点存在").child_nodes();
+        let handle = cx.mount_control(parent, EmptyWidget::new());
+        let text_node = {
+            let children = cx.node(handle.root).expect("空状态根节点存在").child_nodes();
+            children[1]
+        };
+        cx.set_text(text_node, text);
         Self {
-            id: handle.id,
-            root,
-            text: children[1],
+            root: handle.root,
+            text: text_node,
         }
     }
 
-    /// 换说明文案。
+    /// 换说明文案：直接写文本节点。
     pub fn set_text(&self, cx: &mut Ctx<'_>, text: &str) {
-        cx.tell(self.id, EmptyMsg::Text(Arc::from(text)));
+        cx.set_text(self.text, text);
     }
 }
 
 impl EmptyWidget {
-    fn new(message: Arc<str>) -> Self {
+    fn new() -> Self {
         Self {
             root: Element::default(),
             icon: Element::default(),
             text: Element::default(),
-            message,
         }
     }
 
-    fn apply(&self, cx: &mut Ctx<'_>) {
+    fn render(&self, cx: &mut Ctx<'_>) {
         let theme = cx.theme_shared();
-        let mut layout = LayoutStyle::default();
-        layout.direction = FlexDirection::Column;
-        layout.align_items = AlignItems::Center;
-        layout.padding = Edges::all(24.0);
-        layout.gap = Size::new(0.0, 8.0);
-        cx.set_layout(self.root, layout);
-        cx.set_visual(self.root, VisualStyle::default());
-
-        let mut icon_visual = VisualStyle::default();
-        icon_visual.color = theme.text(TextToken::Placeholder);
-        icon_visual.pointer_events = PointerEvents::None;
-        cx.set_layout(self.icon, LayoutStyle::default());
-        cx.set_visual(self.icon, icon_visual);
-
-        let mut text_visual = VisualStyle::default();
-        text_visual.color = theme.text(TextToken::Secondary);
-        cx.set_layout(self.text, LayoutStyle::default());
-        cx.set_visual(self.text, text_visual);
+        let icon_color = theme.text(TextToken::Placeholder);
+        let text_color = theme.text(TextToken::Secondary);
+        cx.edit_layout(self.root, |layout| {
+            layout.direction = FlexDirection::Column;
+            layout.align_items = AlignItems::Center;
+            layout.padding = Edges::all(24.0);
+            layout.gap = Size::new(0.0, 8.0);
+        });
+        cx.edit_visual(self.icon, |visual| {
+            visual.color = icon_color;
+            visual.pointer_events = PointerEvents::None;
+        });
+        cx.edit_visual(self.text, |visual| visual.color = text_color);
     }
 }
 
@@ -98,32 +85,20 @@ impl Widget for EmptyWidget {
         let text = cx.create_child(
             root,
             NodeData::Text {
-                content: Arc::clone(&self.message),
+                content: Arc::from(""),
                 font: font_spec(theme.font(FontToken::BodyMedium)),
             },
         );
+        cx.set_layout(icon, LayoutStyle::default());
+        cx.set_layout(text, LayoutStyle::default());
         self.root = root;
         self.icon = icon;
         self.text = text;
-        self.apply(cx);
+        self.render(cx);
         root
     }
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
-        self.apply(cx);
-    }
-
-    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
-        if let Some(style) = msg.downcast_ref::<StyleMsg>() {
-            cx.set_layout(self.root, style.layout);
-            cx.set_visual(self.root, style.visual.clone());
-            return true;
-        }
-        let Some(EmptyMsg::Text(text)) = msg.downcast_ref::<EmptyMsg>() else {
-            return false;
-        };
-        self.message = Arc::clone(text);
-        cx.set_text(self.text, Arc::clone(text));
-        true
+        self.render(cx);
     }
 }

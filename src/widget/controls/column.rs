@@ -1,7 +1,7 @@
 //! `column` 控件。
 
-use super::container::{ContainerDelta, ContainerMsg, ContainerWidget};
-use crate::dom::{AlignItems, Element, JustifyContent, LayoutStyle, Length, VisualStyle, WidgetId};
+use super::container::{ContainerDelta, ContainerWidget, patch_existing};
+use crate::dom::{AlignItems, Element, JustifyContent, LayoutStyle, Length, VisualStyle};
 use crate::geom::{Color, Edges, Size};
 use crate::widget::ctx::Ctx;
 use crate::widget::theme::BgToken;
@@ -9,7 +9,6 @@ use crate::widget::theme::BgToken;
 /// 纵向容器句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Column {
-    id: WidgetId,
     /// 根节点。
     pub root: Element,
 }
@@ -22,8 +21,10 @@ impl Column {
         layout.padding = Edges::all(padding);
         let mut visual = VisualStyle::default();
         visual.background = cx.theme().bg(BgToken::Container);
-        let (id, root) = ContainerWidget::new(layout, visual).mount(cx, parent);
-        Self { id, root }
+        let root = ContainerWidget::new(layout, visual)
+            .theme_bg(BgToken::Container)
+            .mount(cx, parent);
+        Self { root }
     }
 
     /// 链式加入一个子控件。
@@ -39,7 +40,7 @@ impl Column {
     }
 
     fn apply(self, cx: &mut Ctx<'_>, delta: ContainerDelta) -> Self {
-        cx.tell(self.id, ContainerMsg::Apply(delta));
+        patch_existing(cx, self.root, &delta);
         self
     }
 

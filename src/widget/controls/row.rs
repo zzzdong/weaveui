@@ -1,14 +1,13 @@
 //! `row` 控件。
 
-use super::container::{ContainerDelta, ContainerMsg, ContainerWidget};
-use crate::dom::{AlignItems, Element, JustifyContent, LayoutStyle, Length, VisualStyle, WidgetId};
+use super::container::{ContainerDelta, ContainerWidget, patch_existing};
+use crate::dom::{AlignItems, Element, JustifyContent, LayoutStyle, Length, VisualStyle};
 use crate::geom::{Color, Edges, Size};
 use crate::widget::ctx::Ctx;
 
 /// 横向容器句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Row {
-    id: WidgetId,
     /// 根节点。
     pub root: Element,
 }
@@ -20,8 +19,8 @@ impl Row {
         layout.direction = crate::dom::FlexDirection::Row;
         layout.padding = Edges::all(padding);
         layout.align_items = AlignItems::Center;
-        let (id, root) = ContainerWidget::new(layout, VisualStyle::default()).mount(cx, parent);
-        Self { id, root }
+        let root = ContainerWidget::new(layout, VisualStyle::default()).mount(cx, parent);
+        Self { root }
     }
 
     /// 链式加入一个子控件。
@@ -37,7 +36,7 @@ impl Row {
     }
 
     fn apply(self, cx: &mut Ctx<'_>, delta: ContainerDelta) -> Self {
-        cx.tell(self.id, ContainerMsg::Apply(delta));
+        patch_existing(cx, self.root, &delta);
         self
     }
 
