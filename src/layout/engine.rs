@@ -268,17 +268,33 @@ pub fn relayout(store: &mut Dom, ids: &[Element], available: Size, measures: &dy
         write_back(store, &flex, offset, &mut regions);
     }
 
-    for entry in &overlays {
+    for (index, entry) in overlays.iter().enumerate() {
         if !store.contains(entry.root) {
             continue;
         }
         let dirty = ids.iter().any(|id| store.belongs_to(*id, entry.root));
-        if !dirty && target_unchanged(store, entry, available) {
+        let stack_y = top_center_stack_y(store, &overlays, index);
+        if !dirty && target_unchanged(store, entry, available, stack_y) {
             continue;
         }
-        layout_overlay_root(store, entry, available, measures, &mut regions);
+        layout_overlay_root(store, entry, available, measures, &mut regions, stack_y);
     }
     regions
+}
+
+/// 同屏多条顶部居中消息按声明顺序纵向堆叠：偏移取前面各条的实际高度 + 间隙。
+const TOP_CENTER_GAP: f64 = 8.0;
+
+fn top_center_stack_y(store: &Dom, overlays: &[OverlayEntry], index: usize) -> f64 {
+    if !matches!(overlays[index].spec.placement, Placement::TopCenter { .. }) {
+        return 0.0;
+    }
+    overlays[..index]
+        .iter()
+        .filter(|previous| matches!(previous.spec.placement, Placement::TopCenter { .. }))
+        .filter_map(|previous| store.get(previous.root))
+        .map(|node| node.layout.size.height + TOP_CENTER_GAP)
+        .sum()
 }
 
 /// 锚点在主树里的当前包围盒（布局已写回，滚动后的坐标也包含在内）。
@@ -289,13 +305,13 @@ fn anchor_rect(store: &Dom, spec: &OverlaySpec) -> Option<Rect> {
     }
 }
 
-fn target_unchanged(store: &Dom, entry: &OverlayEntry, available: Size) -> bool {
+fn target_unchanged(store: &Dom, entry: &OverlayEntry, available: Size, stack_y: f64) -> bool {
     let Some(node) = store.get(entry.root) else {
         return false;
     };
     let target = entry
         .spec
-        .origin(available, node.layout.size, anchor_rect(store, &entry.spec));
+        .origin(available, node.layout.size, anchor_rect(store, &entry.spec), stack_y);
     nearly_equal(target, node.layout.origin)
 }
 
@@ -311,6 +327,7 @@ fn layout_overlay_root(
     available: Size,
     measures: &dyn MeasureProvider,
     out: &mut Vec<Rect>,
+    stack_y: f64,
 ) {
     let (width, height) = if entry.spec.fit_content {
         // Auto 求解：文本按内容测量、容器取 Children 内容尺寸；不能用视口宽，
@@ -327,7 +344,9 @@ fn layout_overlay_root(
     let mut flex = build_node(store, entry.root);
     flex.layout(width, height, Direction::Ltr, measures);
     let size = Size::new(flex.get_width(), flex.get_height());
-    let target = entry.spec.origin(available, size, anchor_rect(store, &entry.spec));
+    let target = entry
+        .spec
+        .origin(available, size, anchor_rect(store, &entry.spec), stack_y);
     let offset = Point::new(target.x - flex.get_left(), target.y - flex.get_top());
     write_back(store, &flex, offset, out);
 }

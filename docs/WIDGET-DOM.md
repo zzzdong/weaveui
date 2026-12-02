@@ -526,7 +526,8 @@ DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
 - 主题：TDesign token 表（浅色 / 深色 / 任意覆盖）、三档阴影、全量图标。
 - 输入：选区 / IME / 撤销 / 剪贴板 / 按词移动；拖放；右键与辅助键。
 - 浮层：居中 / 顶居中 / 锚定 / 指定坐标四种放置，遮罩是命中屏障，
-  `OverlayDismiss` 回投给声明者。
+  `OverlayDismiss` 回投给声明者；同屏多个顶居中浮层按声明顺序纵向堆叠
+  （间距 = 前一条实际高度 + 8px），关闭后后面的自动上移。
 - 渲染：vello_cpu 区域光栅化；`Renderer` trait 预留 GPU 后端。
 - 宿主：winit + softbuffer（多窗口）、离屏 `NoHost`；`--no-default-features` 可用。
 - XML 视图与 ViewModel（`markup`）：物化一次，之后仍由组件直写。

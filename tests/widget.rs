@@ -761,6 +761,80 @@ impl Component for Toaster {
     }
 }
 
+#[derive(Default)]
+struct MultiToaster {
+    button: Element,
+    messages: Vec<Message>,
+}
+
+impl Component for MultiToaster {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        let layout = LayoutStyle {
+            padding: weaveui::geom::Edges::all(10.0),
+            width: Length::px(160.0),
+            ..LayoutStyle::default()
+        };
+        cx.set_layout(root, layout);
+        cx.set_visual(root, VisualStyle::default());
+        self.button = Button::build(cx, root, "再来一条").root;
+        root
+    }
+
+    fn command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> bool {
+        if let RawCommand::Click { key: Some(key), .. } = command
+            && *key == self.button
+        {
+            self.messages.push(Message::show(cx, "操作提示", 5.0));
+            return true;
+        }
+        false
+    }
+
+    fn on_child_action(
+        &mut self,
+        _from: weaveui::dom::WidgetId,
+        action: &mut dyn std::any::Any,
+        cx: &mut Ctx<'_>,
+    ) -> bool {
+        if action.downcast_ref::<MessageAction>().is_none() {
+            return false;
+        }
+        while let Some(message) = self.messages.pop() {
+            cx.unmount(message.handle(cx));
+        }
+        true
+    }
+}
+
+#[test]
+fn multiple_messages_stack_vertically() {
+    let mut runtime = Runtime::new(400, 240);
+    let id = runtime.mount(MultiToaster::default()).id;
+    let mut host = NoHost::default();
+    runtime.run_frame(&mut host, 0.016);
+
+    let button = runtime.component_mut::<MultiToaster>(id).unwrap().button;
+    let center = runtime.store().get(button).unwrap().layout().bounds().center();
+    for _ in 0..2 {
+        runtime.pointer_down(center.x, center.y);
+        runtime.pointer_up(center.x, center.y);
+        runtime.run_frame(&mut host, 0.016);
+    }
+
+    let overlays = runtime.store().overlays().to_vec();
+    assert_eq!(overlays.len(), 2, "两条消息各自成层");
+    let first = *runtime.store().get(overlays[0].root).unwrap().layout();
+    let second = *runtime.store().get(overlays[1].root).unwrap().layout();
+    assert!(second.origin.y > first.origin.y, "后发的消息排在第一条下方");
+    let delta = second.origin.y - first.origin.y;
+    assert!(
+        (delta - (first.size.height + 8.0)).abs() < 0.5,
+        "间距取前一条的实际高度 + 8px，实测 {delta}"
+    );
+    assert_eq!(first.origin.x, second.origin.x, "仍保持水平居中");
+}
+
 #[test]
 fn message_auto_closes_on_its_timer() {
     let mut runtime = Runtime::new(300, 200);
