@@ -38,27 +38,8 @@ impl std::fmt::Debug for PendingAction {
     }
 }
 
-/// 一条待应用的控制消息。
-pub struct PendingTell {
-    /// 发出方实例。
-    pub from: WidgetId,
-    /// 目标实例，必须是发出方的直接逻辑子。
-    pub target: WidgetId,
-    /// 类型擦除后的消息体；由目标控件的 `apply_msg` 解释。
-    pub msg: Box<dyn Any>,
-}
-
-impl std::fmt::Debug for PendingTell {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PendingTell")
-            .field("from", &self.from)
-            .field("target", &self.target)
-            .finish_non_exhaustive()
-    }
-}
-
-/// 单轮 flush 允许应用的控制消息轮数，防止 `tell` 自激。
-const MAX_TELL_ROUNDS: usize = 8;
+/// 单轮 flush 允许应用的向上动作轮数，防止 `on_child_action` 自激。
+const MAX_ACTION_ROUNDS: usize = 8;
 
 /// 一条待入表的子 Widget 挂载请求。
 pub struct PendingMount {
@@ -199,15 +180,13 @@ impl WidgetTree {
         mounts: Vec<PendingMount>,
         unmounts: Vec<PendingUnmount>,
         removed: Vec<WidgetId>,
-        tells: Vec<PendingTell>,
         actions: Vec<PendingAction>,
     ) {
         let mut mounts = mounts;
         let mut unmounts = unmounts;
         let mut removed = removed;
-        let mut tells = tells;
         let mut actions = actions;
-        for _ in 0..MAX_TELL_ROUNDS {
+        for _ in 0..MAX_ACTION_ROUNDS {
             for owner in std::mem::take(&mut removed) {
                 self.remove_instance(owner);
             }
@@ -232,98 +211,14 @@ impl WidgetTree {
                     parent.children.push(mount.id);
                 }
             }
-            if tells.is_empty() && actions.is_empty() {
+            if actions.is_empty() {
                 return;
             }
-            for tell in std::mem::take(&mut tells) {
-                self.apply_tell(
-                    dom,
-                    tell,
-                    &mut mounts,
-                    &mut unmounts,
-                    &mut removed,
-                    &mut tells,
-                    &mut actions,
-                );
-            }
             for action in std::mem::take(&mut actions) {
-                self.apply_action(
-                    dom,
-                    action,
-                    &mut mounts,
-                    &mut unmounts,
-                    &mut removed,
-                    &mut tells,
-                    &mut actions,
-                );
+                self.apply_action(dom, action, &mut mounts, &mut unmounts, &mut removed, &mut actions);
             }
         }
-        debug_assert!(
-            tells.is_empty() && actions.is_empty(),
-            "控制消息或向上动作轮数超过上限，可能存在自激"
-        );
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn apply_tell(
-        &mut self,
-        dom: &mut Dom,
-        mut tell: PendingTell,
-        mounts: &mut Vec<PendingMount>,
-        unmounts: &mut Vec<PendingUnmount>,
-        removed: &mut Vec<WidgetId>,
-        tells: &mut Vec<PendingTell>,
-        actions: &mut Vec<PendingAction>,
-    ) {
-        if !self.widgets.contains(tell.target) {
-            return;
-        }
-        let parent = self.parent_of(tell.target);
-        debug_assert_eq!(parent, Some(tell.from), "控制消息只能发给直接逻辑子实例");
-        if parent != Some(tell.from) {
-            return;
-        }
-        let theme = Rc::clone(&self.theme);
-        let reserver = self.widgets.reserver();
-        let scope = self.subtree_ids(tell.target);
-        let Some(slot) = self.widgets.get_mut(tell.target) else {
-            return;
-        };
-        let mut posted = Vec::new();
-        let mut timers = Vec::new();
-        let mut new_mounts = Vec::new();
-        let mut new_unmounts = Vec::new();
-        let mut new_removed = Vec::new();
-        let mut new_tells = Vec::new();
-        let mut new_actions = Vec::new();
-        let applied = {
-            let mut cx = Ctx::new(
-                dom,
-                tell.target,
-                parent,
-                scope,
-                theme,
-                EffectSink {
-                    posted: &mut posted,
-                    timers: &mut timers,
-                    tells: &mut new_tells,
-                    actions: &mut new_actions,
-                },
-                MountSink {
-                    mounts: &mut new_mounts,
-                    unmounts: &mut new_unmounts,
-                    removed: &mut new_removed,
-                    reserver,
-                },
-            );
-            slot.widget.apply_msg(&mut *tell.msg, &mut cx)
-        };
-        debug_assert!(applied, "控制消息类型与目标控件不匹配");
-        mounts.extend(new_mounts);
-        unmounts.extend(new_unmounts);
-        removed.extend(new_removed);
-        tells.extend(new_tells);
-        actions.extend(new_actions);
+        debug_assert!(actions.is_empty(), "向上动作轮数超过上限，可能存在自激");
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -334,7 +229,6 @@ impl WidgetTree {
         mounts: &mut Vec<PendingMount>,
         unmounts: &mut Vec<PendingUnmount>,
         removed: &mut Vec<WidgetId>,
-        tells: &mut Vec<PendingTell>,
         actions: &mut Vec<PendingAction>,
     ) {
         let Some(parent) = self.parent_of(action.from) else {
@@ -352,7 +246,6 @@ impl WidgetTree {
         let mut new_mounts = Vec::new();
         let mut new_unmounts = Vec::new();
         let mut new_removed = Vec::new();
-        let mut new_tells = Vec::new();
         let mut new_actions = Vec::new();
         let mut cx = Ctx::new(
             dom,
@@ -363,7 +256,6 @@ impl WidgetTree {
             EffectSink {
                 posted: &mut posted,
                 timers: &mut timers,
-                tells: &mut new_tells,
                 actions: &mut new_actions,
             },
             MountSink {
@@ -377,7 +269,6 @@ impl WidgetTree {
         mounts.extend(new_mounts);
         unmounts.extend(new_unmounts);
         removed.extend(new_removed);
-        tells.extend(new_tells);
         actions.extend(new_actions);
     }
 
@@ -395,7 +286,6 @@ impl WidgetTree {
         let mut mounts = Vec::new();
         let mut unmounts = Vec::new();
         let mut removed = Vec::new();
-        let mut tells = Vec::new();
         let mut actions = Vec::new();
         for id in order {
             self.sync_one(
@@ -406,12 +296,10 @@ impl WidgetTree {
                 &mut mounts,
                 &mut unmounts,
                 &mut removed,
-                &mut tells,
                 &mut actions,
             );
         }
-        // 两阶段：所有控件先写基线，再统一应用宿主 / XML 的属性消息。
-        self.flush(dom, mounts, unmounts, removed, tells, actions);
+        self.flush(dom, mounts, unmounts, removed, actions);
         out
     }
 
@@ -425,7 +313,6 @@ impl WidgetTree {
         all_mounts: &mut Vec<PendingMount>,
         all_unmounts: &mut Vec<PendingUnmount>,
         all_removed: &mut Vec<WidgetId>,
-        all_tells: &mut Vec<PendingTell>,
         all_actions: &mut Vec<PendingAction>,
     ) {
         let reserver = self.widgets.reserver();
@@ -439,7 +326,6 @@ impl WidgetTree {
         let mut mounts = Vec::new();
         let mut unmounts = Vec::new();
         let mut removed = Vec::new();
-        let mut tells = Vec::new();
         let mut actions = Vec::new();
         {
             let mut cx = Ctx::new(
@@ -451,7 +337,6 @@ impl WidgetTree {
                 EffectSink {
                     posted: &mut posted,
                     timers: &mut timers,
-                    tells: &mut tells,
                     actions: &mut actions,
                 },
                 MountSink {
@@ -466,7 +351,6 @@ impl WidgetTree {
         all_mounts.extend(mounts);
         all_unmounts.extend(unmounts);
         all_removed.extend(removed);
-        all_tells.extend(tells);
         all_actions.extend(actions);
         if !posted.is_empty() || !timers.is_empty() {
             out.push((
@@ -574,7 +458,6 @@ impl WidgetTree {
         let mut mounts = Vec::new();
         let mut unmounts = Vec::new();
         let mut removed = Vec::new();
-        let mut tells = Vec::new();
         let mut actions = Vec::new();
         let consumed = {
             let mut cx = Ctx::new(
@@ -586,7 +469,6 @@ impl WidgetTree {
                 EffectSink {
                     posted: &mut posted,
                     timers: &mut timers,
-                    tells: &mut tells,
                     actions: &mut actions,
                 },
                 MountSink {
@@ -598,7 +480,7 @@ impl WidgetTree {
             );
             slot.widget.on_command(command, &mut cx)
         };
-        self.flush(dom, mounts, unmounts, removed, tells, actions);
+        self.flush(dom, mounts, unmounts, removed, actions);
         Some(CommandOutcome {
             consumed,
             commands: posted,
@@ -620,7 +502,6 @@ impl WidgetTree {
         let mut mounts = Vec::new();
         let mut unmounts = Vec::new();
         let mut removed = Vec::new();
-        let mut tells = Vec::new();
         let mut actions = Vec::new();
         let flow = {
             let mut cx = Ctx::new(
@@ -632,7 +513,6 @@ impl WidgetTree {
                 EffectSink {
                     posted: &mut posted,
                     timers: &mut timers,
-                    tells: &mut tells,
                     actions: &mut actions,
                 },
                 MountSink {
@@ -644,7 +524,7 @@ impl WidgetTree {
             );
             slot.widget.on_event(event, &mut cx)
         };
-        self.flush(dom, mounts, unmounts, removed, tells, actions);
+        self.flush(dom, mounts, unmounts, removed, actions);
         Some(CommandOutcome {
             consumed: flow == EventFlow::Handled,
             commands: posted,
@@ -671,7 +551,6 @@ impl WidgetTree {
             let mut mounts = Vec::new();
             let mut unmounts = Vec::new();
             let mut removed = Vec::new();
-            let mut tells = Vec::new();
             let mut actions = Vec::new();
             {
                 let mut cx = Ctx::new(
@@ -683,7 +562,6 @@ impl WidgetTree {
                     EffectSink {
                         posted: &mut posted,
                         timers: &mut timers,
-                        tells: &mut tells,
                         actions: &mut actions,
                     },
                     MountSink {
@@ -695,7 +573,7 @@ impl WidgetTree {
                 );
                 slot.widget.tick(dt, &mut cx);
             }
-            self.flush(dom, mounts, unmounts, removed, tells, actions);
+            self.flush(dom, mounts, unmounts, removed, actions);
             if !posted.is_empty() || !timers.is_empty() {
                 out.push((
                     id,

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use super::menu_item::{MenuItem, MenuItemAction};
 use crate::dom::{AlignItems, Element, FlexDirection, LayoutStyle, Length, NodeData, Style, VisualStyle, WidgetId};
 use crate::geom::{Corners, Edges, Size};
-use crate::widget::ctx::{Ctx, StyleMsg, Widget};
+use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, BorderToken, ControlHeight, PaddingLr, RadiusToken, SizeToken, TextToken};
 
 /// 菜单栏向宿主报告的动作。
@@ -152,14 +152,5 @@ impl Widget for MenuBarWidget {
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
         let _ = cx;
-    }
-
-    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
-        let Some(style) = msg.downcast_ref::<StyleMsg>() else {
-            return false;
-        };
-        cx.set_layout(self.root, style.layout);
-        cx.set_visual(self.root, style.visual.clone());
-        true
     }
 }

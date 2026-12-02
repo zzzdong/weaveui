@@ -18,13 +18,12 @@ use crate::dom::{
 use super::arena::Reserver;
 use super::component::{Component, ComponentAdapter};
 use super::theme::UiTheme;
-use super::tree::{PendingAction, PendingMount, PendingTell, PendingUnmount, TimerRequest};
+use super::tree::{PendingAction, PendingMount, PendingUnmount, TimerRequest};
 
 /// 命令、定时器、控制消息与向上动作的写入通道。
 pub(crate) struct EffectSink<'a> {
     pub(crate) posted: &'a mut Vec<RawCommand>,
     pub(crate) timers: &'a mut Vec<TimerRequest>,
-    pub(crate) tells: &'a mut Vec<PendingTell>,
     pub(crate) actions: &'a mut Vec<PendingAction>,
 }
 
@@ -49,7 +48,6 @@ pub struct Ctx<'a> {
     theme: Rc<UiTheme>,
     posted: &'a mut Vec<RawCommand>,
     timers: &'a mut Vec<TimerRequest>,
-    tells: &'a mut Vec<PendingTell>,
     actions: &'a mut Vec<PendingAction>,
     mounts: &'a mut Vec<PendingMount>,
     unmounts: &'a mut Vec<PendingUnmount>,
@@ -75,7 +73,6 @@ impl<'a> Ctx<'a> {
             theme,
             posted: effects.posted,
             timers: effects.timers,
-            tells: effects.tells,
             actions: effects.actions,
             mounts: mounts.mounts,
             unmounts: mounts.unmounts,
@@ -246,15 +243,6 @@ impl<'a> Ctx<'a> {
         });
     }
 
-    /// 给直接逻辑子实例发一条控制消息；批末、目标入表后统一应用。
-    pub(crate) fn tell(&mut self, target: WidgetId, msg: impl Any) {
-        self.tells.push(PendingTell {
-            from: self.owner,
-            target,
-            msg: Box::new(msg),
-        });
-    }
-
     /// 把命令重定向给逻辑父 Widget；顶层 Widget 没有父，调用无效。
     pub fn post_to_parent(&mut self, command: RawCommand) {
         if let Some(parent) = self.parent {
@@ -293,7 +281,6 @@ impl<'a> Ctx<'a> {
         let mut timers = Vec::new();
         let mut mounts = Vec::new();
         let mut unmounts = Vec::new();
-        let mut tells = Vec::new();
         let mut actions = Vec::new();
         let root = {
             let mut child = Ctx::new(
@@ -305,7 +292,6 @@ impl<'a> Ctx<'a> {
                 EffectSink {
                     posted: &mut posted,
                     timers: &mut timers,
-                    tells: &mut tells,
                     actions: &mut actions,
                 },
                 MountSink {
@@ -331,7 +317,6 @@ impl<'a> Ctx<'a> {
         }
         self.posted.extend(posted);
         self.timers.extend(timers);
-        self.tells.extend(tells);
         self.actions.extend(actions);
         self.unmounts.extend(unmounts);
         // 先登记自己，再登记 build 期间产生的孙辈：flush 时父实例先入表。
@@ -432,11 +417,6 @@ pub trait Widget: std::any::Any + 'static {
     /// 每帧推进（动画 / 轮询）。
     fn tick(&mut self, _dt: f64, _cx: &mut Ctx<'_>) {}
 
-    /// 解释一条控制消息；返回是否消费。业务组件保持默认拒绝。
-    fn apply_msg(&mut self, _msg: &mut dyn Any, _cx: &mut Ctx<'_>) -> bool {
-        false
-    }
-
     /// 处理直接逻辑子实例上报的动作；返回是否消费。
     fn on_child_action(&mut self, _from: WidgetId, _action: &mut dyn Any, _cx: &mut Ctx<'_>) -> bool {
         false
@@ -451,13 +431,6 @@ pub trait Widget: std::any::Any + 'static {
     fn accepts_drop_at(&self, _node: Element, _payload: &crate::dom::DragPayload) -> bool {
         false
     }
-}
-
-/// 宿主 / markup 对控件根节点的样式覆盖消息。
-#[derive(Debug, Clone)]
-pub(crate) struct StyleMsg {
-    pub(crate) layout: LayoutStyle,
-    pub(crate) visual: VisualStyle,
 }
 
 /// 子控件的句柄：id 用于命令寻址，root 用于插入 DOM。
