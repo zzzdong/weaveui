@@ -318,7 +318,7 @@ impl MyVmCommands for MyVm {
 - `id` → View 上的具名句柄（`Element` 或控件值句柄）；
 - `on-click` / `on-change` → 命令 trait 的一个方法，参数由控件决定（文本框给 `&str`、
   滑块给 `f64`、列表行给下标）；
-- VM 字段 → setter（写值 + 记脏），`flush` 按脏位写回节点；
+- `{field}` → 一条绑定：现状是「VM 字段 + 生成 setter + 脏位」，可选方案见 §3.4；
 - 逃生门：任何绑定节点都能拿到 `Element`，随时绕过绑定层直写 DOM。
 
 细节（标签词表、绑定语法、多窗口）见 `docs/XML-MVVM.md` §4。
@@ -337,6 +337,70 @@ PointerUp（命中 button 的根节点）
 
 控件自管语义时才消费命令：`Collapse` 吃标题点击、`Select` / `MenuItem` 吃触发器点击；
 `EventFlow::Handled` 与 `on_command -> true` 的统一含义都是「到此为止」。
+
+### 3.4 响应式绑定：`Ref` + 帧末扫描
+
+`{count}` 可以不是「字段 + 生成 setter」，而是展开成一条绑定，值源是单线程内的可观察值：
+
+```rust
+/// 单线程 UI 内的可观察值：Rc 共享 + 版本号，不跨线程。
+pub struct Ref<T> {
+    value: Rc<RefCell<T>>,
+    version: Rc<Cell<u64>>,
+}
+
+impl<T: Clone> Ref<T> {
+    pub fn get(&self) -> T {
+        self.value.borrow().clone()
+    }
+
+    pub fn set(&self, value: T) {
+        *self.value.borrow_mut() = value;
+        self.version.set(self.version.get() + 1);
+    }
+}
+```
+
+绑定表由 derive 生成，每条记住目标节点、依赖的版本号与写回动作：
+
+```rust
+struct Binding {
+    node: Element,
+    kind: BindKind,                // Text / Value / Checked / Current / Visible …
+    sources: Vec<Rc<Cell<u64>>>,   // 这条绑定依赖哪些 Ref
+    seen: Cell<u64>,               // 上次求值时各 source 版本之和
+    apply: fn(&mut Ctx<'_>, Element), // 宏按属性类别生成
+}
+```
+
+刷新时机固定在**命令与 tick 之后、布局之前**，所以同一帧里读到的文本宽度就是新值：
+
+```text
+事件 → 命令（改 Ref）→ 绑定扫描（版本变了才写 DOM）→ 布局 → 渲染
+```
+
+为什么是扫描而不是推送：`Ref::set` 发生在命令里，此刻只有 `&mut VM`，没有 `&mut Dom`；
+让 `Ref` 持有写 DOM 的闭包，会把「谁能在什么时候写 DOM」打散，还会引入重入。扫描把写入
+收回到有 `Ctx` 的那一步，`Ref` 只负责记版本。
+
+与字段脏位方案对比：
+
+| 维度 | 字段脏位（现状） | `Ref` + 扫描（本文） |
+|---|---|---|
+| 单次改动 | O(1) 写一个 bit | O(1) 版号 +1，帧末 O(绑定数) 整数比较 |
+| 宏生成 | 每个字段一个 setter + 刷新分支 | 每条绑定一个 `apply`，字段无 setter |
+| 跨组件共享 | 需要显式传值 | 克隆同一个 `Ref` 即可 |
+| 额外开销 | 无 | 每个 `Ref` 一次堆分配 |
+
+绑定归 VM 还是 View：推荐 **`Ref` 放在 VM 里**（业务状态本来就归 VM），View 只持绑定表与
+控件句柄；如果希望 `view().count` 也能读写，View 里放同一份 `Rc` 的克隆即可，没有状态复制。
+命令里 `self.count.set(self.count.get() + 1)` 不需要 `cx`。
+
+结构绑定不参与扫描：`<if test>` 只切 `display`（子树保留），`<for each>` 由 `ListBinder`
+按 key 做行复用；两者都不重建整棵树。
+
+**纯代码模式不使用 `Ref`**：不写 XML 时直接 `btn.set_label(cx, "已提交")`。`Ref` 只服务
+绑定层，控件与运行时都不知道它的存在。
 
 ---
 
@@ -362,8 +426,9 @@ PointerUp（命中 button 的根节点）
 | 标签风格 | HTML 小写 `<button>` | TDesign 大写 `<Button>` | 保留现状，词表大小写只是写法 |
 | 事件订阅 | `cx.emit_event(root, Event::Hover)` 声明兴趣 | 运行时对 owner 派发全部节点事件 | 可作为性能优化后加，不是正确性前提 |
 | 控件身份 | `WidgetId` 内部 + `root: Element` | 同左 | 已一致 |
-| 属性写入 | 句柄直写 DOM（`set_text` / `edit_*`） | `tell` + `apply_msg` + `StyleMsg` 消息通道 | **需改造**：删除消息通道，写入权放宽到直接子实例 |
+| 属性写入 | 句柄直写 DOM（`set_text` / `edit_*`） | `tell` + `apply_msg` + `StyleMsg` 消息通道 | **确认删除**：markup 写控件根样式也改 `edit_*` |
 | 控件状态 | 实例只持瞬时交互态（hover / pressed） | 实例缓存 `disabled` / `variant` / `checked` 等 | **需改造**：持久语义归还 DOM 或业务状态 |
+| XML 绑定 | `Ref` + 帧末扫描（§3.4） | VM 字段 + 生成 setter + 脏位 | 可选演进：跨组件共享时才值得换 |
 | 容器 | 不存 children | 同左（行是节点、逻辑子归实例表） | 已一致 |
 
 结论：第 1、2 层的用户面形态基本落地；与本文的差距集中在**写入通道**——去掉消息、
