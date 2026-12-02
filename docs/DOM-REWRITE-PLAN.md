@@ -178,6 +178,22 @@ fn apply_style(&self, cx: &mut Ctx<'_>) {
 - `AGENTS.md` 避坑清单：删消息通道相关表述，补「控件 `sync` 只 `edit_*`」「持久语义住 DOM」；
 - `README.md` 能力边界同步。
 
+### S7 浮层控件：Dialog 与右键菜单 · 1.5 人日
+
+设计与判据见 `docs/dom.md` §2.8。拆三小步，顺序固定（后两步依赖前一步的协议）：
+
+| 步骤 | 内容 | 验收 |
+|---|---|---|
+| S7a | 浮层内按压不改主树焦点：`Dom::in_overlay` + `focus_target` 返回 `None` 时的分支 | 点下拉 / 菜单行，焦点仍在原输入框 |
+| S7b | `Ctx::request_text_edit` + `PendingEdits` 队列（`WidgetTree` 持有，`Runtime` 帧首取走并转成 `RawEventKind::Edit`）；`wants_clipboard` 覆盖排队中的 Paste | 宿主调 `request_text_edit`，下一帧文本变化 / 剪贴板写入 |
+| S7c | `Dialog` 控件（隐藏持有根 + `body` / `footer` 搬迁 + dismiss 通知 + 焦点归还） | 连续开合两次，内容状态不丢；关闭后焦点回到打开它的输入框 |
+| S7d | `TextField` 内置右键菜单（剪切 / 复制 / 粘贴 / 全选），`NodeData::TextInput { context_menu }` 开关 | 右键→粘贴改文本；点外部关闭；右键不失焦 |
+| S7e | markup `<Dialog>` 改薄壳（生成的 `XxxDialog` 持 `Dialog` 句柄，内容建在 `dialog.body`） | 与 S7c 同一套生命周期；`tests/markup_dialog.rs` 按「内容常驻」重写 |
+
+S7a–S7d 已落地（`Dialog` 见 `widget/controls/dialog.rs`，右键菜单见 `widget/controls/text_field.rs`）。
+S7e 单独一批：它改变生成的字段语义（关闭时不再 `take` 掉内容），要先重写 `tests/markup_dialog.rs`
+的断言，再动宏。
+
 ## 4. 关键决策（需确认）
 
 | 编号 | 决策 | 建议 |
@@ -207,7 +223,8 @@ fn apply_style(&self, cx: &mut Ctx<'_>) {
 | S4 | 状态语义落点 | 1.5 |
 | S5 | 删除消息通道 | 0.5 |
 | S6 | 门禁、测试与文档 | 1 |
-| | **合计（含缓冲 11–12）** | **10** |
+| S7 | 浮层控件（Dialog / 右键菜单） | 1.5 |
+| | **合计（含缓冲 12–13）** | **11.5** |
 
 不含：`Ref` 响应式绑定（D4，另行评估）。
 

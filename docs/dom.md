@@ -316,6 +316,85 @@ pub struct OverlayHandle { pub key: Element, pub root: Element, pub owner: Widge
 
 一句话：**浮层是「有主的独立根」**，归属跟着实例走，句柄只是代它开合的手。
 
+### 2.8 浮层控件：Dialog 与右键菜单
+
+浮层本身只是机制（独立根 + 栈序 + 遮罩），**要不要做成控件取决于三件事是否都需要跨开合存活**：
+内容状态、主题同步、焦点归还。三条都占，就该是控件。
+
+#### Dialog：壳归控件，内容归宿主
+
+```rust
+pub struct Dialog {
+    pub root: Element,    // 主树里的隐藏持有根（display: none）
+    pub body: Element,    // 内容槽：宿主往里建，开合之间不重建
+    pub footer: Element,  // 按钮槽
+}
+
+Dialog::build(cx, parent, title) -> Self;
+dialog.open(cx);
+dialog.close(cx);
+dialog.is_open(cx);
+dialog.set_title(cx, "…");
+```
+
+开合是**节点搬迁**，不是重建：
+
+```text
+close 态：root(hidden) ├─ body ├─ footer
+open  态：overlay.root ├─ panel ├─ header(title) ├─ body ├─ footer
+```
+
+搬迁的是同一批节点，逻辑父子不变，宿主内容里的控件实例与状态全部保活。这跟 `Select` 把选项
+行搬进浮层、`MenuItem` 把菜单行搬进浮层是同一种手法。
+
+三条配套：
+
+- **归属**：`open_overlay_for(self.id, spec.centered().mask(MaskActive).dismiss(policy))`，
+  `OverlayDismiss` 回投 Dialog 实例 → 转成 `DialogAction::Dismissed` 通知宿主，由宿主决定
+  是否真的关（确认框可以否决）。
+- **焦点**：打开前记下当前焦点，关闭后归还。`Runtime` 里一个 `modal_focus: Option<Element>`
+  就够，条件挂在 `mask_changed` 上——遮罩出现即失焦、遮罩消失即归还。
+- **主题**：面板 chrome 是 Dialog 自己建的，`sync` 时重算；宿主内容各控件 `sync` 各管一段。
+
+为什么不是「宿主直接 `open_overlay` + 自己建面板」：内容每次打开都会重建（`Option<Dialog>`
+一 `take` 状态全丢）、浮层根不在任何实例的子树里所以没有 `sync` 轮到它、焦点也没人归还。
+这三条正是 markup 版 `<Dialog>` 现在的三个缺陷。markup 侧改成薄壳——生成的 `XxxDialog`
+只持一个 `Dialog` 句柄，`vm.open` 变化时调 `open/close`，内容仍 `build_in(cx, dialog.body, ..)`。
+
+不做：开合动画、滚动锁定（遮罩已拦命中）、多窗口。多层叠加已由 `overlays` 栈 +
+`top_modal_root()` 支持，焦点只在最上层循环。
+
+#### 右键菜单：编辑动作是「事件」，不是属性写入
+
+编辑能力在 DOM 原语层已经完整：`EditAction::{Cut, Copy, Paste, SelectAll, Undo, Redo}` 由
+`RawEventKind::Edit(action)` 投递，快捷键与鼠标入口走**同一套实现**；剪贴板经
+`Host::clipboard` → `Effect::Clipboard` → `Env::clipboard`。
+
+控件要做的只有两件事：开一个定位菜单、把点击翻译成编辑动作。后者不能直接调原语——编辑
+需要 `Env`（剪贴板、插入符几何），那些只在事件派发期才有。所以加一条**事件队列**：
+
+```rust
+impl Ctx<'_> {
+    /// 请求对某个输入框执行程序化编辑；帧首由 Runtime 转成 `RawEventKind::Edit`。
+    pub fn request_text_edit(&mut self, node: Element, action: EditAction);
+}
+```
+
+它和「属性消息」不是一类东西：编辑是**一次动作**（可能改文本、可能写剪贴板），有语义先后，
+必须回到有 `Env` 的派发期；属性写入是幂等状态。所以入口叫 `EditAction` 而不是 setter。
+
+两条规则保证点击能落地：
+
+- **浮层内的按压不改主树焦点**：否则点「粘贴」会先把输入框失焦，动作无处可投。实现上是
+  `focus_target` 返回 `None` 且命中在浮层里时保持当前焦点。
+- **菜单行点击 → `request_text_edit(输入框, op)` → 关闭菜单**；菜单非模态、不含可聚焦节点，
+  输入框在整个过程中保持焦点与光标。
+
+`TextField` 默认自带 4 项（剪切 / 复制 / 粘贴 / 全选），`set_context_menu(false)` 关闭；
+开关写在 `NodeData::TextInput { context_menu }` 上，与其它持久语义一样住 DOM，句柄保持 `Copy`。
+
+不做：无选区 / 空剪贴板时的灰显（对应动作本来就是 no-op），右键选中词（需要另加命中→偏移）。
+
 ---
 
 ## 3. 用户面：XML + derive
@@ -459,8 +538,10 @@ struct Binding {
 | I4 | 结构写入的父节点必须在调用方逻辑子树内；删除控件根必须走 `unmount` |
 | I5 | 事件沿视觉 owner 链自动派发；`Pass` 继续，`Handled` 停止 |
 | I6 | 命令的 `target` 永远是 origin，接收者由路由游标表示；未消费沿逻辑树冒泡 |
-| I7 | 主题同步按逻辑先序：控件先 `sync`，XML 样式最后重放，保证覆盖顺序稳定 |
+| I7 | 主题同步按逻辑后序（子先父）：控件先 `sync`，XML 样式最后重放，保证覆盖顺序稳定 |
 | I8 | Widget 不承担 measure / arrange / paint / hit；扩展视觉能力只加 `NodeData` |
+| I9 | 浮层内的按压不改主树焦点，除非命中的节点本身就是输入框 |
+| I10 | 程序化编辑只有一个入口 `Ctx::request_text_edit`，帧首回到派发期执行，与快捷键同实现 |
 
 ---
 
