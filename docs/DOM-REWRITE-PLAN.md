@@ -1,6 +1,8 @@
 # DOM 直写改造方案与计划
 
-> 状态：**待执行**（2026-12-02）。
+> 状态：**已完成**（2026-12-02）。S1–S6 全部落地：写入权放宽到逻辑子树、37 个控件改为
+> 句柄直写、浮层按归属开合、`Ctx::tell` / `PendingTell` / `apply_tells` /
+> `Widget::apply_msg` / `StyleMsg` 已删除，规格与 AGENTS 已回写。
 > 设计依据：`docs/dom.md`（DOM 原语层 + Widget 封装，目标形态）。
 > 现行实现规格：`docs/WIDGET-DOM.md`、`docs/XML-MVVM.md`（落地后回写规格）。
 > 分支：`feat/dom-direct-write`（`main` 停在 `7122fb6`，文档提交不落 main）。

@@ -64,7 +64,7 @@ geom / text / render / platform
 勾选 / 开关 / 选中状态由宿主持有并通过对应 setter 写入；文本与滑块值以 DOM 原语为
 唯一真相，经 `value(cx)` 读回；`InputNumber` 内部的 `TextField` 是逻辑子实例；
 `Loading` 自己 tick 与预约帧；`Collapse` 自己消费标题点击。
-其余控件按 `docs/CONTROL-AS-WIDGET.md` 继续迁移，迁移后宿主不再手动转发。
+全部控件已迁移为「值句柄 + 隐藏实例 + 直写 DOM」，宿主不再手动转发，也没有属性消息通道。
 挂载入口是 `Runtime::mount(component)`，返回 `WidgetHandle { id, root: Element }`；
 子组件用 `Ctx::mount(parent, component)` 内嵌，递归卸载、主题 `sync` 与事件路由都走
 `WidgetTree`（结构与归属的唯一真源仍是 DOM）；子级可用 `Ctx::post_to_parent` 显式通知父级，
@@ -165,7 +165,11 @@ markup 未支持 `Menu` / `Tree` / `Message` / `Image` 标签。
 ## 避坑清单
 
 - `Runtime::run_frame` 只做编排；交互策略归 `runtime/overlay.rs` 与原语行为，失效判定由改变状态的一方直接报告（原语 `Effect` 与 `dom::invalidate` 的 `Invalidations` 汇入同一 `Damage` / `layout_dirty`）。
-- **不要再写控件事件 / 主题转发**：`Button`、`TextField`、`Tabs`、`VirtualList` 等已迁移控件由框架自动派发；宿主只维护业务状态并调用 setter。markup 也不生成 `on_event` / `on_command` 转发。
+- **不要再写控件事件 / 主题转发**：`Button`、`TextField`、`Tabs`、`VirtualList` 等控件由框架自动派发；宿主只维护业务状态并调用 setter。markup 也不生成 `on_event` / `on_command` 转发。
+- **控件 setter 直接写 DOM**：没有属性消息通道（`Ctx::tell` / `Widget::apply_msg` / `StyleMsg` 已删除）。句柄持有要写的节点，`set_*` 就是一次 `cx.set_text` / `edit_layout` / `edit_visual`；需要跟着主题重算的配置（variant、选中项）放共享 `Rc<Cell>` 状态，句柄与实例读同一份。
+- **写入权 = 自己的逻辑子树**（自己 + 全部逻辑后代）：宿主可以写子控件节点，子写父、兄弟互写仍 panic。控件 `sync` 一律 `edit_*`，只碰自己托管的字段，否则会擦掉宿主写入。
+- **持久语义住 DOM**：disabled = `PointerEvents::None`、checked = 标记节点存在、expanded = 容器 `display`、selected = 行样式；实例只保留 hover / pressed / focus。
+- **浮层按归属开**：`Ctx::open_overlay(spec)` 归自己，`Ctx::open_overlay_for(owner, spec)` 代逻辑子树内的实例开层；`OverlayHandle.owner` 决定 `OverlayDismiss` 落点与卸载级联，关层不会把浮层根自己的 owner 判成「随结构消失」。
 - `ctx.mount` 返回的是**预留** `WidgetId`（发号与入表解耦）：发号当场可得，入表在本批派发收尾（卸载 → 挂载 → 投递），因此同一批里不要用 `WidgetTree::component_mut` 读刚挂上的实例；卸载后 id 因代际提升而失效，用 `WidgetTree::contains` 判定。`WidgetId` 只能由 `widget::Arena` 发号，不要在外面构造。
 - 派发产物是**所有副作用通道的并集**（`CommandOutcome` 的 `commands` / `timers` / `mounts` / `unmounts`）：`handle_command` / `handle_event` / `sync_one` / `tick` 四处都要同步收口，新增通道必须同步，否则批末的挂载与投递会被静默丢弃。
 - `Ctx` 只能在派发期由 `WidgetTree` 构造（没有 `Default` / 公开构造函数）；向下驱动只有两条通道：`ctx.post(cmd)` 投给自己（下一轮路由），`ctx.post_to_parent(cmd)` 显式通知直接父级。子组件按 `ctx.mount` 内嵌，不要试图直接改别人的节点（`set_*` 有 owner 校验）。

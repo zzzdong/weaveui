@@ -223,14 +223,13 @@ impl Ctx<'_> {
 }
 ```
 
-`Ctx::node`（只读 `&Node` 快照）、`tell`（向直接逻辑子实例发控件消息）与
-`mount_control`（挂载隐藏实例）都是 **crate 内部**的：业务面用
-`bounds` / `kind` / `value` / `slider` 这组窄读口。
+`Ctx::node`（只读 `&Node` 快照）、`mount_control`（挂载控件实例）与
+`open_overlay_for(owner, spec)`（代逻辑子树内的实例开浮层）都是 **crate 内部**的；
+业务面用 `bounds` / `kind` / `value` / `slider` 这组窄读口。
 
-结构写入比属性写入宽一档：`append` / `insert_before` 的目标父节点必须属于当前实例的
-逻辑子树（自己或逻辑后代），因此宿主可以往 `Card::body` 这类插入点放节点；
-`remove` 只能删 `owner == self` 的节点，控件根必须走 `unmount`。
-属性写入仍是严格的 `owner == self`。
+**写入权 = 自己的逻辑子树**（自己 + 全部逻辑后代）：宿主的句柄 setter 直接写控件节点，
+控件自己的 `sync` 写自己的节点；子写父、兄弟互写仍在 debug 下 panic。
+`remove` 只能删本子树内的节点，控件根必须走 `unmount`。
 
 修改已有节点只有三条路：`set_layout`（只重排）、`set_visual`（只重绘）、
 `edit_layout` / `edit_visual`（读-改-写）。`Style` 只是**构造值**——新建节点时一次性给
@@ -260,19 +259,20 @@ pub(crate) struct ButtonWidget {
 
 impl Button {
     pub fn build(cx: &mut Ctx, parent: Element, label: &str) -> Self;
-    pub fn set_label(&self, cx: &mut Ctx, text: &str);      // 内部走 Ctx::tell
+    pub fn set_label(&self, cx: &mut Ctx, text: &str);      // 直接 cx.set_text
     pub fn set_disabled(&self, cx: &mut Ctx, disabled: bool);
 }
 ```
 
-视觉状态由实例持有，在 `on_event` 里写最终样式；控件内部节点归控件实例，属性写入
-仍然只允许 owner 自己。宿主 / markup 写控件根的样式走 `tell(StyleMsg)`，不再直写。
+**句柄直接写 DOM，没有属性消息通道**：`set_label` 就是一次 `cx.set_text(label, ..)`，
+`set_variant` 这类影响样式的配置改完共享状态后立即重绘。实例只保留瞬时交互态
+（hover / pressed / focus），持久语义（disabled、checked、expanded、selected）住 DOM，
+两边都从节点现状读回。控件 `sync` 一律用 `edit_*`，只改自己托管的字段。
 `EventFlow::Handled` 表示「停止冒泡」，只写视觉态的控件返回 `Pass`。
 
-迁移状态：`B0a–B8` 已完成。`Button` / `Checkbox` / `Switch` / `Link` / `Tag` / `Badge` /
-`Loading` / `TextField` / `InputNumber` / `Slider` / `Tabs` / `List` / `RadioGroup` /
-`Breadcrumb` / `Collapse` / `Steps` / `Pagination` / `Select` / `MenuItem` / `MenuBar` /
-`VirtualList` / `Tree` 都是「值句柄 + 隐藏实例」；markup 不再生成事件 / 命令转发。
+迁移状态：全部控件都是「值句柄 + 隐藏实例 + 直写 DOM」；`Ctx::tell` / `PendingTell` /
+`Widget::apply_msg` / `StyleMsg` 已删除，markup 也不生成事件 / 命令转发。
+浮层统一按归属实例开：`open_overlay` / `open_overlay_for`，`OverlayDismiss` 回投给 owner。
 
 有业务状态、生命周期或子组件的才实现 `Component`（等价 Qt / Win32 自定义控件）。
 
@@ -380,10 +380,10 @@ Grid 与 Flex 共用同一棵 `FlexNode` 求解树和同一份 `write_back`：�
   → reserver.reserve() 得到真 WidgetId
   → 立刻 build（Ctx 换 owner）→ 得到 root: Element
   → dom.attach(parent, root)，返回 WidgetHandle（id 与 root 均可用）
-批末 flush：removed → unmounts → mounts → tells
+批末 flush：removed → unmounts → mounts → actions
   → insert_reserved(id, WidgetSlot { widget, root, children: [] })
   → 在父 slot 的 children 追加 id
-  → 应用构造期 tell（此时目标已入表）
+  → 投递向上动作（`on_child_action`），有界轮数防自激
 ```
 
 - **卸载**：`Ctx::unmount` / `WidgetTree::unmount_recursive` 按**逻辑子树**递归回收实例，
@@ -398,21 +398,25 @@ Grid 与 Flex 共用同一棵 `FlexNode` 求解树和同一份 `write_back`：�
 遮罩是命中屏障。策略在 `dom/overlay.rs` + `runtime/overlay.rs`（纯函数），身份就是
 `root`；归属不另存字段——关闭请求的落点由 `root` 的 `owner` 解析。实例卸载级联关闭。
 
+开层有两个入口：`Ctx::open_overlay(spec)` 归自己，`Ctx::open_overlay_for(owner, spec)`
+代逻辑子树内的实例开层（控件句柄用）。`OverlayHandle` 带 `owner`；关层只清理浮层内容里
+挂载的子实例，浮层根自己的 owner 不算「随结构删除而消失」。
+
 悬停气泡由 `runtime/tooltip.rs` 自建一层浮层（`owner` 为空的孤儿节点），
 `Tooltip` 自己管延时、锚定与开关，`Runtime` 只在帧边界调两次。
 
 ### 5.4 主题与 DPI
 
-`set_theme` / 字体变化：按 `WidgetTree` 逻辑先序遍历，先对所有实例调 `sync`
-（结构节点在 `markup` 层有自己的 `Baseline` 重算），再统一应用宿主 / XML 发出的
-`tell`，最后重放 XML 样式与显隐。`build` 里不存主题，`sync` 从 `cx.theme()` 取，
-杜绝缓存旧值。DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
+`set_theme` / 字体变化：按 `WidgetTree` 逻辑**后序**（子先父）遍历，先对所有实例调
+`sync`（结构节点在 `markup` 层有自己的 `Baseline` 重算），宿主随后重放 XML 样式与显隐，
+保证覆盖值落在控件基线之后。`build` 里不存主题，`sync` 从 `cx.theme()` 取，杜绝缓存旧值。
+DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
 
 ### 5.5 帧流水线
 
 ```text
 事件 → 命中/原语 → 命令路由（逻辑树冒泡）→ 组件写入 DOM（即时上报）
-    → 批末 flush 挂载/卸载/消息 → tick → drain 失效 → 布局 → 渲染
+    → 批末 flush 挂载/卸载/动作 → tick → drain 失效 → 布局 → 渲染
 ```
 
 没有「重建」阶段：失效在写入那一刻产生，帧末只 drain；静止帧是「无失效 + 无活跃 tick
@@ -540,6 +544,15 @@ Grid 与 Flex 共用同一棵 `FlexNode` 求解树和同一份 `write_back`：�
 ---
 
 ## 偏差记录
+
+> 2026-12-02 起，「控件属性消息」（`Ctx::tell` / `PendingTell` / `Widget::apply_msg` /
+> `StyleMsg`）已整体删除；下面 2026-12-01 的条目里提到 `tell` / `StyleMsg` 的写法属于
+> 当时的历史记录，现行契约见 §4.2 / §4.3。
+
+- 2026-12-02：**DOM 直写改造**。写入权从严格 owner 放宽到「自己的逻辑子树」；全部控件
+  改为句柄直接写节点，实例只保留瞬时交互态，持久语义（disabled / checked / expanded /
+  selected）住 DOM；浮层新增 `Ctx::open_overlay_for(owner, spec)` 与 `OverlayHandle.owner`，
+  关层不再把浮层根自己的 owner 判成「随结构删除而消失」；主题同步改为逻辑后序（子先父）。
 
 > 按时间保留每次「实现与规格不一致」的决策。早期条目的类型名与章节号按**当时版本**记录
 > （例如命令的 `key` 从 `NodeKey` → `NodeId` → `Element`；"§6.1 四道闸"现在是 §5.1），

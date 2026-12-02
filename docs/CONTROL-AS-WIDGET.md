@@ -1,6 +1,10 @@
 # 控件作为 Widget：逻辑树与视觉树的分工
 
-> 状态：**B0a–B8 已完成**。本文细化 `docs/CONTROL-ROUTING.md` 的方案 C，
+> 状态：**已被取代（历史文档）**。2026-12-02 起控件改为「句柄直写 DOM」，
+> 属性消息通道（`Ctx::tell` / `Widget::apply_msg` / `StyleMsg`）已删除，现行契约见
+> `docs/WIDGET-DOM.md` §4、设计叙事见 `docs/dom.md`；本文保留 B0a–B8 的改造记录。
+>
+> 原状态：**B0a–B8 已完成**。本文细化 `docs/CONTROL-ROUTING.md` 的方案 C，
 > 并按 2026-12-01 的架构评审修订：**不是让 WidgetTree 吞并 Dom，而是让两棵树各自
 > 只回答自己的事实**。
 >
