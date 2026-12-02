@@ -286,8 +286,8 @@ impl Ctx<'_> {
     /// 归自己（宿主 / 组件自管浮层）。
     pub fn open_overlay(&mut self, spec: OverlaySpec) -> OverlayHandle;
 
-    /// 代逻辑子树内的实例开层（控件句柄用）：dismiss 仍回投给该实例。
-    pub(crate) fn open_overlay_for(&mut self, owner: WidgetId, spec: OverlaySpec) -> OverlayHandle;
+    /// 代逻辑子树内的实例开层：dismiss 仍回投给该实例。
+    pub fn open_overlay_for(&mut self, owner: WidgetId, spec: OverlaySpec) -> OverlayHandle;
 }
 
 pub struct OverlayHandle { pub key: Element, pub root: Element, pub owner: WidgetId }

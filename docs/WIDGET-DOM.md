@@ -223,9 +223,12 @@ impl Ctx<'_> {
 }
 ```
 
-`Ctx::node`（只读 `&Node` 快照）、`mount_control`（挂载控件实例）与
-`open_overlay_for(owner, spec)`（代逻辑子树内的实例开浮层）都是 **crate 内部**的；
+`Ctx::node`（只读 `&Node` 快照）与 `mount_control`（挂载控件实例）是 **crate 内部**的；
 业务面用 `bounds` / `kind` / `value` / `slider` 这组窄读口。
+
+浮层有两个公开入口：`open_overlay(spec)` 归自己，`open_overlay_for(owner, spec)` 代逻辑
+子树内的实例开层（`owner` 取 `WidgetHandle::id`）。后者的 dismiss 回投给 `owner`、随它卸载
+级联关闭，宿主因此可以替子控件开下拉 / 菜单而不接管它的关闭决策。
 
 **写入权 = 自己的逻辑子树**（自己 + 全部逻辑后代）：宿主的句柄 setter 直接写控件节点，
 控件自己的 `sync` 写自己的节点；子写父、兄弟互写仍在 debug 下 panic。

@@ -3171,3 +3171,105 @@ fn dialog_keeps_content_and_restores_focus() {
     assert_eq!(runtime.focused(), Some(field), "关闭后焦点归还");
     assert_eq!(runtime.store().children(body), &[note], "内容未被重建");
 }
+
+// ---- 代子实例开浮层（open_overlay_for 公开） ----
+
+/// 只认领 dismiss、不自己关层的子实例。
+struct DismissTarget {
+    hit: Rc<Cell<bool>>,
+}
+
+impl Component for DismissTarget {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        cx.create(NodeData::Div)
+    }
+
+    fn command(&mut self, command: &RawCommand, _cx: &mut Ctx<'_>) -> bool {
+        if matches!(command, RawCommand::OverlayDismiss { .. }) {
+            self.hit.set(true);
+            return true;
+        }
+        false
+    }
+}
+
+/// 宿主：替子实例开一层浮层。
+struct OverlayOpener {
+    hit: Rc<Cell<bool>>,
+}
+
+impl Component for OverlayOpener {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        let child = cx.mount(
+            root,
+            DismissTarget {
+                hit: Rc::clone(&self.hit),
+            },
+        );
+        let handle = cx.open_overlay_for(
+            child.id,
+            OverlaySpec::centered().fit_content().dismiss(DismissPolicy::Escape),
+        );
+        cx.create_child(handle.root, NodeData::Div);
+        root
+    }
+}
+
+#[test]
+fn overlay_opened_for_a_child_reports_dismiss_to_that_child() {
+    let mut runtime = Runtime::new(240, 160);
+    let hit = Rc::new(Cell::new(false));
+    runtime.mount(OverlayOpener { hit: Rc::clone(&hit) });
+    let mut host = NoHost::default();
+    runtime.run_frame(&mut host, 0.016);
+    assert_eq!(runtime.store().overlays().len(), 1);
+
+    runtime.key("Escape", None, false, false);
+    runtime.run_frame(&mut host, 0.016);
+
+    assert!(hit.get(), "dismiss 应回投给归属实例，而不是开层的宿主");
+    assert_eq!(
+        runtime.store().overlays().len(),
+        1,
+        "关不关由归属实例决定，框架只投递请求"
+    );
+}
+
+/// 记录自己的 id，供另一个实例尝试越界开层。
+struct OwnerProbe {
+    slot: Rc<Cell<Option<WidgetId>>>,
+}
+
+impl Component for OwnerProbe {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        self.slot.set(Some(cx.widget_id()));
+        cx.create(NodeData::Div)
+    }
+}
+
+/// 兄弟实例：拿别人的 id 开层。
+struct OverlayStranger {
+    target: Rc<Cell<Option<WidgetId>>>,
+}
+
+impl Component for OverlayStranger {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        if let Some(id) = self.target.get() {
+            cx.open_overlay_for(id, OverlaySpec::centered());
+        }
+        cx.create(NodeData::Div)
+    }
+}
+
+#[test]
+#[should_panic(expected = "只能代自己逻辑子树内的实例开浮层")]
+fn overlay_owner_must_be_in_the_logical_subtree() {
+    let mut runtime = Runtime::new(240, 160);
+    let slot = Rc::new(Cell::new(None));
+    runtime.mount(OwnerProbe { slot: Rc::clone(&slot) });
+    runtime.run_frame(&mut NoHost::default(), 0.016);
+    runtime.mount(OverlayStranger {
+        target: Rc::clone(&slot),
+    });
+}
