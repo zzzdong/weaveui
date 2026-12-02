@@ -41,7 +41,7 @@ mod tabs;
 mod tag;
 mod text;
 mod text_field;
-mod tree_view;
+mod tree;
 mod util;
 mod virtual_list;
 
@@ -81,5 +81,5 @@ pub use tabs::{Tabs, TabsTheme};
 pub use tag::Tag;
 pub use text::Text;
 pub use text_field::TextField;
-pub use tree_view::{Tree, TreeAction, TreeNode};
+pub use tree::{Tree, TreeAction, TreeNode};
 pub use virtual_list::{VirtualList, VirtualListAction};
