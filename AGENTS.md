@@ -84,7 +84,7 @@ geom / text / render / platform
 - 后端只有一条真实路径：Taitank 风格 flex + `render::cpu`（vello_cpu）区域光栅化，没有占位实现；`render::backend::Renderer` 是预留的 GPU 后端边界。
 - `platform` 是默认 feature（`winit` + `softbuffer`）；`--no-default-features` 时可用 `NoHost` 离屏跑完整链路。
 - 模块：`geom`、`id`、`dom`（`data` / `style` / `store` / `handle` / `event` / `hit` / `invalidate` / `behavior` / `overlay` / `scrollbar` / `slider`）、`layout`、`text`、`editor`、`render`（IR + 后端）、`scene`（DOM → 场景 + 帧缓冲）、`runtime`（`frame` / `overlay` / `drag` / `tooltip` / `measure` / `caret` / `env` / `damage`）、`widget`（各控件 + `component` / `ctx` / `shortcuts` / `tree` / `ui` / `arena` / `router` / `theme` / `util`）、`markup`（feature `markup`，XML 物化 + `Control` 句柄，见 `docs/XML-MVVM.md`）、`window`、`platform`。
-- `widget` 内部分工：`component`（用户面 `Component` + `ComponentAdapter`）、`ctx`（内部 `Widget` 契约 / `Ctx` / 句柄）、`shortcuts`（组件级构造 + `edit_layout` / `edit_visual`）、每个控件一个同名文件（`button.rs` / `text_field.rs` / `tree_view.rs` …）、`tree`（实例表）、`ui`（`UiRuntime`：挂载、卸载、`sync`、路由入口）、`router`（单跳投递 + 定时器）、`theme`（TDesign token）、`util`（控件共享的小工具）。
+- `widget` 内部分工：`widget/` 根是**框架**——`component`（用户面 `Component` + `ComponentAdapter`）、`ctx`（内部 `Widget` 契约 / `Ctx` / 句柄）、`shortcuts`（组件级构造 + `edit_layout` / `edit_visual`）、`tree`（实例表）、`ui`（`UiRuntime`：挂载、卸载、`sync`、路由入口）、`router`（单跳投递 + 定时器）、`theme`（TDesign token）、`arena`（实例发号）；`widget/controls/` 是**具体控件**，一个控件一个同名文件（`button.rs` / `text_field.rs` / `tree_view.rs` …）加 `util`（控件共享小工具），由 `controls/mod.rs` 统一重导出，框架不认识任何具体控件。
 - 主题 `UiTheme` 是 TDesign token 表，住在 `widget`，构建期解析进 `Style`；绘制层不认识主题。
 
 ## 常用命令
