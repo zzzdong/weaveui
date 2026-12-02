@@ -56,26 +56,30 @@ geom / text / render / platform
 按实例去重，`EventFlow::Handled` 停止冒泡；命令从 origin 沿逻辑树冒泡。
 内置控件在 `on_event` 里显式写样式，DOM 不再保存 `InteractionState`，绘制层也不再解析状态覆盖。
 已迁移为 Widget 实例的控件：`Button` / `Checkbox` / `Switch` / `Link` / `Tag` / `Badge` /
-`Loading` / `TextField` / `InputNumber` / `Slider` / `Tabs` / `List` / `RadioGroup` /
+`Loading` / `Input` / `InputNumber` / `Slider` / `Tabs` / `List` / `RadioGroup` /
 `Breadcrumb` / `Collapse` / `Steps` / `Pagination` / `Select` / `MenuItem` / `MenuBar` /
 `VirtualList` / `Tree` / `Progress` / `Alert` / `Avatar` / `Statistic` / `Empty` / `Divider` /
 `Card` / `Row` / `Column` / `Center` / `Space` / `Grid` / `Scroll` / `Text` / `Message`
 （值句柄 + 隐藏实例），事件与主题同步自动派发。
 勾选 / 开关 / 选中状态由宿主持有并通过对应 setter 写入；文本与滑块值以 DOM 原语为
-唯一真相，经 `value(cx)` 读回；`InputNumber` 内部的 `TextField` 是逻辑子实例；
+唯一真相，经 `value(cx)` 读回；`InputNumber` 内部的 `Input` 是逻辑子实例；
 `Loading` 自己 tick 与预约帧；`Collapse` 自己消费标题点击。
-其余控件按 `docs/CONTROL-AS-WIDGET.md` 继续迁移，迁移后宿主不再手动转发。
+全部控件已迁移为「值句柄 + 隐藏实例 + 直写 DOM」，宿主不再手动转发，也没有属性消息通道。
 挂载入口是 `Runtime::mount(component)`，返回 `WidgetHandle { id, root: Element }`；
 子组件用 `Ctx::mount(parent, component)` 内嵌，递归卸载、主题 `sync` 与事件路由都走
 `WidgetTree`（结构与归属的唯一真源仍是 DOM）；子级可用 `Ctx::post_to_parent` 显式通知父级，
 命令默认仍是单跳投递。宿主取回组件用 `Runtime::component_mut::<T>(id)`。
 
-控件（命名对齐 TDesign）：`Text` / `Button` / `Column` / `Row` / `Center` / `Space` / `TextField` /
+控件（命名对齐 TDesign）：`Text` / `Button` / `Column` / `Row` / `Center` / `Space` / `Input` /
 `InputNumber` / `Divider` / `Tag` / `Progress` / `Checkbox` / `Switch` / `RadioGroup` / `Tabs` /
 `List` / `Tree` / `Select` / `MenuItem` / `MenuBar` / `Slider` / `Scroll` / `Message` / `Loading` /
 `Alert` / `Avatar` / `Badge` / `Breadcrumb` / `Card` / `Collapse` / `Empty` / `Link` / `Pagination` /
-`Statistic` / `Steps`。端到端样例：`cargo run --example widget_demo`。
-测试：`tests/widget.rs` 覆盖点击、局部重绘、静止帧、卸载、输入框打字、兄弟命中、
+`Statistic` / `Steps`。端到端样例：`cargo run --example gallery`（纯代码）与
+`cargo run --example xml_gallery --features markup`（XML）；最小样例是 `counter` / `xml_counter`。
+测试：`tests/widget_core.rs`（核心闭环 / 基础控件）、`widget_events.rs`（事件、焦点、定时器）、
+`widget_layout.rs`（布局与容器）、`widget_lifecycle.rs`（挂载 / 卸载 / 结构删除）、
+`widget_permissions.rs`（写入权）、`widget_overlays.rs`（菜单 / Dialog / 模态）共享
+`tests/common/mod.rs` 的夹具，覆盖点击、局部重绘、静止帧、卸载、输入框打字、兄弟命中、
 勾选与进度联动、开关/单选、选项卡/列表/树、浮层开合、下拉选择、菜单选中/右键定位、滑块、消息定时、加载动画、
 数字输入、主题切换、拖放、滚动、嵌套 Widget 挂载/通知/递归卸载。
 
@@ -84,7 +88,7 @@ geom / text / render / platform
 - 后端只有一条真实路径：Taitank 风格 flex + `render::cpu`（vello_cpu）区域光栅化，没有占位实现；`render::backend::Renderer` 是预留的 GPU 后端边界。
 - `platform` 是默认 feature（`winit` + `softbuffer`）；`--no-default-features` 时可用 `NoHost` 离屏跑完整链路。
 - 模块：`geom`、`id`、`dom`（`data` / `style` / `store` / `handle` / `event` / `hit` / `invalidate` / `behavior` / `overlay` / `scrollbar` / `slider`）、`layout`、`text`、`editor`、`render`（IR + 后端）、`scene`（DOM → 场景 + 帧缓冲）、`runtime`（`frame` / `overlay` / `drag` / `tooltip` / `measure` / `caret` / `env` / `damage`）、`widget`（各控件 + `component` / `ctx` / `shortcuts` / `tree` / `ui` / `arena` / `router` / `theme` / `util`）、`markup`（feature `markup`，XML 物化 + `Control` 句柄，见 `docs/XML-MVVM.md`）、`window`、`platform`。
-- `widget` 内部分工：`component`（用户面 `Component` + `ComponentAdapter`）、`ctx`（内部 `Widget` 契约 / `Ctx` / 句柄）、`shortcuts`（组件级构造 + `edit_layout` / `edit_visual`）、每个控件一个同名文件（`button.rs` / `text_field.rs` / `tree_view.rs` …）、`tree`（实例表）、`ui`（`UiRuntime`：挂载、卸载、`sync`、路由入口）、`router`（单跳投递 + 定时器）、`theme`（TDesign token）、`util`（控件共享的小工具）。
+- `widget` 内部分工：`widget/` 根是**框架**——`component`（用户面 `Component` + `ComponentAdapter`）、`ctx`（内部 `Widget` 契约 / `Ctx` / 句柄）、`shortcuts`（组件级构造 + `edit_layout` / `edit_visual`）、`tree`（实例表）、`ui`（`UiRuntime`：挂载、卸载、`sync`、路由入口）、`router`（单跳投递 + 定时器）、`theme`（TDesign token）、`arena`（实例发号）；`widget/controls/` 是**具体控件**，一个控件一个同名文件（`button.rs` / `input.rs` / `tree_view.rs` …）加 `util`（控件共享小工具），由 `controls/mod.rs` 统一重导出，框架不认识任何具体控件。
 - 主题 `UiTheme` 是 TDesign token 表，住在 `widget`，构建期解析进 `Style`；绘制层不认识主题。
 
 ## 常用命令
@@ -95,8 +99,10 @@ cargo clippy --all-targets --all-features -- -D warnings  # lint 门禁
 cargo fmt --check                                # 格式门禁
 cargo check --no-default-features --all-targets  # 无窗口 / 无宏路径
 cargo check --examples --all-features            # 示例编译
-cargo run --example widget_demo                  # 真实窗口端到端样例（需图形环境）
-cargo run --example xml_counter --features markup # XML 视图样例（需图形环境）
+cargo run --example counter                       # 最小纯代码样例（需图形环境）
+cargo run --example xml_counter --features markup  # 最小 XML 样例（需图形环境）
+cargo run --example gallery                       # 全控件画廊（纯代码，需图形环境）
+cargo run --example xml_gallery --features markup  # 全控件画廊（XML，需图形环境）
 ```
 
 ---
@@ -144,7 +150,7 @@ cargo run --example xml_counter --features markup # XML 视图样例（需图形
 `Space` / `Divider` / `Tag` / `Progress` / `Checkbox` / `Switch` / `RadioGroup` / `Tabs` /
 `List` / `VirtualList` / `Tree` / `Select` / `MenuItem` / `MenuBar` / `Slider` / `Scroll` /
 `Message` / `Loading` / `Alert` / `Avatar` / `Badge` / `Breadcrumb` / `Card` / `Collapse` /
-`Empty` / `Link` / `Pagination` / `Statistic` / `Steps` / `TextField` / `InputNumber`。
+`Empty` / `Link` / `Pagination` / `Statistic` / `Steps` / `Input` / `InputNumber`。
 
 **交互**：文本编辑（选区 / IME / 撤销重做 / 剪贴板 / 按词移动）、拖放（4px 阈值 + 负载）、
 右键 `ContextClick` 与辅助键 `AuxClick`、滚轮与惯性、滚动条拖动、DPI 缩放、多窗口、
@@ -165,7 +171,11 @@ markup 未支持 `Menu` / `Tree` / `Message` / `Image` 标签。
 ## 避坑清单
 
 - `Runtime::run_frame` 只做编排；交互策略归 `runtime/overlay.rs` 与原语行为，失效判定由改变状态的一方直接报告（原语 `Effect` 与 `dom::invalidate` 的 `Invalidations` 汇入同一 `Damage` / `layout_dirty`）。
-- **不要再写控件事件 / 主题转发**：`Button`、`TextField`、`Tabs`、`VirtualList` 等已迁移控件由框架自动派发；宿主只维护业务状态并调用 setter。markup 也不生成 `on_event` / `on_command` 转发。
+- **不要再写控件事件 / 主题转发**：`Button`、`Input`、`Tabs`、`VirtualList` 等控件由框架自动派发；宿主只维护业务状态并调用 setter。markup 也不生成 `on_event` / `on_command` 转发。
+- **控件 setter 直接写 DOM**：没有属性消息通道（`Ctx::tell` / `Widget::apply_msg` / `StyleMsg` 已删除）。句柄持有要写的节点，`set_*` 就是一次 `cx.set_text` / `edit_layout` / `edit_visual`；需要跟着主题重算的配置（variant、选中项）放共享 `Rc<Cell>` 状态，句柄与实例读同一份。
+- **写入权 = 自己的逻辑子树**（自己 + 全部逻辑后代）：宿主可以写子控件节点，子写父、兄弟互写仍 panic。控件 `sync` 一律 `edit_*`，只碰自己托管的字段，否则会擦掉宿主写入。
+- **持久语义住 DOM**：disabled = `PointerEvents::None`、checked = 标记节点存在、expanded = 容器 `display`、selected = 行样式；实例只保留 hover / pressed / focus。
+- **浮层按归属开**：`Ctx::open_overlay(spec)` 归自己，`Ctx::open_overlay_for(owner, spec)` 代逻辑子树内的实例开层（`owner` 取 `WidgetHandle::id` 或 `ctl.handle(cx).id`）；全部值句柄统一暴露 `pub fn handle(&self, cx) -> WidgetHandle`（`super::util::impl_widget_handle!` 生成），**句柄只存 `root`，id 由 `Node.owner` 反查**（`Ctx::handle_of`），不存第二份身份。`OverlayHandle.owner` 决定 `OverlayDismiss` 落点与卸载级联，关层不会把浮层根自己的 owner 判成「随结构消失」。
 - `ctx.mount` 返回的是**预留** `WidgetId`（发号与入表解耦）：发号当场可得，入表在本批派发收尾（卸载 → 挂载 → 投递），因此同一批里不要用 `WidgetTree::component_mut` 读刚挂上的实例；卸载后 id 因代际提升而失效，用 `WidgetTree::contains` 判定。`WidgetId` 只能由 `widget::Arena` 发号，不要在外面构造。
 - 派发产物是**所有副作用通道的并集**（`CommandOutcome` 的 `commands` / `timers` / `mounts` / `unmounts`）：`handle_command` / `handle_event` / `sync_one` / `tick` 四处都要同步收口，新增通道必须同步，否则批末的挂载与投递会被静默丢弃。
 - `Ctx` 只能在派发期由 `WidgetTree` 构造（没有 `Default` / 公开构造函数）；向下驱动只有两条通道：`ctx.post(cmd)` 投给自己（下一轮路由），`ctx.post_to_parent(cmd)` 显式通知直接父级。子组件按 `ctx.mount` 内嵌，不要试图直接改别人的节点（`set_*` 有 owner 校验）。
@@ -218,8 +228,9 @@ markup 未支持 `Menu` / `Tree` / `Message` / `Image` 标签。
 - Tooltip 是节点属性（`Dom::set_tooltip`），Runtime 统一做 0.5 s 延时与锚定气泡浮层；
   不要自己监听 Enter 排定时器。气泡内容不参与命中，不会抢走 hover。
 - XML 视图（feature `markup`）只物化一次，之后仍由 `Ctx` 直写：`flush` 只写脏位对应的
-  字段；样式属性是"读-改-写"合并，写回走 `set_layout` / `set_visual`（`markup` 内部的
-  `Style` 只做构造值，不要用 `Style::default()` 覆盖已有节点）。
+  字段；`Ref<T>` 字段不生成 setter、不占脏位，改由 `flush` 末尾的版本扫描按字段重放
+  （`tests/markup_ref.rs`）。样式属性是"读-改-写"合并，写回走 `set_layout` / `set_visual`
+  （`markup` 内部的 `Style` 只做构造值，不要用 `Style::default()` 覆盖已有节点）。
   主题切换顺序固定为「结构节点 `Baseline` → 控件 `sync` → 重放 XML 样式 → 显隐」，
   否则覆盖值会粘住旧主题，或把 `<Div display="none">` 改成可见。
 - XML 事件属性用连字符（`on-click`）而不是 `on:click`：`on:` 是命名空间前缀，未声明
@@ -227,6 +238,9 @@ markup 未支持 `Menu` / `Tree` / `Message` / `Image` 标签。
 - XML 视图做窗口自适应：根节点写 `fill="viewport"`（根的父容器是视口，主轴默认按内容尺寸，
   不声明就永远撑不满），内容区用 `<Scroll grow="1">` 吃掉剩余高度。容器默认
   `align-items: stretch`（CSS `normal` 语义），要内容宽度写 `align="start"`。
+- WSLg 会同时给 `WAYLAND_DISPLAY` 与 `DISPLAY`，但 wayland socket 常连不上
+  （`Connection reset by peer`）；`platform::winit::build_event_loop` 在 WSL 下检测到
+  `DISPLAY` 时直接强制 X11（其它 Linux 仅在建循环失败时回退），示例不要自己清环境变量。
 - 多窗口：平台层一窗口一份 `Runtime`/`Host`；XML 子窗口用
   `<Window id open="{bool}" vm="VmType" title width height>`，子窗口类型必须也是
   `#[view_model(..., ui)]`。关窗按 `WindowTicket`（opener 投递时即返回），不要等 `WindowId`；

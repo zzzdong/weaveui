@@ -12,8 +12,9 @@ use std::sync::Arc;
 use crate::dom::{Element, FontSpec, Kind, LayoutStyle, NodeData, VisualStyle};
 use crate::geom::{Rect, Size};
 
+use super::controls::{Button, Center, Column, Divider, Progress, Row, Tag, Text};
 use super::ctx::Ctx;
-use super::{Button, Center, Column, ControlTone, Divider, Progress, Row, Tag, Text};
+use super::theme::ControlTone;
 
 impl Ctx<'_> {
     /// 新建一个**未挂载**的容器节点（组件根）。

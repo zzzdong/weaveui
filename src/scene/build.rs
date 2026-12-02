@@ -620,6 +620,11 @@ fn shadow_nodes(rect: Rect, radii: Corners, shadow: ShadowSpec) -> Vec<SceneNode
 }
 
 /// 矢量图标：把归一化路径等比映射到布局盒中心，并按同一比例缩放描边。
+///
+/// 路径保持 `0..1` 归一化坐标并由 `Arc` 共享；缩放 / 平移写在节点 `transform` 上。
+/// vello 先在局部空间展开描边再应用变换，所以 `stroke_width` 不乘 `side` 也会得到
+/// 相同线宽；填充型路径在 `dom::icon` 解析期已闭合，这里用 `closed = false` 直接填充，
+/// 每帧不再复制任何 `BezPath`。
 fn icon_node(rect: Rect, icon: Icon, color: Color) -> SceneNode {
     let geometry = icon.geometry();
     let side = rect.width().min(rect.height());
@@ -627,8 +632,6 @@ fn icon_node(rect: Rect, icon: Icon, color: Color) -> SceneNode {
         rect.min_x() + (rect.width() - side) / 2.0,
         rect.min_y() + (rect.height() - side) / 2.0,
     );
-    let mut path = geometry.path;
-    path.apply_affine(Affine::new([side, 0.0, 0.0, side, origin.x, origin.y]));
 
     let style = if geometry.filled {
         FillStrokeStyle::fill(color)
@@ -637,18 +640,20 @@ fn icon_node(rect: Rect, icon: Icon, color: Color) -> SceneNode {
             fill: None,
             stroke: Some(Stroke {
                 color,
-                width: geometry.stroke_width * side,
+                width: geometry.stroke_width,
                 line_cap: LineCap::Round,
                 line_join: LineJoin::Round,
                 ..Stroke::default()
             }),
         }
     };
-    SceneNode::new(Draw::Path {
-        path,
+    let mut node = SceneNode::new(Draw::Path {
+        path: Arc::clone(&geometry.path),
         style,
-        closed: geometry.filled,
-    })
+        closed: false,
+    });
+    node.transform = Some(Affine::new([side, 0.0, 0.0, side, origin.x, origin.y]));
+    node
 }
 
 /// 滚动条图元：几何完全来自 [`ScrollbarMetrics`]，与命中、拖动同源。
@@ -720,5 +725,44 @@ fn shape_element(rect: Rect, radii: Corners, style: FillStrokeStyle) -> Draw {
         rect,
         radii: CornerRadii::new(radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left),
         style,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geom::PathEl;
+    use crate::render::NodeKind;
+
+    #[test]
+    fn icon_node_shares_the_normalized_path_and_scales_via_transform() {
+        let rect = crate::geom::rect(10.0, 20.0, 24.0, 24.0);
+        let node = icon_node(rect, Icon::Close, Color::BLACK);
+        let NodeKind::Draw(Draw::Path { path, closed, .. }) = &node.kind else {
+            panic!("图标必须是路径图元");
+        };
+        assert!(
+            Arc::ptr_eq(path, &Icon::Close.geometry().path),
+            "图标路径必须共享缓存，不能每帧克隆 BezPath"
+        );
+        assert!(!*closed, "描边图标不应在绘制期闭合路径");
+
+        let transform = node.transform.expect("缩放 / 平移必须走节点变换");
+        let top_left = transform * Point::new(0.0, 0.0);
+        assert_eq!((top_left.x, top_left.y), (10.0, 20.0));
+        let bottom_right = transform * Point::new(1.0, 1.0);
+        assert_eq!((bottom_right.x, bottom_right.y), (34.0, 44.0));
+    }
+
+    #[test]
+    fn filled_icon_is_preclosed_so_the_backend_never_copies_it() {
+        let rect = crate::geom::rect(0.0, 0.0, 16.0, 16.0);
+        let node = icon_node(rect, Icon::named("add-circle-filled"), Color::BLACK);
+        let NodeKind::Draw(Draw::Path { path, closed, style }) = &node.kind else {
+            panic!("图标必须是路径图元");
+        };
+        assert!(!*closed, "填充型已在解析期闭合");
+        assert!(style.fill.is_some(), "填充型图标必须走 fill");
+        assert!(matches!(path.elements().last(), Some(&PathEl::ClosePath)));
     }
 }

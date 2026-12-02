@@ -240,15 +240,19 @@ impl OverlaySpec {
     /// `anchor` 取不到时（key 已卸载）退化为整窗居中；空间不足时贴附侧翻转，
     /// 最后统一钳制到 `[margin, viewport - content - margin]`。
     /// 布局引擎在求解浮层根时直接以这个坐标作为绝对原点，不产生"先放原点再挪"的中间态。
+    /// `stack_offset` 由布局层按同屏 `TopCenter` 浮层的累计高度给出，用于多条消息堆叠。
     #[must_use]
-    pub fn origin(&self, viewport: Size, content: Size, anchor: Option<Rect>) -> Point {
+    pub fn origin(&self, viewport: Size, content: Size, anchor: Option<Rect>, stack_offset: f64) -> Point {
         let (x, y) = match (self.placement, anchor) {
             // 锚定浮层的锚点被卸载时，显式退化为整窗居中（不是静默兜底）。
             (Placement::Center, _) | (Placement::Anchored { .. }, None) => (
                 (viewport.width - content.width) / 2.0,
                 (viewport.height - content.height) / 2.0,
             ),
-            (Placement::TopCenter { offset_y }, _) => ((viewport.width - content.width) / 2.0, self.margin + offset_y),
+            (Placement::TopCenter { offset_y }, _) => (
+                (viewport.width - content.width) / 2.0,
+                self.margin + offset_y + stack_offset,
+            ),
             (Placement::At { x, y }, _) => (x, y),
             (Placement::Anchored { side, align, .. }, Some(rect)) => {
                 let cross_x = |width: f64| match align {
@@ -334,5 +338,22 @@ impl OverlayEntry {
     #[must_use]
     pub fn mask_identity(&self) -> Option<(Element, Color)> {
         self.spec.mask.map(|color| (self.root, color))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OverlaySpec;
+    use crate::geom::Size;
+
+    #[test]
+    fn top_center_stack_offset_shifts_only_y() {
+        let spec = OverlaySpec::top_center().offset_y(24.0).fit_content();
+        let viewport = Size::new(400.0, 300.0);
+        let content = Size::new(100.0, 40.0);
+        let first = spec.origin(viewport, content, None, 0.0);
+        let second = spec.origin(viewport, content, None, 48.0);
+        assert_eq!(first.x, second.x, "堆叠只改纵向位置");
+        assert_eq!(second.y - first.y, 48.0);
     }
 }

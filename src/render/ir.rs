@@ -763,9 +763,12 @@ pub enum Element {
         sweep_angle: f64,
         style: FillStrokeStyle,
     },
-    /// Closed / open path, using a kurbo Bézier path.
+    /// Closed / open path, using a shared kurbo Bézier path.
+    ///
+    /// `path` is shared (`Arc`) so repeated primitives (icons) do not copy geometry per
+    /// frame; the owning [`SceneNode`] carries any scale / translation via `transform`.
     Path {
-        path: BezPath,
+        path: Arc<BezPath>,
         style: FillStrokeStyle,
         /// `true` means a closed path (used for filling).
         closed: bool,

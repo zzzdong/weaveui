@@ -1,67 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- XML 描述 UI：标签 = 现有控件，属性 = 构造参数 / 样式 / 绑定。
-     `fill="viewport"` + 内部 `<Scroll grow="1">`：窗口怎么改，界面跟着改。 -->
-<Column id="root" fill="viewport" padding="20" gap="12">
-  <Text id="title" font="@font-title-large" text="{title}"/>
-  <Text id="hint" color="@text-color-secondary" text="改数值 → 调 set_xxx → flush → 节点被写。"/>
-
-  <Divider/>
-
-  <!-- 内容区吃掉剩余高度；窗口拉窄/拉矮时滚动而不是被裁掉。 -->
-  <Scroll id="content" grow="1" bg="@bg-color-container" gap="12">
-    <Row gap="8" align="center">
-      <Button id="inc" label="+1" on-click="Increment"/>
-      <Button id="reset" label="归零" variant="outline" on-click="Reset"/>
-      <Text id="count" text="{count}"/>
-    </Row>
-
-    <TextField id="name" placeholder="你的名字" value="{name}" on-change="Rename"/>
-
-    <Row gap="8" align="center">
-      <Switch id="running" on="{running}" on-change="Toggle"/>
-      <Text id="running_label" text="开关（点一下）"/>
-    </Row>
-
-    <Slider id="volume" min="0" max="100" value="{volume}" on-change="Volume"/>
-    <Progress id="bar" value="{volume}"/>
-
-    <if id="adv" test="{advanced}">
-      <Text text="高级选项已展开" color="@text-color-secondary"/>
-    </if>
-
-    <Button id="toggle_adv" label="切换高级选项" variant="text" on-click="ToggleAdvanced"/>
-
-    <Collapse id="panel" title="折叠面板（点标题展开，控件自己处理）">
-      <Text text="被折叠的内容：这条点击不会变成业务动作。" color="@text-color-secondary"/>
-    </Collapse>
-
-    <Button id="ask" label="重置确认（对话框）" variant="outline" on-click="Ask"/>
-
+<!-- 与 counter.rs 同款界面：居中显示的数字，加 / 减 / 重置三个按钮。 -->
+<Column id="root" fill="viewport" align="center" justify="center" gap="16">
+  <Text id="count" font="@font-title-large" text="{count}"/>
   <Row gap="8" align="center">
-    <Button id="open_settings" label="打开设置窗口" variant="outline" on-click="OpenSettings"/>
-    <Button id="close_settings" label="关闭设置窗口" variant="text" on-click="CloseSettings"/>
+    <Button id="dec" label="−1" on-click="Decrement"/>
+    <Button id="reset" label="Reset" on-click="Reset"/>
+    <Button id="inc" label="+1" on-click="Increment"/>
   </Row>
-  <Window id="settings" open="{show_settings}" on-close="SettingsClosed"
-          vm="SettingsVm" title="设置" width="340" height="220"/>
-
-    <Divider/>
-
-    <Text id="list_hint" color="@text-color-secondary" text="重复区：按 key 复用行，删一行只删那一行。"/>
-    <for id="todos" each="{todos}" key="id">
-      <Row id="todo" gap="8" align="center">
-        <Text id="todo_title" text="{title}"/>
-        <Button id="todo_remove" label="删除" variant="text" on-click="RemoveTodo"/>
-      </Row>
-    </for>
-    <Button id="add_todo" label="+ 添加一项" on-click="AddTodo"/>
-  </Scroll>
-
-  <!-- 浮层不进主树：由 open 绑定在打开时才建。 -->
-  <Dialog id="confirm" open="{ask_open}" on-dismiss="Dismiss">
-    <Text text="确定要把计数清零吗？"/>
-    <Row gap="8">
-      <Button id="confirm_ok" label="确定重置" on-click="ConfirmReset"/>
-      <Button id="confirm_cancel" label="取消" variant="outline" on-click="Dismiss"/>
-    </Row>
-  </Dialog>
 </Column>

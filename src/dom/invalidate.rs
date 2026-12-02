@@ -243,6 +243,7 @@ mod tests {
             selection_color: None,
             passive: false,
             ime: true,
+            context_menu: true,
         };
         let mut new = old.clone();
         if let NodeData::TextInput { initial, .. } = &mut new {

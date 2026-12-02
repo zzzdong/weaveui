@@ -7,25 +7,38 @@
 //! 也就不会绕过 `Ctx` 去操作节点表。
 
 use std::any::Any;
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::dom::{
-    Dom, Element, EventFlow, LayoutStyle, Node, NodeData, OverlayEntry, OverlaySpec, PrimitiveState, RawCommand, Style,
-    UiEvent, VisualStyle, WidgetId,
+    Dom, EditAction, Element, EventFlow, LayoutStyle, Node, NodeData, OverlayEntry, OverlaySpec, PrimitiveState,
+    RawCommand, Style, UiEvent, VisualStyle, WidgetId,
 };
 
 use super::arena::Reserver;
 use super::component::{Component, ComponentAdapter};
 use super::theme::UiTheme;
-use super::tree::{PendingAction, PendingMount, PendingTell, PendingUnmount, TimerRequest};
+use super::tree::{PendingAction, PendingMount, PendingUnmount, TimerRequest};
 
-/// 命令、定时器、控制消息与向上动作的写入通道。
+/// 一条待执行的程序化编辑动作。
+#[derive(Debug, Clone)]
+pub(crate) struct PendingEdit {
+    /// 目标输入框。
+    pub(crate) target: Element,
+    /// 编辑动作。
+    pub(crate) action: EditAction,
+}
+
+/// 程序化编辑动作队列：控件写入，`Runtime` 帧首取走。
+pub(crate) type PendingEdits = Rc<RefCell<Vec<PendingEdit>>>;
+
+/// 命令、定时器、编辑动作与向上动作的写入通道。
 pub(crate) struct EffectSink<'a> {
     pub(crate) posted: &'a mut Vec<RawCommand>,
     pub(crate) timers: &'a mut Vec<TimerRequest>,
-    pub(crate) tells: &'a mut Vec<PendingTell>,
     pub(crate) actions: &'a mut Vec<PendingAction>,
+    pub(crate) edits: PendingEdits,
 }
 
 /// 挂载 / 卸载请求与 id 发号器。
@@ -42,6 +55,11 @@ pub struct Ctx<'a> {
     dom: &'a mut Dom,
     owner: WidgetId,
     parent: Option<WidgetId>,
+    /// 当前实例的 DOM 根（构建期为未知，用空句柄）。
+    ///
+    /// 只服务于「不能删除自己根节点」的断言：删根会让实例留在实例表里却没有任何
+    /// 节点可写，后续全部写入静默 no-op。
+    root: Element,
     /// 结构写入允许的目标父节点 owner 集合（自己 + 逻辑后代）。
     structure_owners: Vec<WidgetId>,
     /// 主题是共享只读句柄：控件在跨 `&mut self` 借用时用 [`Ctx::theme_shared`] 克隆，
@@ -49,8 +67,8 @@ pub struct Ctx<'a> {
     theme: Rc<UiTheme>,
     posted: &'a mut Vec<RawCommand>,
     timers: &'a mut Vec<TimerRequest>,
-    tells: &'a mut Vec<PendingTell>,
     actions: &'a mut Vec<PendingAction>,
+    edits: PendingEdits,
     mounts: &'a mut Vec<PendingMount>,
     unmounts: &'a mut Vec<PendingUnmount>,
     removed: &'a mut Vec<WidgetId>,
@@ -58,10 +76,14 @@ pub struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
+    // 构造函数只被实例表与派发路径调用；参数是各副作用通道的拆分借用，聚成结构体
+    // 反而会让调用点多一层解构。
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         dom: &'a mut Dom,
         owner: WidgetId,
         parent: Option<WidgetId>,
+        root: Element,
         structure_owners: Vec<WidgetId>,
         theme: Rc<UiTheme>,
         effects: EffectSink<'a>,
@@ -71,12 +93,13 @@ impl<'a> Ctx<'a> {
             dom,
             owner,
             parent,
+            root,
             structure_owners,
             theme,
             posted: effects.posted,
             timers: effects.timers,
-            tells: effects.tells,
             actions: effects.actions,
+            edits: effects.edits,
             mounts: mounts.mounts,
             unmounts: mounts.unmounts,
             removed: mounts.removed,
@@ -88,6 +111,18 @@ impl<'a> Ctx<'a> {
     #[must_use]
     pub fn widget_id(&self) -> WidgetId {
         self.owner
+    }
+
+    /// 某个根节点背后的实例句柄（`root` 的归属就是实例 id）。
+    ///
+    /// 节点不属于任何实例时（`Grid::configure` 这类工具路径、或已卸载节点）返回
+    /// `WidgetId::null()`，调用方可先看 `WidgetHandle::id.is_null()`。
+    #[must_use]
+    pub fn handle_of(&self, root: Element) -> WidgetHandle {
+        WidgetHandle {
+            id: self.owner_of(root).unwrap_or_else(WidgetId::null),
+            root,
+        }
     }
 
     /// 逻辑父实例（顶层 Widget 返回 `None`）。
@@ -122,17 +157,20 @@ impl<'a> Ctx<'a> {
 
     /// 挂到父节点末尾。
     pub fn append(&mut self, parent: Element, child: Element) {
-        self.assert_structure_parent(parent);
-        self.assert_owned(child);
+        self.assert_write(parent);
+        self.assert_write(child);
         self.dom.attach(parent, child);
     }
 
-    /// 结构写入只允许进入自己的逻辑子树（宿主可往 Card body 放节点）。
-    fn assert_structure_parent(&self, parent: Element) {
-        let owner = self.dom.owner_of(parent);
+    /// 写入权：自己的逻辑子树（自己 + 逻辑后代）。
+    ///
+    /// 控件节点归属控件实例（事件 / 主题 / 定时器按归属自动到达），但宿主必须能改它——
+    /// 否则每个 setter 都要退化成消息。子写父、兄弟互写仍被拒绝，避免跨实例偷改。
+    fn assert_write(&self, node: Element) {
+        let owner = self.dom.owner_of(node);
         debug_assert!(
             owner == Some(self.owner) || owner.is_some_and(|owner| self.structure_owners.contains(&owner)),
-            "Widget 只能往自己的逻辑子树里写结构"
+            "Widget 只能写自己逻辑子树内的节点"
         );
     }
 
@@ -141,72 +179,55 @@ impl<'a> Ctx<'a> {
     /// 子树里可能挂着别的 Widget（`Ctx::mount` 的产物）：它们随结构一起消失，
     /// 实例身份交回批末清理。自己拥有的节点不在此列——重建自己的子节点不该卸载自己。
     pub fn remove(&mut self, node: Element) {
-        self.assert_structure_parent(node);
+        self.assert_write(node);
+        debug_assert!(node != self.root, "不能删除自己的 DOM 根；卸载组件请用 Ctx::unmount");
         let removed = self.dom.remove_subtree(node);
         self.take_owners(removed.owners);
     }
 
     /// 写布局属性：只产生重排通道的失效。
     pub fn set_layout(&mut self, node: Element, layout: LayoutStyle) {
-        self.assert_visual_write(node);
+        self.assert_write(node);
         self.dom.set_layout(node, layout);
     }
 
     /// 写视觉属性：只产生重绘通道的失效。
     pub fn set_visual(&mut self, node: Element, visual: VisualStyle) {
-        self.assert_visual_write(node);
+        self.assert_write(node);
         self.dom.set_visual(node, visual.clone());
-    }
-
-    /// 文本叶子没有独立状态机，宿主只存 `root` 时允许在逻辑子树内改样式；
-    /// 其它控件节点仍要求严格 owner。
-    fn assert_visual_write(&self, node: Element) {
-        let is_text = self
-            .dom
-            .get(node)
-            .is_some_and(|node| node.data().kind() == crate::dom::Kind::Text);
-        if is_text {
-            self.assert_structure_parent(node);
-        } else {
-            self.assert_owned(node);
-        }
-    }
-
-    /// 写既有节点的布局（工具路径：调用方明确知道这是逻辑子树内的节点）。
-    pub(crate) fn set_layout_external(&mut self, node: Element, layout: LayoutStyle) {
-        self.assert_structure_parent(node);
-        self.dom.set_layout(node, layout);
-    }
-
-    /// 写既有节点的视觉属性（工具路径）。
-    pub(crate) fn set_visual_external(&mut self, node: Element, visual: VisualStyle) {
-        self.assert_structure_parent(node);
-        self.dom.set_visual(node, visual);
     }
 
     /// 写数据。
     pub fn set_data(&mut self, node: Element, data: NodeData) {
-        self.assert_owned(node);
+        self.assert_write(node);
         self.dom.set_data(node, data);
     }
 
     /// 写文本内容（只对 `Text` 节点生效）。
     pub fn set_text(&mut self, node: Element, text: impl Into<Arc<str>>) {
-        // 文本内容没有独立状态机，宿主把 Text 句柄只存成 `root` 时允许直接改写；
-        // 控件自己的 `sync` 不会重写文本，因此不会出现两份内容打架。
-        self.assert_visual_write(node);
+        self.assert_write(node);
         self.dom.set_text(node, text);
     }
 
     /// 程序化写输入框文本（编辑真值仍是原语状态）。
     pub fn set_value(&mut self, node: Element, value: &str) {
-        self.assert_owned(node);
+        self.assert_write(node);
         self.dom.set_value(node, value);
+    }
+
+    /// 请求对某个输入框执行程序化编辑（右键菜单 / 控件联动）。
+    ///
+    /// 编辑需要 `Env`（剪贴板、插入符几何），只在事件派发期可用，因此这里只排队：
+    /// `Runtime` 在下一帧开头把它转成 `RawEventKind::Edit` 投给该输入框，
+    /// 与快捷键走同一套实现。目标当前没有焦点时静默忽略。
+    pub fn request_text_edit(&mut self, node: Element, action: EditAction) {
+        self.assert_write(node);
+        self.edits.borrow_mut().push(PendingEdit { target: node, action });
     }
 
     /// 程序化写滑块值。
     pub fn set_slider(&mut self, node: Element, value: f64) {
-        self.assert_owned(node);
+        self.assert_write(node);
         self.dom.set_slider(node, value);
     }
 
@@ -214,15 +235,16 @@ impl<'a> Ctx<'a> {
     ///
     /// 已挂载的节点会被先摘再插，因此同一个方法兼顾插入、移动与列表重排。
     pub fn insert_before(&mut self, parent: Element, child: Element, before: Option<Element>) {
-        self.assert_structure_parent(parent);
+        self.assert_write(parent);
         // 子节点可以是本实例创建的普通节点，也可以是已挂在本实例逻辑子树里的控件根；
-        // 只校验目标容器归属，避免把 reorder 误判成跨实例写入。
+        // 两者都在写入白名单内，跨实例搬运节点仍被拒绝。
+        self.assert_write(child);
         self.dom.insert_before(parent, child, before);
     }
 
     /// 写入悬停提示（气泡由 Runtime 统一绘制，不是节点内容）。
     pub fn set_tooltip(&mut self, node: Element, text: Option<Arc<str>>) {
-        self.assert_owned(node);
+        self.assert_write(node);
         self.dom.set_tooltip(node, text);
     }
 
@@ -271,15 +293,6 @@ impl<'a> Ctx<'a> {
         });
     }
 
-    /// 给直接逻辑子实例发一条控制消息；批末、目标入表后统一应用。
-    pub(crate) fn tell(&mut self, target: WidgetId, msg: impl Any) {
-        self.tells.push(PendingTell {
-            from: self.owner,
-            target,
-            msg: Box::new(msg),
-        });
-    }
-
     /// 把命令重定向给逻辑父 Widget；顶层 Widget 没有父，调用无效。
     pub fn post_to_parent(&mut self, command: RawCommand) {
         if let Some(parent) = self.parent {
@@ -312,26 +325,26 @@ impl<'a> Ctx<'a> {
 
     /// 挂载任意运行时单元（框架内部：`Ctx::mount` 之外没有第二个入口）。
     pub(crate) fn mount_any(&mut self, parent: Element, mut widget: impl Widget) -> WidgetHandle {
-        self.assert_structure_parent(parent);
+        self.assert_write(parent);
         let id = self.reserver.reserve();
         let mut posted = Vec::new();
         let mut timers = Vec::new();
         let mut mounts = Vec::new();
         let mut unmounts = Vec::new();
-        let mut tells = Vec::new();
         let mut actions = Vec::new();
         let root = {
             let mut child = Ctx::new(
                 self.dom,
                 id,
                 Some(self.owner),
+                Element::default(),
                 vec![id],
                 Rc::clone(&self.theme),
                 EffectSink {
                     posted: &mut posted,
                     timers: &mut timers,
-                    tells: &mut tells,
                     actions: &mut actions,
+                    edits: Rc::clone(&self.edits),
                 },
                 MountSink {
                     mounts: &mut mounts,
@@ -344,12 +357,18 @@ impl<'a> Ctx<'a> {
         };
         self.dom.attach(parent, root);
         // 子实例是本实例的逻辑后代：挂载后父级可以继续往它的容器里写结构。
+        // build 期间新挂上的孙辈还没入表，这里一并纳入写入白名单，否则宿主在
+        // 同一个 build 里写「刚建好的复合控件内部的输入框」会被判成越界。
         if !self.structure_owners.contains(&id) {
             self.structure_owners.push(id);
         }
+        for mounted in &mounts {
+            if !self.structure_owners.contains(&mounted.id) {
+                self.structure_owners.push(mounted.id);
+            }
+        }
         self.posted.extend(posted);
         self.timers.extend(timers);
-        self.tells.extend(tells);
         self.actions.extend(actions);
         self.unmounts.extend(unmounts);
         // 先登记自己，再登记 build 期间产生的孙辈：flush 时父实例先入表。
@@ -385,17 +404,47 @@ impl<'a> Ctx<'a> {
 
     /// 开一层浮层：独立根（已归属当前 Widget），内容由调用方往 root 里建。
     pub fn open_overlay(&mut self, spec: OverlaySpec) -> OverlayHandle {
-        let root = self.dom.create_detached(self.owner, NodeData::Div, Style::default());
+        self.open_overlay_for(self.owner, spec)
+    }
+
+    /// 代**自己的逻辑子树内**的实例开一层浮层。
+    ///
+    /// 归属（`owner`）写进浮层根，决定三件事：
+    ///
+    /// 1. `OverlayDismiss` 回投给该实例（不是调用方）；
+    /// 2. 该实例卸载时浮层级联关闭；
+    /// 3. 浮层内容的写入权按该实例的逻辑子树校验。
+    ///
+    /// `owner` 取 `WidgetHandle::id`（`mount` 的返回值）或任意控件句柄的
+    /// `handle(cx).id`，必须是自己或自己的逻辑后代，否则 debug 下 panic。
+    /// 典型用法是宿主替子控件开下拉 / 菜单，而把「关不关」的决定权留在子控件手里；
+    /// 自己开层用
+    /// [`Ctx::open_overlay`]。
+    pub fn open_overlay_for(&mut self, owner: WidgetId, spec: OverlaySpec) -> OverlayHandle {
+        debug_assert!(
+            owner == self.owner || self.structure_owners.contains(&owner),
+            "只能代自己逻辑子树内的实例开浮层"
+        );
+        let root = self.dom.create_detached(owner, NodeData::Div, Style::default());
         self.dom.push_overlay(OverlayEntry { spec, root });
 
-        OverlayHandle { key: root, root }
+        OverlayHandle { key: root, root, owner }
     }
 
     /// 关掉一层浮层（连内容子树一起删）。
+    ///
+    /// 浮层根自身的归属实例不在「随结构删除而消失」之列：关层删的是浮层内容，
+    /// 不是实例的根节点。挂在浮层内容里的子实例仍会被清理。
     pub fn close_overlay(&mut self, handle: OverlayHandle) {
-        self.assert_owned(handle.root);
+        self.assert_write(handle.root);
+        let overlay_owner = self.dom.owner_of(handle.root);
         if let Some(removed) = self.dom.close_overlay(handle.root) {
-            self.take_owners(removed.owners);
+            let owners = removed
+                .owners
+                .into_iter()
+                .filter(|owner| Some(*owner) != overlay_owner)
+                .collect();
+            self.take_owners(owners);
         }
     }
 
@@ -404,14 +453,6 @@ impl<'a> Ctx<'a> {
         let owner = self.owner;
         self.removed
             .extend(owners.into_iter().filter(|removed| *removed != owner));
-    }
-
-    fn assert_owned(&self, node: Element) {
-        debug_assert_eq!(
-            self.dom.owner_of(node),
-            Some(self.owner),
-            "Widget 只能写自己创建/拥有的节点"
-        );
     }
 }
 
@@ -436,11 +477,6 @@ pub trait Widget: std::any::Any + 'static {
     /// 每帧推进（动画 / 轮询）。
     fn tick(&mut self, _dt: f64, _cx: &mut Ctx<'_>) {}
 
-    /// 解释一条控制消息；返回是否消费。业务组件保持默认拒绝。
-    fn apply_msg(&mut self, _msg: &mut dyn Any, _cx: &mut Ctx<'_>) -> bool {
-        false
-    }
-
     /// 处理直接逻辑子实例上报的动作；返回是否消费。
     fn on_child_action(&mut self, _from: WidgetId, _action: &mut dyn Any, _cx: &mut Ctx<'_>) -> bool {
         false
@@ -455,13 +491,6 @@ pub trait Widget: std::any::Any + 'static {
     fn accepts_drop_at(&self, _node: Element, _payload: &crate::dom::DragPayload) -> bool {
         false
     }
-}
-
-/// 宿主 / markup 对控件根节点的样式覆盖消息。
-#[derive(Debug, Clone)]
-pub(crate) struct StyleMsg {
-    pub(crate) layout: LayoutStyle,
-    pub(crate) visual: VisualStyle,
 }
 
 /// 子控件的句柄：id 用于命令寻址，root 用于插入 DOM。
@@ -480,4 +509,6 @@ pub struct OverlayHandle {
     pub key: Element,
     /// 内容根；往它里面建子树。
     pub root: Element,
+    /// 归属实例：`OverlayDismiss` 的落点，也是卸载级联的依据。
+    pub owner: WidgetId,
 }

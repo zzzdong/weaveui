@@ -106,8 +106,19 @@ fn main() {
 需要自绘（终端、画布、图表）时用 `Ctx::create` / `set_data` 这组原语写面，
 `Ctx` 仍然只接受 `Element`，不会把节点表暴露给业务。
 
-完整示例：`cargo run --example widget_demo`（标签页 / 输入 / 下拉 / 滑块联动进度 /
-勾选 / 开关 / 加载动画 / 消息浮层 / 内嵌组件 / 路由事件驱动的按钮）。
+## 示例
+
+四个入口，Counter 与 Gallery 各有纯代码 / XML 两版（均需图形环境）：
+
+| 示例 | 命令 | 内容 |
+|---|---|---|
+| Counter · 纯代码 | `cargo run --example counter` | 最小 `Component`：一个按钮改写文本节点 |
+| Counter · XML | `cargo run --example xml_counter --features markup` | 同一界面：VM 字段 + 一个命令方法 |
+| Gallery · 纯代码 | `cargo run --example gallery` | 全部公开控件与交互 |
+| Gallery · XML | `cargo run --example xml_gallery --features markup` | markup 支持的全部标签、绑定与重复区 |
+
+markup 尚未接入 `Space` / `VirtualList` / `Tree` / `MenuBar` / `MenuItem` / `Message`，
+这六个只在纯代码 Gallery 中演示；XML 版的对应位置改用 `Row` / `Column` / `<if>` 等标签。
 
 ## XML 视图 + ViewModel（feature `markup`）
 
@@ -146,12 +157,15 @@ XML 里 `<Window id="settings" open="{show}" vm="SettingsVm" title="设置" widt
 会打开一个**独立窗口**（自己的 `Runtime` 与 VM），父窗口改回 `open=false` 即按票据关闭。
 平台层本来就支持多窗口；宏把 `WindowOpener` 注入到视图里，不需要自己写窗口分派。
 
+字段也可以声明成 `weaveui::markup::Ref<T>`，绑定就改用帧末版本扫描：命令里
+`self.count.set(self.count.get() + 1)`，不需要 `cx`，也不需要生成的 setter；同一个
+`Ref` 克隆给多个 VM 即可跨组件共享。两种值源按字段类型自动选择，详见
+[`docs/XML-MVVM.md` §4.3.1](docs/XML-MVVM.md)。
+
 去掉 `ui` 则只生成 `View`：自己实现 `Component`，`command` 里
 `view.dispatch(cmd, cx, &mut vm)` 之后跟一次 `view.apply_all(cx, &vm)`。
 
-```bash
-cargo run --example xml_counter --features markup
-```
+运行命令见上表；`xml_counter` 与 `xml_gallery` 都需要 `markup` feature。
 
 ## 设计要点
 
@@ -160,7 +174,11 @@ cargo run --example xml_counter --features markup
 - **句柄即身份**：命令带 `target: WidgetId` 与 `key: Element`；复合控件把行存成 `Vec<Element>`，
   点击直接比较句柄，不再有 `child_key` / 槽位算术。`target` 是 origin，冒泡时由路由游标
   表示当前接收者。`NodeId` 只存在于 `Dom` 内部的 slotmap 里，业务面只出现不透明的 `Element`。
-- **控件自动派发**：全部公开控件（含 `Button` / `TextField` / `Tabs` / `Select` / `MenuBar` /
+  每个控件值句柄都有 `handle(cx) -> WidgetHandle`（`id` 由根节点归属反查，不另存一份）：
+  给任意控件配浮层用
+  `cx.open_overlay_for(button.handle(cx).id, OverlaySpec::anchored(button.root))`，
+  卸载用 `cx.unmount(button.handle(cx))`。
+- **控件自动派发**：全部公开控件（含 `Button` / `Input` / `Tabs` / `Select` / `MenuBar` /
   `VirtualList` / `Tree` / `Message`，以及 `Card` / `Row` / `Column` / `Grid` / `Scroll` 等容器）
   都是 `WidgetTree` 实例，事件与主题同步由框架派发；宿主只维护业务状态并调用 setter。
 - **原地改，不重建**：展开/收起、增删行都是 `Ctx` 的结构变更，DOM 在写入点记损伤。

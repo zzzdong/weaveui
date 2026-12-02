@@ -12,16 +12,17 @@ use std::sync::Arc;
 /// 所以接口不带实体 id。将来若真的需要跨实体查询，另开一个明确的能力接口，
 /// 而不是把 id 参数加回来再让实现全部忽略（那会让契约在说谎）。
 ///
-/// 界面上的**读取**能力放这里（光标定位、剪贴板读、滚动上限）；**写入**能力
+/// 界面上的**读取**能力放这里（剪贴板读、滚动上限）；**写入**能力
 /// 不走 trait——写剪贴板是副作用，由原语产出 [`Effect::Clipboard`](super::Effect::Clipboard)
 /// 交给 Runtime 在帧边界执行。
+///
+/// 光标定位不在能力接口里：输入框自己持有编辑器与内容盒几何，用
+/// [`PrimitiveCtx::pointer_local`](super::behavior::PrimitiveCtx::pointer_local) 就地换算，
+/// 不需要 Runtime 预计算（那样会复制整份编辑器，还会绕开变换感知的坐标）。
 ///
 /// 剪贴板用 `Arc<str>` 而不是 `String`：能力快照在事件冒泡的每一级都会被构造，
 /// 克隆句柄不应复制整段文本。
 pub trait Env {
-    /// 把输入框内容盒内的逻辑坐标换算成字节偏移（parley 二维命中）。
-    fn caret_offset(&self, x: f64, y: f64) -> Option<usize>;
-
     /// 读取系统剪贴板。
     fn clipboard(&self) -> Option<Arc<str>>;
 
@@ -49,10 +50,6 @@ pub trait Env {
 pub struct NoEnv;
 
 impl Env for NoEnv {
-    fn caret_offset(&self, _x: f64, _y: f64) -> Option<usize> {
-        None
-    }
-
     fn clipboard(&self) -> Option<Arc<str>> {
         None
     }
@@ -81,7 +78,6 @@ mod tests {
     #[test]
     fn no_env_is_inert() {
         let env = NoEnv;
-        assert_eq!(env.caret_offset(10.0, 0.0), None);
         assert_eq!(env.clipboard(), None);
         assert_eq!(env.scroll_extent(), None);
         assert!(!env.is_dragging());

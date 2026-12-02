@@ -81,7 +81,7 @@ layout/scene/render/text/platform                     （不变）
     <Text id="count" text="{count}"/>
   </Row>
 
-  <TextField id="name" placeholder="姓名" value="{name}" on-change="Rename"/>
+  <Input id="name" placeholder="姓名" value="{name}" on-change="Rename"/>
   <Switch  id="running" on="{running}" on-change="Toggle"/>
   <Slider  id="volume" min="0" max="100" value="{volume}" on-change="SetVolume"/>
   <Progress id="bar" value="{ratio}"/>
@@ -110,7 +110,7 @@ layout/scene/render/text/platform                     （不变）
 | 文本 / 展示 | `Text` `Button` `Tag` `Badge` `Avatar` `Link` `Loading` `Progress` `Statistic` `Divider` |
 | 反馈 / 空态 | `Alert` `Empty` |
 | 复合 / 选择 | `Select` `Tabs` `List` `RadioGroup` `Steps` `Pagination` `Breadcrumb` |
-| 表单 | `TextField` `InputNumber` `Switch` `Checkbox` `Slider` |
+| 表单 | `Input` `InputNumber` `Switch` `Checkbox` `Slider` |
 | 媒体 | `Icon`（`name` 取 `dom::Icon` 变体名） |
 | 结构 | `if`（显隐，见 §4.4） `for`（重复区，见 §4.5） `Dialog`（浮层，见 §4.6） `Window`（子窗口，见 §4.8） |
 
@@ -118,6 +118,8 @@ layout/scene/render/text/platform                     （不变）
 逃生门手写，或等后续阶段。原因分别是——`Tree`/`MenuBar` 的数据结构（`TreeNode` /
 嵌套菜单项）XML 表达不了、`Message`/`MenuItem` 是浮层语义、`Image` 需要像素（库内不解码）。
 **未知标签在 build 期 panic 并给出标签名 / id**。
+对照 `examples/gallery.rs` 与 `examples/xml_gallery.xml` 可以看清两套词表的差集：
+XML 版覆盖上表全部标签，未接入的六个控件只在纯代码版里出现。
 
 ### 4.2 属性
 
@@ -142,7 +144,7 @@ layout/scene/render/text/platform                     （不变）
 <Grid id="form" width="480" columns="78 1fr" gap="8 6">
   <Text span="2" text="连接信息" />
   <Text text="主机" />
-  <TextField id="host" />
+  <Input id="host" />
   <Text span="2" text="端口默认 22" />
 </Grid>
 ```
@@ -167,13 +169,13 @@ layout/scene/render/text/platform                     （不变）
 | 属性 | 可挂的标签 |
 |---|---|
 | `text` | `Text` `Button`（改文案） `Tag` `Avatar` `Loading` `Statistic` `Alert`（改文案节点） |
-| `value`（String） | `TextField` |
+| `value`（String） | `Input` |
 | `value`（数值） | `Slider` `Progress` `InputNumber` `Badge` |
 | `current` | `Steps` |
 | `page` | `Pagination` |
 | `selected` | `Select` `Tabs` `List` `RadioGroup` |
 | `on` / `checked` | `Switch` `Checkbox` |
-| `disabled` | `Button` `TextField` |
+| `disabled` | `Button` `Input` |
 | `test` | `<if>` |
 
 `Control` 在对不上的变体上 **panic**（编程错误，测试覆盖），不做静默套用；
@@ -182,6 +184,42 @@ layout/scene/render/text/platform                     （不变）
 **`Collapse` 的 `expanded` 不能绑定**（`expanded="{flag}"` 是编译错误）：展开/收起是控件
 自己响应用户点击的状态，写 `expanded="true"` 只决定初始态。要读当前态用
 `Control::is_expanded()`。
+
+### 4.3.1 `Ref<T>` 值源：帧末按版本扫描
+
+VM 字段声明为 `weaveui::markup::Ref<T>` 时，绑定从「setter + 脏位」切换为
+「版本号 + 帧末扫描」（设计动机见 `docs/dom.md §3.4`）：
+
+```rust
+use weaveui::markup::Ref;
+use weaveui::view_model;
+
+#[view_model(file = "counter.xml", ui)]
+#[derive(Default)]
+struct CounterVm {
+    count: Ref<i64>,
+}
+
+impl CounterVmCommands for CounterVm {
+    fn increment(&mut self) {
+        self.count.set(self.count.get() + 1); // 不需要 cx，也没有生成的 setter
+    }
+}
+```
+
+- XML 写法不变（`{count}`），**字段类型决定值源**：普通字段走 setter + 脏位，
+  `Ref<T>` 走版本扫描；同一 VM 可以混用。
+- `text` / `value` / `on` / `checked` / `disabled` / `test`、`<for each>`、
+  `<Dialog open>` / `<Window open>` 以及弹层面板绑定都支持 `Ref`。
+- `Ref` 字段**不生成 setter、不占 `u32` 脏位**；`set(&self, ...)` 与
+  `update(&self, |value| ...)` 只递增版本号。
+- 扫描在 `flush` 末尾（命令与 tick 之后、布局之前）执行：版本变了才写 DOM。
+  外部持有同一份 `Ref` 克隆改值，下一帧自动生效；手动模式也可以直接调
+  `view.scan(cx, &vm)`。
+- 同一个 `Ref` 克隆给多个 VM / View 即可跨组件共享，没有状态复制
+  （`tests/markup_ref.rs` 有双组件用例）。
+- `<if>` 仍只切 `display`，`<for>` 仍由 `ListBinder` 按 key 复用行；结构绑定不重建整棵树。
+- 纯代码模式不使用 `Ref`：控件句柄本来就是 `set_xxx(cx, ...)` 直写。
 
 ### 4.4 `<if>` 语义：显隐，不增删
 
@@ -476,7 +514,7 @@ impl CounterVmView {
 - 字段名 = `id` 把 `-` 换 `_`；重名 / 非法标识符是编译错误。
 - **每个 `id` 都生成一个 `Control` 字段**（根元素除外）；`sync` 统一重放样式与显隐。
 - 动作名必须能转成 `PascalCase` 枚举项（`"Increment"` → `Increment`）。
-- `on-change` 在 `TextField` 上等价于 `TextChanged` 命令；在 `Switch/Checkbox` 上是 `Click`。
+- `on-change` 在 `Input` 上等价于 `TextChanged` 命令；在 `Switch/Checkbox` 上是 `Click`。
 - 复合控件（`Tabs`/`Select`）的点击 key 是行节点，`action_of` 用 `index_of` 解析成
   `Action::Pick(usize)`（动作名里带 `Pick` 时）。
 - `<for>` 生成 **binder 字段**（不生成 `Control`）；模板里每个 `id` 生成行视图的 `Control` 字段。
@@ -578,7 +616,7 @@ impl Component for App {
 | 位置 | 生成的签名 |
 |---|---|
 | 普通 `on-click`（按钮等） | `fn name(&mut self)` |
-| `on-change` 在 `TextField` / `InputNumber` | `fn name(&mut self, value: &str)` |
+| `on-change` 在 `Input` / `InputNumber` | `fn name(&mut self, value: &str)` |
 | `on-change` 在 `Slider` | `fn name(&mut self, value: f64)` |
 | 行模板 / `Tabs`/`Select`/`List`/`RadioGroup`/`Pagination` | `fn name(&mut self, index: usize)` |
 | 行模板里的文本框 | `fn name(&mut self, index: usize, value: &str)` |
@@ -652,7 +690,7 @@ cx.set_text(self.view.count.node(), "3"); // 逃生门
 | 2 | `src/markup`：XML 解析、`Control`、样式属性合并、`<if>` | 完成 |
 | 3 | `weaveui-macros`：`#[view_model]`（结构体重写 + setter + action + flush + 事件转发） | 完成 |
 | 4 | 测试：`tests/markup.rs`（结构/绑定/动作/脏位/主题/样式合并/真实点击）+ `style.rs` 单测 | 完成 |
-| 5 | `examples/xml_counter.rs` 端到端样例 + README 说明 | 完成 |
+| 5 | `examples/xml_counter.rs` / `examples/xml_gallery.rs` 端到端样例 + README 说明 | 完成（四个示例两两对照） |
 | 6 | `for` 重复区（key 对齐复用 + 移动 + 行下标动作） | 完成（`tests/markup_list.rs`） |
 | 7a | 展示 / 复合标签：`Alert` `Card` `Empty` `List` `RadioGroup` `Steps` `Pagination` `Breadcrumb` + `content_parent` / `selected_index` / `row_node` / `choose` | 完成（`tests/markup_tags.rs`） |
 | 7b-1 | 命令收口（`View::handle_command` / `Control::on_command` / `CommandFlow`）+ `Collapse` 标签 | 完成（`markup_tags.rs` 的 `collapse_toggles_itself_and_reports_consumed`） |
@@ -664,7 +702,8 @@ cx.set_text(self.view.count.node(), "3"); // 逃生门
 | W0 | 跨平台 `window` 概念：`WindowOptions` + 工厂 / `WindowTicket` / `WindowLauncher` / `WindowSlot` / `NoLauncher`；winit 按票据开关窗 | 完成（`src/window/mod.rs`） |
 | W1 | 生成的 `{Vm}App`（`WindowApp`）+ `with_launcher` + `run_app`；宏参数 `title/width/height` | 完成（`tests/window_app.rs`） |
 | W2 | XML `<Window>` 实体：`open` / `vm` / 尺寸，按票据开合 | 完成（`tests/markup_windows.rs`） |
-| W3 | 示例：主窗口打开/关闭独立设置窗口 | 完成（`examples/settings_window.xml`） |
+| W3 | 主窗口打开/关闭独立设置窗口 | 完成（`tests/markup_windows.rs`；示例已精简，不再单独演示子窗口） |
+| R1 | `Ref<T>` 值源 + 帧末版本扫描（§4.3.1） | 完成（`tests/markup_ref.rs`：全部绑定种类、跨组件共享、弹层面板） |
 
 ## 11. 验证
 
@@ -674,7 +713,10 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo fmt --check
 cargo check --no-default-features --all-targets
 cargo check --examples --all-features
-cargo run --example xml_counter --features markup   # 需要图形环境
+cargo run --example counter                          # 最小纯代码样例（需图形环境）
+cargo run --example xml_counter --features markup    # 最小 XML 样例（需图形环境）
+cargo run --example gallery                          # 全控件画廊（纯代码，需图形环境）
+cargo run --example xml_gallery --features markup    # 全控件画廊（XML，需图形环境）
 ```
 
 必须钉住的断言（`tests/markup*.rs` 覆盖）：

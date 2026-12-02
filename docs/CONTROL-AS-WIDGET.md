@@ -1,6 +1,10 @@
 # 控件作为 Widget：逻辑树与视觉树的分工
 
-> 状态：**B0a–B8 已完成**。本文细化 `docs/CONTROL-ROUTING.md` 的方案 C，
+> 状态：**已被取代（历史文档）**。2026-12-02 起控件改为「句柄直写 DOM」，
+> 属性消息通道（`Ctx::tell` / `Widget::apply_msg` / `StyleMsg`）已删除，现行契约见
+> `docs/WIDGET-DOM.md` §4、设计叙事见 `docs/dom.md`；本文保留 B0a–B8 的改造记录。
+>
+> 原状态：**B0a–B8 已完成**。本文细化 `docs/CONTROL-ROUTING.md` 的方案 C，
 > 并按 2026-12-01 的架构评审修订：**不是让 WidgetTree 吞并 Dom，而是让两棵树各自
 > 只回答自己的事实**。
 >
@@ -26,7 +30,7 @@
 |---|---|---|
 | G1 | 事件自动派发到控件 | 宿主必须逐项调 `button.on_event(...)`，漏了就 hover 失效（lieterm 的真实 bug） |
 | G2 | 主题同步自动覆盖控件 | 宿主必须逐项调 `button.sync(cx)`，漏了换主题控件停在旧配色 |
-| G3 | 控件可嵌套控件 | `InputNumber` 只能在自己的 `on_event` 里手工二次转发 `TextField` |
+| G3 | 控件可嵌套控件 | `InputNumber` 只能在自己的 `on_event` 里手工二次转发 `Input` |
 | G4 | 控件可被独立寻址 | 控件没有 id，命令与外部状态只能靠 `Element` 相等判断 |
 | G5 | 用户面保持"函数 + 句柄" | 不引入 spec 树 / reconcile / key |
 | G6 | 所有实例在同一逻辑树 | 控件不在 `WidgetTree` 里，实例父子关系无法统一遍历 |
@@ -728,13 +732,13 @@ unmount_recursive(id):
 
 ### B3 含原语状态的控件（已完成）
 
-`TextField` / `InputNumber` / `Slider`。
+`Input` / `InputNumber` / `Slider`。
 
 重点：
 
-- `value()` 读回改走 `tree.widget::<TextFieldWidget>(id)`；
+- `value()` 读回改走 `tree.widget::<InputWidget>(id)`；
 - `InputNumber` 的步进按钮作为行节点，不为两个 28×28 按钮建实例；
-- `InputNumber` 内部的 `TextField` 成为逻辑子实例后，事件沿视觉链自然到达，
+- `InputNumber` 内部的 `Input` 成为逻辑子实例后，事件沿视觉链自然到达，
   删除手工二次转发。
 
 ### B4 复合控件（已完成）
@@ -792,10 +796,10 @@ unmount_recursive(id):
 - B2 完成 `Checkbox` / `Switch` / `Link` / `Tag` / `Badge` / `Loading`：勾选与开关状态
   改由宿主持有，经 `Checked` / `On` 消息写入；`Loading` 的 tick 与定时器归实例，
   宿主不再手动驱动；`Link` 的悬停态、`Tag` / `Badge` 的文本更新都由控件实例处理。
-- B3 完成 `TextField` / `InputNumber` / `Slider`：文本与滑块值仍以 DOM 原语状态为唯一真相，
-  `TextField::value(cx)` / `Slider::value(cx)` 直接读原语，`InputNumber::value(cx)` 从
+- B3 完成 `Input` / `InputNumber` / `Slider`：文本与滑块值仍以 DOM 原语状态为唯一真相，
+  `Input::value(cx)` / `Slider::value(cx)` 直接读原语，`InputNumber::value(cx)` 从
   输入框文本解析；写值、宽度、禁用、密码模式都走 `tell`。`InputNumber` 内部的
-  `TextField` 成为逻辑子实例，宿主不再二次转发事件。
+  `Input` 成为逻辑子实例，宿主不再二次转发事件。
 - B4 已完成 `Tabs` / `List` / `RadioGroup` / `Breadcrumb` / `Collapse` / `Steps` /
   `Pagination`：行仍是节点，控件值句柄只保留行/标记句柄与 `index_of`；选中态、悬停态
   移入实例。`Collapse` 自己消费标题点击；选中 / 当前页由宿主持有。

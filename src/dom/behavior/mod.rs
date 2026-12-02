@@ -165,15 +165,10 @@ mod tests {
     const CLIPBOARD: &str = "P";
 
     struct MockEnv {
-        caret: Option<usize>,
         max: f64,
     }
 
     impl Env for MockEnv {
-        fn caret_offset(&self, _x: f64, _y: f64) -> Option<usize> {
-            self.caret
-        }
-
         fn clipboard(&self) -> Option<Arc<str>> {
             Some(Arc::from(CLIPBOARD))
         }
@@ -276,6 +271,7 @@ mod tests {
             secure: false,
             passive: false,
             ime: true,
+            context_menu: true,
             placeholder_color: None,
             selection_color: None,
         }
@@ -308,10 +304,7 @@ mod tests {
         let mut style = Style::default();
         style.visual.pointer_events = PointerEvents::None;
         let layout = layout();
-        let env = MockEnv {
-            caret: None,
-            max: 100.0,
-        };
+        let env = MockEnv { max: 100.0 };
         let fx = Fixture::new_with(div(), style);
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
@@ -341,10 +334,7 @@ mod tests {
     fn wheel_moves_offset_and_requests_inertia() {
         let fx = Fixture::new(scroll());
         let layout = layout();
-        let env = MockEnv {
-            caret: None,
-            max: 100.0,
-        };
+        let env = MockEnv { max: 100.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
 
@@ -366,7 +356,7 @@ mod tests {
     fn wheel_is_clamped_to_scroll_extent() {
         let fx = Fixture::new(scroll());
         let layout = layout();
-        let env = MockEnv { caret: None, max: 10.0 };
+        let env = MockEnv { max: 10.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
         on_event(
@@ -384,7 +374,7 @@ mod tests {
     fn inertia_decays_and_stops_at_the_edge() {
         let fx = Fixture::new(scroll());
         let layout = layout();
-        let env = MockEnv { caret: None, max: 30.0 };
+        let env = MockEnv { max: 30.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
         on_event(
@@ -413,10 +403,7 @@ mod tests {
     fn pointer_down_stops_inertia() {
         let fx = Fixture::new(scroll());
         let layout = layout();
-        let env = MockEnv {
-            caret: None,
-            max: 1000.0,
-        };
+        let env = MockEnv { max: 1000.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
         on_event(
@@ -438,7 +425,7 @@ mod tests {
     fn text_input_inserts_and_reports_change() {
         let fx = Fixture::new(input("ab"));
         let layout = layout();
-        let env = MockEnv { caret: None, max: 0.0 };
+        let env = MockEnv { max: 0.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
 
@@ -461,7 +448,7 @@ mod tests {
         // 同一页面的两个输入框只有 target 相同，业务必须靠声明 key 区分。
         let fx = Fixture::new(input("ab"));
         let layout = layout();
-        let env = MockEnv { caret: None, max: 0.0 };
+        let env = MockEnv { max: 0.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
 
@@ -486,7 +473,7 @@ mod tests {
     fn backspace_deletes_a_whole_grapheme_cluster() {
         let fx = Fixture::new(input("a👨‍👩‍👧b"));
         let layout = layout();
-        let env = MockEnv { caret: None, max: 0.0 };
+        let env = MockEnv { max: 0.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
         on_event(&ctx, &mut state, &key("End", None, false, false));
@@ -500,7 +487,7 @@ mod tests {
     fn ctrl_arrows_move_by_word_and_ctrl_backspace_deletes_a_word() {
         let fx = Fixture::new(input("alpha beta"));
         let layout = layout();
-        let env = MockEnv { caret: None, max: 0.0 };
+        let env = MockEnv { max: 0.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
 
@@ -520,7 +507,7 @@ mod tests {
     fn home_and_end_stay_on_the_current_line_unless_ctrl_is_held() {
         let fx = Fixture::new(input("alpha\nbeta"));
         let layout = layout();
-        let env = MockEnv { caret: None, max: 0.0 };
+        let env = MockEnv { max: 0.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
 
@@ -541,7 +528,7 @@ mod tests {
     fn shift_arrow_extends_selection_with_a_stable_anchor() {
         let fx = Fixture::new(input("abcd"));
         let layout = layout();
-        let env = MockEnv { caret: None, max: 0.0 };
+        let env = MockEnv { max: 0.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
         on_event(&ctx, &mut state, &key("End", None, false, false));
@@ -557,7 +544,7 @@ mod tests {
     fn typing_past_the_content_box_scrolls_the_caret_into_view() {
         let fx = Fixture::new(input(""));
         let layout = layout(); // 100x30，无边框内边距 ⇒ 内容宽 100
-        let env = MockEnv { caret: None, max: 0.0 };
+        let env = MockEnv { max: 0.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
 
@@ -582,7 +569,7 @@ mod tests {
     fn moving_the_caret_back_to_the_head_resets_scroll() {
         let fx = Fixture::new(input(""));
         let layout = layout();
-        let env = MockEnv { caret: None, max: 0.0 };
+        let env = MockEnv { max: 0.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
         for _ in 0..40 {
@@ -599,7 +586,7 @@ mod tests {
         let fx = Fixture::new(input(""));
         let layout = layout();
         // MockEnv 的时钟恒为 0 ⇒ 所有编辑都落在合并窗口内。
-        let env = MockEnv { caret: None, max: 0.0 };
+        let env = MockEnv { max: 0.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
 
@@ -620,7 +607,7 @@ mod tests {
     fn ctrl_c_copies_the_selection_without_typing_a_letter() {
         let fx = Fixture::new(input("abcd"));
         let layout = layout();
-        let env = MockEnv { caret: None, max: 0.0 };
+        let env = MockEnv { max: 0.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
         on_event(&ctx, &mut state, &key("End", None, false, false));
@@ -635,7 +622,7 @@ mod tests {
     fn ctrl_x_cuts_the_selection_into_the_clipboard() {
         let fx = Fixture::new(input("abcd"));
         let layout = layout();
-        let env = MockEnv { caret: None, max: 0.0 };
+        let env = MockEnv { max: 0.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
         on_event(&ctx, &mut state, &key("a", None, true, false));
@@ -654,7 +641,7 @@ mod tests {
     fn ctrl_x_without_selection_keeps_the_text() {
         let fx = Fixture::new(input("ab"));
         let layout = layout();
-        let env = MockEnv { caret: None, max: 0.0 };
+        let env = MockEnv { max: 0.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
         on_event(&ctx, &mut state, &key("End", None, false, false));
@@ -667,7 +654,7 @@ mod tests {
     fn ctrl_v_pastes_at_the_caret() {
         let fx = Fixture::new(input("ab"));
         let layout = layout();
-        let env = MockEnv { caret: None, max: 0.0 };
+        let env = MockEnv { max: 0.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
         on_event(&ctx, &mut state, &key("End", None, false, false));
@@ -685,7 +672,7 @@ mod tests {
     fn unhandled_ctrl_combinations_do_not_type() {
         let fx = Fixture::new(input("ab"));
         let layout = layout();
-        let env = MockEnv { caret: None, max: 0.0 };
+        let env = MockEnv { max: 0.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
         on_event(&ctx, &mut state, &key("End", None, false, false));
@@ -697,7 +684,7 @@ mod tests {
     fn ctrl_a_selects_all() {
         let fx = Fixture::new(input("abc"));
         let layout = layout();
-        let env = MockEnv { caret: None, max: 0.0 };
+        let env = MockEnv { max: 0.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
         on_event(&ctx, &mut state, &key("a", None, true, false));
@@ -709,7 +696,7 @@ mod tests {
     fn ime_preedit_commit_and_cancel() {
         let fx = Fixture::new(input(""));
         let layout = layout();
-        let env = MockEnv { caret: None, max: 0.0 };
+        let env = MockEnv { max: 0.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
 
@@ -745,7 +732,7 @@ mod tests {
     fn printable_key_implicitly_commits_preedit() {
         let fx = Fixture::new(input(""));
         let layout = layout();
-        let env = MockEnv { caret: None, max: 0.0 };
+        let env = MockEnv { max: 0.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
         on_event(
@@ -765,7 +752,7 @@ mod tests {
     fn editing_keys_belong_to_ime_while_composing() {
         let fx = Fixture::new(input("ab"));
         let layout = layout();
-        let env = MockEnv { caret: None, max: 0.0 };
+        let env = MockEnv { max: 0.0 };
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
         on_event(
@@ -782,25 +769,29 @@ mod tests {
     }
 
     #[test]
-    fn pointer_down_places_caret_via_env() {
+    fn pointer_down_maps_the_click_to_a_caret_offset() {
         let fx = Fixture::new(input("abcd"));
         let layout = layout();
-        let env = MockEnv {
-            caret: Some(2),
-            max: 0.0,
-        };
+        let env = MockEnv { max: 0.0 };
+
+        // 点在文本右侧之外：落点必须夹到文本尾（编辑器二维命中，不在 Runtime 预计算）。
         let ctx = fx.ctx(&layout, &env);
         let mut state = fx.state();
-        on_event(&ctx, &mut state, &pointer_down());
-        assert_eq!(input_of(&state).caret(), 2);
+        on_event(&ctx, &mut state, &RawEventKind::PointerDown { x: 1000.0, y: 4.0 });
+        assert_eq!(input_of(&state).caret(), 4);
         assert_eq!(input_of(&state).selection(), None);
+
+        // 点在左边界：落点回到文本头。
+        let mut state = fx.state();
+        on_event(&ctx, &mut state, &RawEventKind::PointerDown { x: 0.0, y: 4.0 });
+        assert_eq!(input_of(&state).caret(), 0);
     }
 
     #[test]
     fn idle_primitives_do_not_request_tick() {
         for decl in [div(), text("hi"), input("abc")] {
             let layout = layout();
-            let env = MockEnv { caret: None, max: 0.0 };
+            let env = MockEnv { max: 0.0 };
             let fx = Fixture::new(decl);
             let ctx = fx.ctx(&layout, &env);
             let mut state = fx.state();

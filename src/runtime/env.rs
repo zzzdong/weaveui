@@ -10,7 +10,6 @@ use crate::dom::{Env, Node};
 
 /// 原语行为可用的宿主能力快照。
 pub(super) struct FrameEnv {
-    pub(super) caret_hint: Option<usize>,
     pub(super) scroll_extent: Option<(f64, f64)>,
     pub(super) clipboard: Option<Arc<str>>,
     pub(super) dragging: bool,
@@ -21,10 +20,6 @@ pub(super) struct FrameEnv {
 }
 
 impl Env for FrameEnv {
-    fn caret_offset(&self, _x: f64, _y: f64) -> Option<usize> {
-        self.caret_hint
-    }
-
     fn clipboard(&self) -> Option<Arc<str>> {
         self.clipboard.clone()
     }

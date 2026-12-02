@@ -2,10 +2,10 @@
 //!
 //! 所有 Widget 都是保留式的：挂载即建 DOM 子树，之后由实例自己在命令 / tick 里写入。
 
-use crate::dom::{Dom, RawCommand, UiEvent, WidgetId};
+use crate::dom::{Dom, Element, RawCommand, UiEvent, WidgetId};
 
 use super::component::{Component, ComponentAdapter};
-use super::ctx::{self, EffectSink, MountSink, Widget, WidgetHandle};
+use super::ctx::{self, EffectSink, MountSink, PendingEdit, Widget, WidgetHandle};
 use super::router::{CommandRouter, RouteReport};
 use super::theme::UiTheme;
 use super::tree::{CommandOutcome, WidgetTree};
@@ -34,6 +34,11 @@ impl UiRuntime {
         self.tree.theme()
     }
 
+    /// 取走本帧排队等待执行的编辑动作。
+    pub(crate) fn take_edits(&mut self) -> Vec<PendingEdit> {
+        self.tree.take_edits()
+    }
+
     /// 切换主题（下一帧统一 `sync`）。
     pub fn set_theme(&mut self, theme: UiTheme) {
         self.tree.set_theme(theme);
@@ -55,20 +60,20 @@ impl UiRuntime {
         let mut mounts = Vec::new();
         let mut unmounts = Vec::new();
         let mut removed = Vec::new();
-        let mut tells = Vec::new();
         let mut actions = Vec::new();
         let root = {
             let mut cx = ctx::Ctx::new(
                 dom,
                 id,
                 None,
+                Element::default(),
                 vec![id],
                 theme,
                 EffectSink {
                     posted: &mut posted,
                     timers: &mut timers,
-                    tells: &mut tells,
                     actions: &mut actions,
+                    edits: self.tree.edits(),
                 },
                 MountSink {
                     mounts: &mut mounts,
@@ -81,7 +86,7 @@ impl UiRuntime {
         };
         dom.attach(dom.root(), root);
         self.tree.insert_widget(id, Box::new(widget), root);
-        self.tree.flush(dom, mounts, unmounts, removed, tells, actions);
+        self.tree.flush(dom, mounts, unmounts, removed, actions);
         self.router.enqueue(posted);
         for timer in timers {
             self.router.wake_in(timer.target, timer.delay, timer.tag);

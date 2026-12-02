@@ -8,7 +8,7 @@ use std::any::Any;
 use std::rc::Rc;
 
 use super::arena::{Arena, Reserver};
-use super::ctx::{Ctx, EffectSink, MountSink};
+use super::ctx::{Ctx, EffectSink, MountSink, PendingEdit, PendingEdits};
 use super::theme::UiTheme;
 
 /// 一次定时请求。
@@ -38,27 +38,8 @@ impl std::fmt::Debug for PendingAction {
     }
 }
 
-/// 一条待应用的控制消息。
-pub struct PendingTell {
-    /// 发出方实例。
-    pub from: WidgetId,
-    /// 目标实例，必须是发出方的直接逻辑子。
-    pub target: WidgetId,
-    /// 类型擦除后的消息体；由目标控件的 `apply_msg` 解释。
-    pub msg: Box<dyn Any>,
-}
-
-impl std::fmt::Debug for PendingTell {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PendingTell")
-            .field("from", &self.from)
-            .field("target", &self.target)
-            .finish_non_exhaustive()
-    }
-}
-
-/// 单轮 flush 允许应用的控制消息轮数，防止 `tell` 自激。
-const MAX_TELL_ROUNDS: usize = 8;
+/// 单轮 flush 允许应用的向上动作轮数，防止 `on_child_action` 自激。
+const MAX_ACTION_ROUNDS: usize = 8;
 
 /// 一条待入表的子 Widget 挂载请求。
 pub struct PendingMount {
@@ -112,9 +93,13 @@ pub struct CommandOutcome {
 struct WidgetSlot {
     widget: Box<dyn super::ctx::Widget>,
     root: Element,
-    /// 逻辑子实例，顺序即挂载顺序。
+    /// 逻辑父实例；顶层为 `None`。
     ///
-    /// 这是逻辑父子的**唯一真源**：不存 `parent`，需要向上时反查。
+    /// 与 `children` 在**同一批唯一写入口**（`flush` 入表 / `remove_instance`）同步维护。
+    /// 缓存父边是为了让 `parent_of` 从 O(n) 反查降到 O(1)：命令冒泡、事件派发与
+    /// 每帧 tick 都在热路径上用它，而不变式由 `parent_of` 的 debug 断言兜底。
+    parent: Option<WidgetId>,
+    /// 逻辑子实例，顺序即挂载顺序。
     children: Vec<WidgetId>,
 }
 
@@ -129,6 +114,8 @@ pub struct WidgetTree {
     theme_dirty: bool,
     /// 主题是**共享只读**的：派发期只做引用计数克隆，不复制 token 表。
     theme: Rc<UiTheme>,
+    /// 程序化编辑动作队列：控件写入，`Runtime` 帧首取走并投递。
+    edits: PendingEdits,
 }
 
 impl WidgetTree {
@@ -140,7 +127,20 @@ impl WidgetTree {
             roots: Vec::new(),
             theme_dirty: false,
             theme: Rc::new(UiTheme::default()),
+            edits: PendingEdits::default(),
         }
+    }
+
+    /// 程序化编辑队列的共享句柄（写入端）。
+    #[must_use]
+    pub(crate) fn edits(&self) -> PendingEdits {
+        Rc::clone(&self.edits)
+    }
+
+    /// 取走本帧排队的编辑动作。
+    #[must_use]
+    pub(crate) fn take_edits(&self) -> Vec<PendingEdit> {
+        self.edits.borrow_mut().drain(..).collect()
     }
 
     /// 当前主题（只读借用）。
@@ -183,6 +183,7 @@ impl WidgetTree {
             WidgetSlot {
                 widget,
                 root,
+                parent: None,
                 children: Vec::new(),
             },
         );
@@ -199,17 +200,15 @@ impl WidgetTree {
         mounts: Vec<PendingMount>,
         unmounts: Vec<PendingUnmount>,
         removed: Vec<WidgetId>,
-        tells: Vec<PendingTell>,
         actions: Vec<PendingAction>,
     ) {
         let mut mounts = mounts;
         let mut unmounts = unmounts;
         let mut removed = removed;
-        let mut tells = tells;
         let mut actions = actions;
-        for _ in 0..MAX_TELL_ROUNDS {
+        for _ in 0..MAX_ACTION_ROUNDS {
             for owner in std::mem::take(&mut removed) {
-                self.remove_instance(owner);
+                self.remove_owner_cascade(dom, owner);
             }
             for request in std::mem::take(&mut unmounts) {
                 self.unmount_recursive(dom, request.id, request.root);
@@ -225,6 +224,7 @@ impl WidgetTree {
                     WidgetSlot {
                         widget: mount.widget,
                         root: mount.root,
+                        parent: Some(mount.parent_widget),
                         children: Vec::new(),
                     },
                 );
@@ -232,98 +232,14 @@ impl WidgetTree {
                     parent.children.push(mount.id);
                 }
             }
-            if tells.is_empty() && actions.is_empty() {
+            if actions.is_empty() {
                 return;
             }
-            for tell in std::mem::take(&mut tells) {
-                self.apply_tell(
-                    dom,
-                    tell,
-                    &mut mounts,
-                    &mut unmounts,
-                    &mut removed,
-                    &mut tells,
-                    &mut actions,
-                );
-            }
             for action in std::mem::take(&mut actions) {
-                self.apply_action(
-                    dom,
-                    action,
-                    &mut mounts,
-                    &mut unmounts,
-                    &mut removed,
-                    &mut tells,
-                    &mut actions,
-                );
+                self.apply_action(dom, action, &mut mounts, &mut unmounts, &mut removed, &mut actions);
             }
         }
-        debug_assert!(
-            tells.is_empty() && actions.is_empty(),
-            "控制消息或向上动作轮数超过上限，可能存在自激"
-        );
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn apply_tell(
-        &mut self,
-        dom: &mut Dom,
-        mut tell: PendingTell,
-        mounts: &mut Vec<PendingMount>,
-        unmounts: &mut Vec<PendingUnmount>,
-        removed: &mut Vec<WidgetId>,
-        tells: &mut Vec<PendingTell>,
-        actions: &mut Vec<PendingAction>,
-    ) {
-        if !self.widgets.contains(tell.target) {
-            return;
-        }
-        let parent = self.parent_of(tell.target);
-        debug_assert_eq!(parent, Some(tell.from), "控制消息只能发给直接逻辑子实例");
-        if parent != Some(tell.from) {
-            return;
-        }
-        let theme = Rc::clone(&self.theme);
-        let reserver = self.widgets.reserver();
-        let scope = self.subtree_ids(tell.target);
-        let Some(slot) = self.widgets.get_mut(tell.target) else {
-            return;
-        };
-        let mut posted = Vec::new();
-        let mut timers = Vec::new();
-        let mut new_mounts = Vec::new();
-        let mut new_unmounts = Vec::new();
-        let mut new_removed = Vec::new();
-        let mut new_tells = Vec::new();
-        let mut new_actions = Vec::new();
-        let applied = {
-            let mut cx = Ctx::new(
-                dom,
-                tell.target,
-                parent,
-                scope,
-                theme,
-                EffectSink {
-                    posted: &mut posted,
-                    timers: &mut timers,
-                    tells: &mut new_tells,
-                    actions: &mut new_actions,
-                },
-                MountSink {
-                    mounts: &mut new_mounts,
-                    unmounts: &mut new_unmounts,
-                    removed: &mut new_removed,
-                    reserver,
-                },
-            );
-            slot.widget.apply_msg(&mut *tell.msg, &mut cx)
-        };
-        debug_assert!(applied, "控制消息类型与目标控件不匹配");
-        mounts.extend(new_mounts);
-        unmounts.extend(new_unmounts);
-        removed.extend(new_removed);
-        tells.extend(new_tells);
-        actions.extend(new_actions);
+        debug_assert!(actions.is_empty(), "向上动作轮数超过上限，可能存在自激");
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -334,7 +250,6 @@ impl WidgetTree {
         mounts: &mut Vec<PendingMount>,
         unmounts: &mut Vec<PendingUnmount>,
         removed: &mut Vec<WidgetId>,
-        tells: &mut Vec<PendingTell>,
         actions: &mut Vec<PendingAction>,
     ) {
         let Some(parent) = self.parent_of(action.from) else {
@@ -342,29 +257,31 @@ impl WidgetTree {
         };
         let theme = Rc::clone(&self.theme);
         let reserver = self.widgets.reserver();
-        let scope = self.subtree_ids(parent);
+        let scope = self.dispatch_scope(parent);
         let grandparent = self.parent_of(parent);
+        let edits = self.edits();
         let Some(slot) = self.widgets.get_mut(parent) else {
             return;
         };
+        let root = slot.root;
         let mut posted = Vec::new();
         let mut timers = Vec::new();
         let mut new_mounts = Vec::new();
         let mut new_unmounts = Vec::new();
         let mut new_removed = Vec::new();
-        let mut new_tells = Vec::new();
         let mut new_actions = Vec::new();
         let mut cx = Ctx::new(
             dom,
             parent,
             grandparent,
+            root,
             scope,
             theme,
             EffectSink {
                 posted: &mut posted,
                 timers: &mut timers,
-                tells: &mut new_tells,
                 actions: &mut new_actions,
+                edits,
             },
             MountSink {
                 mounts: &mut new_mounts,
@@ -377,21 +294,23 @@ impl WidgetTree {
         mounts.extend(new_mounts);
         unmounts.extend(new_unmounts);
         removed.extend(new_removed);
-        tells.extend(new_tells);
         actions.extend(new_actions);
     }
 
-    /// 主题变化：按逻辑先序（父先子）让每个实例幂等重写自己的节点。
+    /// 主题变化：按逻辑后序（子先父）让每个实例幂等重写自己的节点。
+    ///
+    /// 子先父保证宿主 / XML 的样式覆盖在控件基线之后落地：控件 `sync` 只重算自己的
+    /// 托管字段，宿主随后重放 XML 声明，最终值以覆盖为准。
     pub(crate) fn sync_widgets(&mut self, dom: &mut Dom, theme: &Rc<UiTheme>) -> Vec<(WidgetId, CommandOutcome)> {
         let mut order = Vec::new();
         for id in self.roots.clone() {
             self.collect_logical_order(id, &mut order);
         }
+        order.reverse();
         let mut out = Vec::new();
         let mut mounts = Vec::new();
         let mut unmounts = Vec::new();
         let mut removed = Vec::new();
-        let mut tells = Vec::new();
         let mut actions = Vec::new();
         for id in order {
             self.sync_one(
@@ -402,12 +321,10 @@ impl WidgetTree {
                 &mut mounts,
                 &mut unmounts,
                 &mut removed,
-                &mut tells,
                 &mut actions,
             );
         }
-        // 两阶段：所有控件先写基线，再统一应用宿主 / XML 的属性消息。
-        self.flush(dom, mounts, unmounts, removed, tells, actions);
+        self.flush(dom, mounts, unmounts, removed, actions);
         out
     }
 
@@ -421,34 +338,35 @@ impl WidgetTree {
         all_mounts: &mut Vec<PendingMount>,
         all_unmounts: &mut Vec<PendingUnmount>,
         all_removed: &mut Vec<WidgetId>,
-        all_tells: &mut Vec<PendingTell>,
         all_actions: &mut Vec<PendingAction>,
     ) {
         let reserver = self.widgets.reserver();
         let parent = self.parent_of(id);
-        let scope = self.subtree_ids(id);
+        let scope = self.dispatch_scope(id);
+        let edits = self.edits();
         let Some(slot) = self.widgets.get_mut(id) else {
             return;
         };
+        let root = slot.root;
         let mut posted = Vec::new();
         let mut timers = Vec::new();
         let mut mounts = Vec::new();
         let mut unmounts = Vec::new();
         let mut removed = Vec::new();
-        let mut tells = Vec::new();
         let mut actions = Vec::new();
         {
             let mut cx = Ctx::new(
                 dom,
                 id,
                 parent,
+                root,
                 scope,
                 Rc::clone(theme),
                 EffectSink {
                     posted: &mut posted,
                     timers: &mut timers,
-                    tells: &mut tells,
                     actions: &mut actions,
+                    edits,
                 },
                 MountSink {
                     mounts: &mut mounts,
@@ -462,7 +380,6 @@ impl WidgetTree {
         all_mounts.extend(mounts);
         all_unmounts.extend(unmounts);
         all_removed.extend(removed);
-        all_tells.extend(tells);
         all_actions.extend(actions);
         if !posted.is_empty() || !timers.is_empty() {
             out.push((
@@ -479,17 +396,21 @@ impl WidgetTree {
     }
 
     /// 逻辑父实例；顶层返回 `None`。
+    ///
+    /// 读缓存的父边（O(1)）；debug 下校验它与 `children` 仍一致，防止两处写入漂移。
     #[must_use]
     pub(crate) fn parent_of(&self, id: WidgetId) -> Option<WidgetId> {
-        self.widgets
-            .iter()
-            .find_map(|(owner, slot)| (owner != id && slot.children.contains(&id)).then_some(owner))
+        let parent = self.widgets.get(id)?.parent;
+        debug_assert!(
+            parent.is_none_or(|parent| self.widgets.get(parent).is_some_and(|slot| slot.children.contains(&id))),
+            "WidgetTree 的 parent 缓存与 children 失同步"
+        );
+        parent
     }
 
     fn collect_logical_order(&self, id: WidgetId, out: &mut Vec<WidgetId>) {
-        if out.contains(&id) {
-            return;
-        }
+        // 逻辑边只由 `flush` 入表与 `remove_instance` 维护，树无环且子表不重复，
+        // 因此不需要逐节点做 `out.contains` 去重（O(n²)）；调用方也不会传入已有前缀。
         out.push(id);
         if let Some(slot) = self.widgets.get(id) {
             for child in slot.children.clone() {
@@ -504,8 +425,23 @@ impl WidgetTree {
         out
     }
 
+    /// 派发期的写入授权作用域。
+    ///
+    /// 只有 `Ctx::assert_write` / `open_overlay_for` 的 debug 断言需要它；release 下
+    /// 写入权检查被编译掉，逐派发枚举整棵逻辑子树纯属浪费。结构操作（卸载 / 浮层级联）
+    /// 仍直接用 [`Self::subtree_ids`]。
+    #[cfg(debug_assertions)]
+    fn dispatch_scope(&self, id: WidgetId) -> Vec<WidgetId> {
+        self.subtree_ids(id)
+    }
+
+    #[cfg(not(debug_assertions))]
+    fn dispatch_scope(&self, _id: WidgetId) -> Vec<WidgetId> {
+        Vec::new()
+    }
+
     fn remove_instance(&mut self, id: WidgetId) {
-        if let Some(parent) = self.parent_of(id)
+        if let Some(parent) = self.widgets.get(id).and_then(|slot| slot.parent)
             && let Some(slot) = self.widgets.get_mut(parent)
         {
             slot.children.retain(|child| *child != id);
@@ -518,24 +454,52 @@ impl WidgetTree {
     ///
     /// 逻辑父子以 `WidgetTree` 为准；DOM 只负责视觉子树和损伤。
     pub(crate) fn unmount_recursive(&mut self, dom: &mut Dom, id: WidgetId, root: Element) {
+        self.remove_owner_cascade(dom, id);
+        // 实例可能在本批更早的 `removed` 里就已被摘掉（结构先删），给定根仍要兜底移除。
+        dom.remove_subtree(root);
+    }
+
+    /// 结构已删除的实例：级联关闭它的浮层，移除它的逻辑子树与残留 DOM 根。
+    ///
+    /// `Ctx::remove` 只删了 DOM 主树；浮层是独立根、`mount_hidden` 的持有根也挂在
+    /// 主树根下，它们都不在被删子树里。这里按**归属**补收，否则会留下关不掉的浮层
+    /// （`OverlayDismiss` 回投给已卸载实例）与永不释放的隐藏根。
+    fn remove_owner_cascade(&mut self, dom: &mut Dom, id: WidgetId) {
+        // 同批 `removed` 里通常包含整棵子树的多个 owner；上层先处理过它之后，
+        // 后面的 id 已不在表里，直接跳过（避免对同一棵大树反复做 O(n) 展开）。
+        if !self.widgets.contains(id) {
+            return;
+        }
         let mut owners = self.subtree_ids(id);
-        let mut closed = Vec::new();
-        // 浮层是独立根，不在主树子树里：按归属把它们一并摘掉，否则残留浮层会
-        // 继续绘制/命中；嵌套浮层要迭代到不再发现新的 owner。
+        self.close_overlays_for(dom, &mut owners);
+        for owner in owners {
+            if let Some(root) = self.root_of(owner) {
+                dom.remove_subtree(root);
+            }
+            self.remove_instance(owner);
+        }
+        self.roots.retain(|root_id| *root_id != id);
+    }
+
+    /// 关闭归属于 `owners` 的浮层，并把浮层内容里的其它实例并入 `owners`。
+    ///
+    /// 嵌套浮层要迭代到不再发现新的 owner：关掉一层可能露出它内容里挂的另一层。
+    fn close_overlays_for(&mut self, dom: &mut Dom, owners: &mut Vec<WidgetId>) {
+        let mut closed: Vec<Element> = Vec::new();
         loop {
-            let overlay_roots: Vec<Element> = dom
+            let roots: Vec<Element> = dom
                 .overlays()
                 .iter()
                 .filter(|entry| !closed.contains(&entry.root))
                 .filter(|entry| dom.owner_of(entry.root).is_some_and(|owner| owners.contains(&owner)))
                 .map(|entry| entry.root)
                 .collect();
-            if overlay_roots.is_empty() {
+            if roots.is_empty() {
                 break;
             }
-            for overlay_root in overlay_roots {
-                closed.push(overlay_root);
-                if let Some(removed) = dom.close_overlay(overlay_root) {
+            for root in roots {
+                closed.push(root);
+                if let Some(removed) = dom.close_overlay(root) {
                     for owner in removed.owners {
                         for descendant in self.subtree_ids(owner) {
                             if !owners.contains(&descendant) {
@@ -546,11 +510,6 @@ impl WidgetTree {
                 }
             }
         }
-        for owner in owners {
-            self.remove_instance(owner);
-        }
-        dom.remove_subtree(root);
-        self.roots.retain(|root_id| *root_id != id);
     }
 
     /// 处理一条命令。
@@ -563,27 +522,29 @@ impl WidgetTree {
         let theme = Rc::clone(&self.theme);
         let reserver = self.widgets.reserver();
         let parent = self.parent_of(id);
-        let scope = self.subtree_ids(id);
+        let scope = self.dispatch_scope(id);
+        let edits = self.edits();
         let slot = self.widgets.get_mut(id)?;
+        let root = slot.root;
         let mut posted = Vec::new();
         let mut timers = Vec::new();
         let mut mounts = Vec::new();
         let mut unmounts = Vec::new();
         let mut removed = Vec::new();
-        let mut tells = Vec::new();
         let mut actions = Vec::new();
         let consumed = {
             let mut cx = Ctx::new(
                 dom,
                 id,
                 parent,
+                root,
                 scope,
                 Rc::clone(&theme),
                 EffectSink {
                     posted: &mut posted,
                     timers: &mut timers,
-                    tells: &mut tells,
                     actions: &mut actions,
+                    edits,
                 },
                 MountSink {
                     mounts: &mut mounts,
@@ -594,7 +555,7 @@ impl WidgetTree {
             );
             slot.widget.on_command(command, &mut cx)
         };
-        self.flush(dom, mounts, unmounts, removed, tells, actions);
+        self.flush(dom, mounts, unmounts, removed, actions);
         Some(CommandOutcome {
             consumed,
             commands: posted,
@@ -609,27 +570,29 @@ impl WidgetTree {
         let theme = Rc::clone(&self.theme);
         let reserver = self.widgets.reserver();
         let parent = self.parent_of(id);
-        let scope = self.subtree_ids(id);
+        let scope = self.dispatch_scope(id);
+        let edits = self.edits();
         let slot = self.widgets.get_mut(id)?;
+        let root = slot.root;
         let mut posted = Vec::new();
         let mut timers = Vec::new();
         let mut mounts = Vec::new();
         let mut unmounts = Vec::new();
         let mut removed = Vec::new();
-        let mut tells = Vec::new();
         let mut actions = Vec::new();
         let flow = {
             let mut cx = Ctx::new(
                 dom,
                 id,
                 parent,
+                root,
                 scope,
                 Rc::clone(&theme),
                 EffectSink {
                     posted: &mut posted,
                     timers: &mut timers,
-                    tells: &mut tells,
                     actions: &mut actions,
+                    edits,
                 },
                 MountSink {
                     mounts: &mut mounts,
@@ -640,7 +603,7 @@ impl WidgetTree {
             );
             slot.widget.on_event(event, &mut cx)
         };
-        self.flush(dom, mounts, unmounts, removed, tells, actions);
+        self.flush(dom, mounts, unmounts, removed, actions);
         Some(CommandOutcome {
             consumed: flow == EventFlow::Handled,
             commands: posted,
@@ -658,29 +621,31 @@ impl WidgetTree {
         let mut out = Vec::new();
         for id in ids {
             let parent = self.parent_of(id);
-            let scope = self.subtree_ids(id);
+            let scope = self.dispatch_scope(id);
+            let edits = self.edits();
             let Some(slot) = self.widgets.get_mut(id) else {
                 continue;
             };
+            let root = slot.root;
             let mut posted = Vec::new();
             let mut timers = Vec::new();
             let mut mounts = Vec::new();
             let mut unmounts = Vec::new();
             let mut removed = Vec::new();
-            let mut tells = Vec::new();
             let mut actions = Vec::new();
             {
                 let mut cx = Ctx::new(
                     dom,
                     id,
                     parent,
+                    root,
                     scope,
                     Rc::clone(&theme),
                     EffectSink {
                         posted: &mut posted,
                         timers: &mut timers,
-                        tells: &mut tells,
                         actions: &mut actions,
+                        edits,
                     },
                     MountSink {
                         mounts: &mut mounts,
@@ -691,7 +656,7 @@ impl WidgetTree {
                 );
                 slot.widget.tick(dt, &mut cx);
             }
-            self.flush(dom, mounts, unmounts, removed, tells, actions);
+            self.flush(dom, mounts, unmounts, removed, actions);
             if !posted.is_empty() || !timers.is_empty() {
                 out.push((
                     id,

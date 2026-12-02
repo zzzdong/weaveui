@@ -245,7 +245,7 @@ fn write_pixels(dst: &mut [u32], src: &[u8], width: usize, region: Rect, partial
     let pixels = src.as_chunks::<4>().0;
     let convert = |index: usize| {
         let rgba = &pixels[index];
-        u32::from(rgba[0]) | (u32::from(rgba[1]) << 8) | (u32::from(rgba[2]) << 16)
+        (u32::from(rgba[0]) << 16) | (u32::from(rgba[1]) << 8) | u32::from(rgba[2])
     };
 
     if !partial {
@@ -725,9 +725,40 @@ impl<H: AppHandler> ApplicationHandler<UserEvent> for WinitApp<H> {
     }
 }
 
+/// 强制走 X11；只在 Linux 且有 `DISPLAY` 时调用。
+#[cfg(target_os = "linux")]
+fn build_x11_event_loop() -> Result<EventLoop<UserEvent>, ::winit::error::EventLoopError> {
+    use ::winit::platform::x11::EventLoopBuilderExtX11;
+    let mut builder = EventLoop::<UserEvent>::with_user_event();
+    builder.with_x11();
+    builder.build()
+}
+
+/// 建事件循环。
+///
+/// winit 0.30 只看环境变量选一次后端：只要 `WAYLAND_DISPLAY` 非空就走 Wayland，
+/// 即使 socket 是坏的也不回退。WSLg 正是这种环境（与 Chromium 一样走 X11 才稳），
+/// 所以在 WSL 下显式强制 X11；其它 Linux 保留 winit 的后端优先级，建失败再回退 X11。
+fn build_event_loop() -> Result<EventLoop<UserEvent>, ::winit::error::EventLoopError> {
+    #[cfg(target_os = "linux")]
+    {
+        let wsl = ::std::fs::read_to_string("/proc/version")
+            .is_ok_and(|version| version.contains("Microsoft") || version.contains("WSL"));
+        if wsl && ::std::env::var_os("DISPLAY").is_some() {
+            return build_x11_event_loop();
+        }
+    }
+    let event_loop = EventLoop::<UserEvent>::with_user_event().build();
+    #[cfg(target_os = "linux")]
+    if event_loop.is_err() && ::std::env::var_os("DISPLAY").is_some() {
+        return build_x11_event_loop();
+    }
+    event_loop
+}
+
 /// 启动事件循环并打开主窗口；业务可通过 [`WindowContext::opener`] 打开更多窗口。
 pub fn run<H: AppHandler>(handler: H, options: WindowOptions) -> Result<(), ::winit::error::EventLoopError> {
-    let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
+    let event_loop = build_event_loop()?;
     let opener = WindowOpener {
         proxy: event_loop.create_proxy(),
     };
@@ -816,6 +847,22 @@ mod tests {
     }
 
     #[test]
+    fn write_pixels_packs_rgba8_as_rrggbb() {
+        // 不对称通道顺序，R/B 互换时一定挂：品牌蓝 #0052d9 与一组自定义色。
+        let src = [
+            0x00, 0x52, 0xd9, 255, // #0052d9 → 0x0052d9
+            0x12, 0x34, 0x56, 255, // → 0x123456
+        ];
+        let mut dst = [0; 2];
+        write_pixels(&mut dst, &src, 2, Rect::new(0.0, 0.0, 2.0, 1.0), false);
+        assert_eq!(dst, [0x0052d9, 0x123456]);
+
+        let mut dst = [0xdead_beef; 2];
+        write_pixels(&mut dst, &src, 2, Rect::new(1.0, 0.0, 2.0, 1.0), true);
+        assert_eq!(dst, [0xdead_beef, 0x123456], "局部写入也走同一通道顺序");
+    }
+
+    #[test]
     fn partial_present_only_touches_the_damage_rect() {
         let (width, height) = (4, 3);
         let src: Vec<u8> = (0..(width * height))
@@ -827,10 +874,14 @@ mod tests {
         write_pixels(&mut dst, &src, width, Rect::new(1.0, 1.0, 3.0, 2.0), true);
         assert_eq!(dst[0], sentinel, "区域外不能被改写");
         assert_eq!(dst[4], sentinel, "区域外不能被改写");
-        assert_eq!(dst[5], 5, "区域内按像素索引写入");
-        assert_eq!(dst[6], 6, "区域内按像素索引写入");
+        assert_eq!(dst[5], 5 << 16, "区域内按像素索引写入");
+        assert_eq!(dst[6], 6 << 16, "区域内按像素索引写入");
 
         write_pixels(&mut dst, &src, width, Rect::new(0.0, 0.0, 4.0, 3.0), false);
-        assert_eq!(dst, (0..12).collect::<Vec<_>>(), "age 不等于 1 时整帧写入");
+        assert_eq!(
+            dst,
+            (0..12).map(|value| value << 16).collect::<Vec<_>>(),
+            "age 不等于 1 时整帧写入"
+        );
     }
 }

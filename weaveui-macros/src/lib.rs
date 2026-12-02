@@ -14,7 +14,7 @@ use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
-use syn::{Error, Fields, Ident, ItemStruct, LitStr, Result, Token, Type};
+use syn::{Error, Fields, GenericArgument, Ident, ItemStruct, LitStr, Result, Token, Type};
 
 #[proc_macro_attribute]
 pub fn view_model(attr: TokenStream, item: TokenStream) -> TokenStream {
@@ -203,7 +203,9 @@ struct DialogSpec {
     outside: bool,
     /// `on-dismiss="Close"`：框架送来的关闭请求映射成哪个动作。
     dismiss_action: Option<String>,
-    /// 面板模板（`<Div id="{id}__panel">…</Div>`）。
+    /// 面板属性（`<Dialog padding="8">` 这类静态样式，落到控件的面板节点上）。
+    attrs: Vec<(String, String)>,
+    /// 内容模板（子元素序列化，建到 `Dialog::body` 里）。
     template_xml: String,
     /// 面板里的 id / 绑定 / 动作（绑定字段属于 **VM**）。
     scope: Scope,
@@ -231,6 +233,8 @@ struct Resolved {
     kind: Kind,
     is_string: bool,
     is_f64: bool,
+    /// 值源是 `Ref<T>`（帧末按版本扫描）还是普通 VM 字段（setter + 脏位）。
+    is_ref: bool,
 }
 
 /// 当前在哪个容器里走：决定动作是否带下标、哪些结构标签合法。
@@ -328,10 +332,10 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
                 format!("<Dialog> 的 open=\"{}\" 找不到字段", dialog.open),
             ));
         };
-        if type_name(ty) != "bool" {
+        if type_name(effective_type(ty)) != "bool" {
             return Err(Error::new(
                 Span::call_site(),
-                format!("<Dialog> 的 open 字段 `{}` 必须是 bool", dialog.open),
+                format!("<Dialog> 的 open 字段 `{}` 必须是 bool 或 Ref<bool>", dialog.open),
             ));
         }
     }
@@ -343,10 +347,10 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
                 format!("<Window> 的 open=\"{}\" 找不到字段", window.open),
             ));
         };
-        if type_name(ty) != "bool" {
+        if type_name(effective_type(ty)) != "bool" {
             return Err(Error::new(
                 Span::call_site(),
-                format!("<Window> 的 open 字段 `{}` 必须是 bool", window.open),
+                format!("<Window> 的 open 字段 `{}` 必须是 bool 或 Ref<bool>", window.open),
             ));
         }
     }
@@ -370,10 +374,10 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
                 format!("<for> 的 each=\"{}\" 找不到字段", spec.each),
             ));
         };
-        if type_name(ty) != "Vec" {
+        if type_name(effective_type(ty)) != "Vec" {
             return Err(Error::new(
                 Span::call_site(),
-                format!("<for> 的 each 字段 `{}` 必须是 Vec<T>", spec.each),
+                format!("<for> 的 each 字段 `{}` 必须是 Vec<T> 或 Ref<Vec<T>>", spec.each),
             ));
         }
     }
@@ -381,7 +385,8 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
     // 脏位：一个字段一位，按首次出现顺序编号；`each` 字段也占一位。
     let mut bits: BTreeMap<String, u32> = BTreeMap::new();
     let mut add_bit = |field: &str| -> Result<()> {
-        if bits.contains_key(field) {
+        // Ref 字段的版本号是自己的脏标记，不占 setter 的 u32 脏位。
+        if is_ref_field(&fields, field) || bits.contains_key(field) {
             return Ok(());
         }
         let next = bits.len() as u32;
@@ -575,6 +580,8 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
     let mut binder_lookups = Vec::new();
     let mut sync_calls = Vec::new();
     let mut each_branches = Vec::new();
+    // Ref 字段的额外写入：元组是（字段, 版本变化时要跑的语句）。
+    let mut ref_extras: Vec<(String, TokenStream2)> = Vec::new();
     let mut binder_idents = Vec::new();
     let mut row_types_defs: Vec<TokenStream2> = Vec::new();
 
@@ -642,24 +649,39 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
         binder_inits.push(quote! {
             #binder: ::weaveui::markup::ListBinder::new(built.node(#for_id))
         });
-        let sync_call = quote! {
-            self.#binder.sync(
-                cx,
-                &vm.#each,
-                |item| ::std::clone::Clone::clone(&item.#key),
-                |cx, parent| #row_ident::build(cx, parent),
-                |row, cx, item| {
-                    #(#row_applies)*
-                },
-            );
-        };
-        let bit = bits[&spec.each];
-        each_branches.push(quote! {
-            if dirty & (1u32 << #bit) != 0 {
-                #sync_call
-            }
-        });
-        sync_calls.push(sync_call);
+        if is_ref_field(&fields, &spec.each) {
+            let ref_each = quote! {
+                self.#binder.sync(
+                    cx,
+                    &vm.#each.get(),
+                    |item| ::std::clone::Clone::clone(&item.#key),
+                    |cx, parent| #row_ident::build(cx, parent),
+                    |row, cx, item| {
+                        #(#row_applies)*
+                    },
+                );
+            };
+            ref_extras.push((spec.each.clone(), ref_each));
+        } else {
+            let sync_call = quote! {
+                self.#binder.sync(
+                    cx,
+                    &vm.#each,
+                    |item| ::std::clone::Clone::clone(&item.#key),
+                    |cx, parent| #row_ident::build(cx, parent),
+                    |row, cx, item| {
+                        #(#row_applies)*
+                    },
+                );
+            };
+            let bit = bits[&spec.each];
+            each_branches.push(quote! {
+                if dirty & (1u32 << #bit) != 0 {
+                    #sync_call
+                }
+            });
+            sync_calls.push(sync_call);
+        }
 
         // 行动作 → VM 级 `Name(index)`
         let arms = row_actions.iter().map(|name| {
@@ -749,9 +771,14 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
         let field = &dialog.ident;
         let dlg_ident = format_ident!("{}{}Dialog", ident, pascal(&field.to_string()));
         let open = format_ident!("{}", dialog.open);
-        let panel_id = format!("{}__panel", field);
         let template = &dialog.template_xml;
         let (mask, escape, outside) = (dialog.mask, dialog.escape, dialog.outside);
+        let dismiss_policy = match (escape, outside) {
+            (true, true) => quote! { ::weaveui::dom::DismissPolicy::All },
+            (true, false) => quote! { ::weaveui::dom::DismissPolicy::Escape },
+            (false, true) => quote! { ::weaveui::dom::DismissPolicy::Outside },
+            (false, false) => quote! { ::weaveui::dom::DismissPolicy::None },
+        };
 
         let inner_idents: BTreeMap<String, Ident> = dialog
             .scope
@@ -796,7 +823,7 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
             let variant = format_ident!("{name}");
             quote! {
                 if let ::weaveui::dom::RawCommand::OverlayDismiss { key, .. } = command
-                    && *key == self.handle.root
+                    && self.dialog.was_dismissed(*key)
                 {
                     return Some(#action_ident::#variant);
                 }
@@ -804,21 +831,45 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
         });
 
         dialog_struct_fields.push(quote! { pub #field: Option<#dlg_ident> });
-        dialog_inits.push(quote! { #field: None });
-        dialog_blocks.push(quote! {
-            if vm.#open {
-                match &mut self.#field {
-                    Some(dialog) => dialog.apply(cx, vm),
-                    None => {
-                        let mut dialog = #dlg_ident::build(cx);
-                        dialog.apply(cx, vm);
-                        self.#field = Some(dialog);
+        // 内容常驻：视图 build 时就建好 Dialog（关着时 `display: none`），
+        // 开合只切浮层，不重建内容。
+        dialog_inits.push(quote! { #field: Some(#dlg_ident::build(cx, root)) });
+        let dialog_block = |open: TokenStream2| {
+            quote! {
+                if let Some(dialog) = &mut self.#field {
+                    if #open {
+                        dialog.open(cx);
+                    } else {
+                        dialog.close(cx);
                     }
+                    dialog.apply(cx, vm);
                 }
-            } else if let Some(dialog) = self.#field.take() {
-                cx.close_overlay(dialog.handle);
             }
-        });
+        };
+        if is_ref_field(&fields, &dialog.open) {
+            ref_extras.push((dialog.open.clone(), dialog_block(quote! { vm.#open.get() })));
+        } else {
+            dialog_blocks.push(dialog_block(quote! { vm.#open }));
+        }
+        // 面板里的 Ref 绑定：对应字段一变就重放面板，不必等 open 再变。
+        let mut panel_refs: Vec<String> = Vec::new();
+        for binding in bindings.iter().filter(|binding| binding.is_ref) {
+            if !panel_refs.contains(&binding.field) {
+                panel_refs.push(binding.field.clone());
+            }
+        }
+        for field_name in panel_refs {
+            ref_extras.push((
+                field_name,
+                quote! {
+                    if let Some(dialog) = &mut self.#field
+                        && dialog.is_open()
+                    {
+                        dialog.apply(cx, vm);
+                    }
+                },
+            ));
+        }
         dialog_lookups.push(quote! {
             if let Some(dialog) = &self.#field
                 && let Some(action) = dialog.action_for(command)
@@ -846,46 +897,71 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
             }
         });
 
+        let attr_pairs = dialog
+            .attrs
+            .iter()
+            .map(|(name, value)| quote! { (#name.to_string(), #value.to_string()) });
+
         dialog_defs.push(quote! {
-            /// `<Dialog>` 的浮层视图：面板 + 内容控件。
+            /// `<Dialog>` 的浮层视图：控件壳 + 内容控件。
             #[allow(dead_code)]
             #vis struct #dlg_ident {
-                handle: ::weaveui::widget::OverlayHandle,
-                panel: ::weaveui::markup::Control,
+                dialog: ::weaveui::widget::Dialog,
                 #(#inner_fields,)*
                 actions: ::std::collections::HashMap<::weaveui::dom::Element, #action_ident>,
             }
 
             #[allow(dead_code)]
             impl #dlg_ident {
-                fn build(cx: &mut ::weaveui::widget::Ctx<'_>) -> Self {
-                    let spec = ::weaveui::markup::dialog_spec(cx, #mask, #escape, #outside);
-                    let handle = cx.open_overlay(spec);
-                    let mut built = ::weaveui::markup::build_in(cx, handle.root, #template);
+                fn build(
+                    cx: &mut ::weaveui::widget::Ctx<'_>,
+                    parent: ::weaveui::dom::Element,
+                ) -> Self {
+                    let dialog = ::weaveui::widget::Dialog::build(cx, parent, "");
+                    dialog.set_mask(#mask);
+                    dialog.set_dismiss(#dismiss_policy);
+                    // `<Dialog>` 上的静态样式落到面板：控件默认样式是读-改-写，
+                    // 用户写的 `padding` / `gap` 覆盖默认值。
+                    ::weaveui::markup::apply_attrs(cx, dialog.panel(), &[#(#attr_pairs),*]);
+                    let mut built = ::weaveui::markup::build_in(cx, dialog.body, #template);
                     let mut actions = ::std::collections::HashMap::new();
                     #(#action_inserts)*
                     Self {
-                        panel: built.take(#panel_id),
                         #(#inner_takes,)*
-                        handle,
+                        dialog,
                         actions,
                     }
                 }
 
-                /// 浮层根节点（`OverlayDismiss.key` 与锚定用）。
+                /// 隐藏持有根（内容常驻，关着时 `display: none`）。
                 #[must_use]
                 pub fn root(&self) -> ::weaveui::dom::Element {
-                    self.handle.root
+                    self.dialog.root
+                }
+
+                /// 当前是否展开。
+                #[must_use]
+                pub fn is_open(&self) -> bool {
+                    self.dialog.is_open()
+                }
+
+                fn open(&self, cx: &mut ::weaveui::widget::Ctx<'_>) {
+                    self.dialog.open(cx);
+                }
+
+                fn close(&self, cx: &mut ::weaveui::widget::Ctx<'_>) {
+                    self.dialog.close(cx);
                 }
 
                 /// 面板节点（样式声明挂在它身上）。
                 #[must_use]
                 pub fn panel(&self) -> ::weaveui::dom::Element {
-                    self.panel.node()
+                    self.dialog.panel()
                 }
 
-                /// 把 VM 值写进面板（幂等；浮层打开期间每次 flush 都会重放）。
+                /// 把 VM 值写进内容（幂等；开合期间每次 flush 都会重放）。
                 fn apply(&mut self, cx: &mut ::weaveui::widget::Ctx<'_>, vm: &#ident) {
+                    let _ = cx;
                     #(#applies)*
                 }
 
@@ -923,7 +999,7 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
                 }
 
                 fn sync(&mut self, cx: &mut ::weaveui::widget::Ctx<'_>) {
-                    self.panel.sync(cx);
+                    let _ = cx;
                     #(self.#inner_syncs.sync(cx);)*
                 }
             }
@@ -957,26 +1033,33 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
 
         window_struct_fields.push(quote! { pub #field: ::weaveui::window::WindowSlot });
         window_inits.push(quote! { #field: ::weaveui::window::WindowSlot::new() });
-        window_blocks.push(quote! {
-            if vm.#open {
-                if let Some(launcher) = self.launcher.as_deref()
-                    && !self.#field.is_open()
-                {
-                    self.#field.open(
-                        launcher,
-                        ::weaveui::window::WindowOptions::new(#title)
-                            .size(#width, #height)
-                            .with_builder(|runtime, launcher| {
-                                let app = #child_app::new(#child_vm::default());
-                                let ui = <#child_app as ::weaveui::window::WindowApp>::build_ui(app, launcher);
-                                runtime.mount(ui);
-                            }),
-                    );
+        let window_block = |open: TokenStream2| {
+            quote! {
+                if #open {
+                    if let Some(launcher) = self.launcher.as_deref()
+                        && !self.#field.is_open()
+                    {
+                        self.#field.open(
+                            launcher,
+                            ::weaveui::window::WindowOptions::new(#title)
+                                .size(#width, #height)
+                                .with_builder(|runtime, launcher| {
+                                    let app = #child_app::new(#child_vm::default());
+                                    let ui = <#child_app as ::weaveui::window::WindowApp>::build_ui(app, launcher);
+                                    runtime.mount(ui);
+                                }),
+                        );
+                    }
+                } else if let Some(launcher) = self.launcher.as_deref() {
+                    self.#field.close(launcher);
                 }
-            } else if let Some(launcher) = self.launcher.as_deref() {
-                self.#field.close(launcher);
             }
-        });
+        };
+        if is_ref_field(&fields, &window.open) {
+            ref_extras.push((window.open.clone(), window_block(quote! { vm.#open.get() })));
+        } else {
+            window_blocks.push(window_block(quote! { vm.#open }));
+        }
     }
 
     // `on-close` 要调用生成的命令 trait；只有声明了它的视图才加这个约束，
@@ -1153,7 +1236,7 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
     // ---- 写入表达式 ----
     let bindings_all = resolved.iter().map(apply_tokens);
     let mut groups: BTreeMap<String, Vec<&Resolved>> = BTreeMap::new();
-    for binding in &resolved {
+    for binding in resolved.iter().filter(|binding| !binding.is_ref) {
         groups.entry(binding.field.clone()).or_default().push(binding);
     }
     let flush_branches = groups.iter().map(|(field, list)| {
@@ -1240,6 +1323,57 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
     });
     let sync_fields = idents.values();
 
+    // Ref 绑定表：一字段一个 seen，版本变化时才重放该字段的所有写入。
+    let mut ref_fields: Vec<String> = Vec::new();
+    for binding in resolved.iter().filter(|binding| binding.is_ref) {
+        if !ref_fields.contains(&binding.field) {
+            ref_fields.push(binding.field.clone());
+        }
+    }
+    for (field, _) in &ref_extras {
+        if !ref_fields.contains(field) {
+            ref_fields.push(field.clone());
+        }
+    }
+    let ref_seen_fields = ref_fields.iter().map(|field| {
+        let seen = format_ident!("__weaveui_ref_seen_{}", field);
+        quote! { #seen: ::std::cell::Cell<u64> }
+    });
+    let ref_seen_inits = ref_fields.iter().map(|field| {
+        let seen = format_ident!("__weaveui_ref_seen_{}", field);
+        let source = format_ident!("{}", field);
+        quote! { #seen: ::std::cell::Cell::new(vm.#source.version().get()) }
+    });
+    let ref_mark_seen = ref_fields.iter().map(|field| {
+        let seen = format_ident!("__weaveui_ref_seen_{}", field);
+        let source = format_ident!("{}", field);
+        quote! { self.#seen.set(vm.#source.version().get()); }
+    });
+    let mut ref_groups: BTreeMap<String, Vec<TokenStream2>> = BTreeMap::new();
+    for binding in resolved.iter().filter(|binding| binding.is_ref) {
+        ref_groups
+            .entry(binding.field.clone())
+            .or_default()
+            .push(apply_tokens(binding));
+    }
+    for (field, extra) in &ref_extras {
+        ref_groups.entry(field.clone()).or_default().push(extra.clone());
+    }
+    let ref_scan_blocks = ref_groups.iter().map(|(field, applies)| {
+        let seen = format_ident!("__weaveui_ref_seen_{}", field);
+        let source = format_ident!("{}", field);
+        quote! {
+            {
+                let version = vm.#source.version().get();
+                if version != self.#seen.get() {
+                    self.#seen.set(version);
+                    #(#applies)*
+                }
+            }
+        }
+    });
+    let ref_extras_all = ref_extras.iter().map(|(_, tokens)| tokens);
+
     let mut rewritten = item.clone();
     if let Fields::Named(target) = &mut rewritten.fields {
         target
@@ -1296,6 +1430,7 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
             #(#binder_fields,)*
             #(#dialog_struct_fields,)*
             #(#window_struct_fields,)*
+            #(#ref_seen_fields,)*
             actions: ::std::collections::HashMap<::weaveui::dom::Element, #action_ident>,
             /// 打开子窗口的通道（`ui` 模式自动注入，手动模式可 `set_launcher`）。
             launcher: Option<::std::sync::Arc<dyn ::weaveui::window::WindowLauncher>>,
@@ -1327,13 +1462,15 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
                 );
                 let mut actions = ::std::collections::HashMap::new();
                 #(#action_inserts)*
+                let root = built.root();
                 let mut view = Self {
-                    root: built.root(),
+                    root,
                     root_structural: built.root_structural(),
                     #(#takes,)*
                     #(#binder_inits,)*
                     #(#dialog_inits,)*
                     #(#window_inits,)*
+                    #(#ref_seen_inits,)*
                     actions,
                     launcher: None,
                 };
@@ -1347,20 +1484,34 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
                 #(#sync_calls)*
                 #(#dialog_blocks)*
                 #(#window_blocks)*
+                #(#ref_extras_all)*
+                self.mark_seen(vm);
             }
 
-            /// 只写脏字段：`vm.set_xxx(...)` 之后调用。
+            /// 帧末扫描：只重放版本变化过的 `Ref` 绑定。
+            ///
+            /// 位置固定在命令与 tick 之后、布局之前，因此同一帧读到的文本宽度就是新值。
+            pub fn scan(&mut self, cx: &mut ::weaveui::widget::Ctx<'_>, vm: &#ident) {
+                #(#ref_scan_blocks)*
+            }
+
+            /// 全量写入之后对齐版本号，避免下一帧重复写同一份值。
+            fn mark_seen(&self, vm: &#ident) {
+                #(#ref_mark_seen)*
+            }
+
+            /// 写脏字段 + 扫描 Ref：`vm.set_xxx(...)` 或直接 `Ref::set(...)` 之后调用。
             pub fn flush(&mut self, cx: &mut ::weaveui::widget::Ctx<'_>, vm: &mut #ident) #flush_bound {
                 // 先处理外部关窗（即使本帧没有脏位也要取走事件）。
                 #(#window_close_events)*
                 let dirty = vm.take_dirty();
-                if dirty == 0 {
-                    return;
+                if dirty != 0 {
+                    #(#flush_branches)*
+                    #(#each_branches)*
+                    #(#dialog_blocks)*
+                    #(#window_blocks)*
                 }
-                #(#flush_branches)*
-                #(#each_branches)*
-                #(#dialog_blocks)*
-                #(#window_blocks)*
+                self.scan(cx, vm);
             }
 
             /// 命令 → VM 接口：控件自管的命令自己消费，其余调 trait 方法。
@@ -1446,7 +1597,8 @@ fn resolve_binding(binding: &RawBinding, fields: &BTreeMap<String, Type>) -> Res
             format!("绑定 {{{}}} 找不到字段 `{}`", binding.field, binding.field),
         ));
     };
-    let type_name = type_name(ty);
+    let is_ref = ref_inner(ty).is_some();
+    let type_name = type_name(effective_type(ty));
     let is_string = type_name == "String";
     let is_f64 = type_name == "f64";
     let kind = match binding.attr {
@@ -1493,6 +1645,7 @@ fn resolve_binding(binding: &RawBinding, fields: &BTreeMap<String, Type>) -> Res
         kind,
         is_string,
         is_f64,
+        is_ref,
     })
 }
 
@@ -1503,18 +1656,48 @@ fn apply_tokens(binding: &Resolved) -> TokenStream2 {
 fn apply_to(binding: &Resolved, receiver: &TokenStream2) -> TokenStream2 {
     let control = format_ident!("{}", binding.node.replace('-', "_"));
     let field = format_ident!("{}", binding.field);
+    let value = if binding.is_ref {
+        quote! { #receiver.#field.get() }
+    } else {
+        quote! { #receiver.#field }
+    };
     match binding.kind {
         Kind::Text if binding.is_string => {
-            quote! { self.#control.set_text(cx, #receiver.#field.as_str()); }
+            quote! { self.#control.set_text(cx, #value.as_str()); }
         }
-        Kind::Text => quote! { self.#control.set_text(cx, &(#receiver.#field).to_string()); },
-        Kind::Str => quote! { self.#control.set_str(cx, #receiver.#field.as_str()); },
-        Kind::Number if binding.is_f64 => quote! { self.#control.set_number(cx, #receiver.#field); },
-        Kind::Number => quote! { self.#control.set_number(cx, #receiver.#field as f64); },
-        Kind::Bool => quote! { self.#control.set_bool(cx, #receiver.#field); },
-        Kind::Enabled => quote! { self.#control.set_enabled(cx, !#receiver.#field); },
-        Kind::Visible => quote! { self.#control.set_visible(cx, #receiver.#field); },
+        Kind::Text => quote! { self.#control.set_text(cx, &(#value).to_string()); },
+        Kind::Str => quote! { self.#control.set_str(cx, #value.as_str()); },
+        Kind::Number if binding.is_f64 => quote! { self.#control.set_number(cx, #value); },
+        Kind::Number => quote! { self.#control.set_number(cx, #value as f64); },
+        Kind::Bool => quote! { self.#control.set_bool(cx, #value); },
+        Kind::Enabled => quote! { self.#control.set_enabled(cx, !#value); },
+        Kind::Visible => quote! { self.#control.set_visible(cx, #value); },
     }
+}
+
+/// `Ref<T>` 的内层类型；其它类型返回 `None`。
+fn ref_inner(ty: &Type) -> Option<&Type> {
+    let Type::Path(path) = ty else { return None };
+    let segment = path.path.segments.last()?;
+    if segment.ident != "Ref" {
+        return None;
+    }
+    let syn::PathArguments::AngleBracketed(args) = &segment.arguments else {
+        return None;
+    };
+    args.args.iter().find_map(|argument| match argument {
+        GenericArgument::Type(inner) => Some(inner),
+        _ => None,
+    })
+}
+
+/// 绑定种类按 `Ref<T>` 的 `T` 判定，普通字段原样返回。
+fn effective_type(ty: &Type) -> &Type {
+    ref_inner(ty).unwrap_or(ty)
+}
+
+fn is_ref_field(fields: &BTreeMap<String, Type>, field: &str) -> bool {
+    fields.get(field).is_some_and(|ty| ref_inner(ty).is_some())
 }
 
 fn type_name(ty: &Type) -> String {
@@ -1750,45 +1933,23 @@ fn walk(
             ));
         }
 
-        let panel_id = format!("{id}__panel");
-        let mut template = String::from("<Div id=\"");
-        template.push_str(&panel_id);
-        template.push('"');
-
-        // 面板的默认样式（对话卡片）：没有这些，`<Dialog>` 内容会直接浮在遮罩上，
-        // 看起来"背景是透明的"。用户显式写的同名属性优先（后写覆盖先写）。
-        const PANEL_DEFAULTS: &[(&str, &str)] = &[
-            ("bg", "@bg-color-container"),
-            ("radius", "@radius-medium"),
-            ("padding", "24"),
-            ("gap", "12"),
-            ("shadow", "@shadow-3"),
-            ("min-width", "240"),
-        ];
-        let declared: Vec<&str> = node.attributes().map(|attribute| attribute.name()).collect();
-        for (name, value) in PANEL_DEFAULTS {
-            if declared.iter().any(|existing| existing == name) {
-                continue;
-            }
-            template.push(' ');
-            template.push_str(name);
-            template.push_str("=\"");
-            template.push_str(value);
-            template.push('"');
-        }
-
+        let mut attrs: Vec<(String, String)> = Vec::new();
         for attribute in node.attributes() {
             if matches!(attribute.name(), "id" | "open" | "mask" | "dismiss" | "on-dismiss") {
                 continue;
             }
-            template.push(' ');
-            template.push_str(attribute.name());
-            template.push_str("=\"");
-            escape_into(&mut template, attribute.value());
-            template.push('"');
+            let value = attribute.value();
+            if value.contains('{') {
+                return Err(Error::new(
+                    Span::call_site(),
+                    format!("<Dialog id=\"{id}\"> 的属性暂不支持绑定（`{{字段}}`）"),
+                ));
+            }
+            attrs.push((attribute.name().to_owned(), value.to_owned()));
         }
-        template.push('>');
 
+        // `build_in` 只接受单根文档：内容统一裹一层无样式容器（面板样式由控件面板承担）。
+        let mut template = format!("<Div id=\"{id}__body\">");
         let mut inner = Scope::default();
         let mut inner_fors = Vec::new();
         for child in node.children().filter(|child| child.is_element()) {
@@ -1817,6 +1978,7 @@ fn walk(
             escape,
             outside,
             dismiss_action,
+            attrs,
             template_xml: template,
             scope: inner,
         });
@@ -2008,7 +2170,7 @@ fn action_payload(tag: &str, attribute: &str) -> Payload {
         return Payload::None;
     }
     match tag {
-        "TextField" | "InputNumber" => Payload::Text,
+        "Input" | "InputNumber" => Payload::Text,
         "Slider" => Payload::Number,
         _ => Payload::None,
     }

@@ -25,10 +25,8 @@ pub struct FlexNode {
     pub style: FlexStyle,
     pub layout_result: LayoutResult,
     pub children: Vec<FlexNode>,
+    /// 单次求解内的冻结标记（`FlexLine` 用），不跨帧保留。
     pub is_frozen: bool,
-    pub is_dirty: bool,
-    pub has_new_layout: bool,
-    pub in_initial_state: bool,
 
     /// 叶子节点的预测量尺寸（无约束时的 intrinsic size）
     /// 布局时，如果 dim 未定义，使用此值作为内容尺寸
@@ -77,9 +75,6 @@ impl FlexNode {
             layout_result: LayoutResult::default(),
             children: Vec::new(),
             is_frozen: false,
-            is_dirty: true,
-            has_new_layout: false,
-            in_initial_state: true,
             intrinsic_size: None,
             measure: None,
             measure_payload: None,
@@ -112,7 +107,6 @@ impl FlexNode {
 
     pub fn add_child(&mut self, child: FlexNode) {
         self.children.push(child);
-        self.is_dirty = true;
     }
 
     pub fn child_count(&self) -> usize {
@@ -1202,10 +1196,6 @@ impl FlexNode {
                 self.layout_result.dim[1] = dh + self.get_padding_and_border(FlexDirection::Column);
             }
         }
-
-        self.is_dirty = false;
-        self.has_new_layout = true;
-        self.in_initial_state = false;
     }
 
     // ============ Convenience getters ============

@@ -17,9 +17,7 @@ pub(super) fn on_event(ctx: &PrimitiveCtx<'_>, input: &mut InputState, event: &R
     }
     match event {
         RawEventKind::PointerDown { x, y, .. } => {
-            let Some(offset) = ctx.env.caret_offset(*x, *y) else {
-                return Vec::new();
-            };
+            let offset = caret_offset_at(ctx, input, *x, *y);
             input.editor.select_byte_at(offset);
             match ctx.env.click_count() {
                 2 => input.editor.select_word_at_offset(offset),
@@ -33,9 +31,7 @@ pub(super) fn on_event(ctx: &PrimitiveCtx<'_>, input: &mut InputState, event: &R
             if !ctx.env.is_dragging() {
                 return Vec::new();
             }
-            let Some(offset) = ctx.env.caret_offset(*x, *y) else {
-                return Vec::new();
-            };
+            let offset = caret_offset_at(ctx, input, *x, *y);
             input.editor.extend_to_byte(offset);
             ensure_caret_visible(ctx, input);
             vec![repaint(ctx)]
@@ -156,6 +152,19 @@ pub(super) fn on_event(ctx: &PrimitiveCtx<'_>, input: &mut InputState, event: &R
         }
         _ => Vec::new(),
     }
+}
+
+/// 指针事件 → 编辑器的字节偏移（parley 二维命中）。
+///
+/// 用 `pointer_local`（已考虑祖先与本节点 transform）而不是事件里的世界坐标，
+/// 与滚动条 / 滑块共用同一份坐标换算；内容盒几何与编辑器都在本层，不需要
+/// Runtime 预计算（那会为每次指针事件克隆整份 `TextEditor`）。
+fn caret_offset_at(ctx: &PrimitiveCtx<'_>, input: &mut InputState, x: f64, y: f64) -> usize {
+    let point = ctx.local(x, y);
+    let style = &ctx.style.layout;
+    let local_x = (point.x - ctx.layout.origin.x - style.border.left - style.padding.left + input.scroll).max(0.0);
+    let local_y = (point.y - ctx.layout.origin.y - style.border.top - style.padding.top).max(0.0);
+    input.editor.caret_offset_at_point(local_x, local_y)
 }
 
 /// Ctrl+C / Ctrl+X 的第一步：把选中的文本交给宿主剪贴板。

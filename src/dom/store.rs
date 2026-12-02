@@ -130,6 +130,11 @@ pub struct Invalidations {
     pub damage: Option<Rect>,
     /// 遮罩栈是否变化（整窗重画 + 焦点重定域）。
     pub mask_changed: bool,
+    /// 本帧被结构删除的节点（先序）。
+    ///
+    /// 运行时还持有焦点 / 悬停 / 捕获 / 拖放等「当前目标」指针：谁删除谁报告，
+    /// 由运行时据此统一收尾，避免指针停在死节点上（键盘静默失效、光标不复位）。
+    pub removed: Vec<Element>,
 }
 
 impl Invalidations {
@@ -258,6 +263,19 @@ impl Dom {
         self.nodes.get(id.node()).and_then(|node| node.parent)
     }
 
+    /// `id` 是否落在某层浮层里（含浮层根自身）。
+    #[must_use]
+    pub fn in_overlay(&self, id: Element) -> bool {
+        let mut current = Some(id);
+        while let Some(node) = current {
+            if self.overlays.iter().any(|entry| entry.root == node) {
+                return true;
+            }
+            current = self.parent_of(node);
+        }
+        false
+    }
+
     /// 子节点切片（顺序即绘制序）。
     #[must_use]
     pub fn children(&self, id: Element) -> &[Element] {
@@ -297,7 +315,10 @@ impl Dom {
     /// 本帧是否有未取走的失效（测试与调试用）。
     #[must_use]
     pub fn has_pending(&self) -> bool {
-        self.pending.damage.is_some() || !self.pending.layout.is_empty() || self.pending.mask_changed
+        self.pending.damage.is_some()
+            || !self.pending.layout.is_empty()
+            || self.pending.mask_changed
+            || !self.pending.removed.is_empty()
     }
 
     // ---- 结构写入 ----
@@ -407,6 +428,8 @@ impl Dom {
         for removed_id in &nodes {
             self.nodes.remove(removed_id.node());
         }
+        // 结构删除是运行时必须收尾的事实：焦点 / 悬停 / 捕获等指针不能停在死节点上。
+        self.pending.removed.extend(nodes.iter().copied());
         Removed { nodes, owners }
     }
 
@@ -434,6 +457,11 @@ impl Dom {
         let Some(node) = self.nodes.get_mut(id.node()) else {
             return;
         };
+        debug_assert_eq!(
+            node.data.kind(),
+            data.kind(),
+            "原语种类变化必须删旧建新（set_data 只做同 kind 更新）"
+        );
         if node.data.kind() != data.kind() {
             return;
         }
@@ -501,6 +529,10 @@ impl Dom {
         let Some(mut data) = self.nodes.get(id.node()).map(|node| node.data.clone()) else {
             return;
         };
+        debug_assert!(
+            matches!(data, NodeData::Text { .. }),
+            "set_text 只接受 Text 节点；其它原语的文本请走各自的数据写入"
+        );
         if let NodeData::Text { content, .. } = &mut data {
             if *content == text {
                 return;
@@ -515,6 +547,10 @@ impl Dom {
         let Some(node) = self.nodes.get_mut(id.node()) else {
             return;
         };
+        debug_assert!(
+            matches!(node.data, NodeData::TextInput { .. }),
+            "set_value 只接受 TextInput 节点"
+        );
         let old = node.damage_rect();
         {
             let PrimitiveState::TextInput(input) = &mut node.state.primitive else {
@@ -537,6 +573,10 @@ impl Dom {
         let Some(node) = self.nodes.get_mut(id.node()) else {
             return;
         };
+        debug_assert!(
+            matches!(node.data, NodeData::Slider(_)),
+            "set_slider 只接受 Slider 节点"
+        );
         let old = node.damage_rect();
         let (min, max) = match &node.data {
             NodeData::Slider(spec) => spec.range(),
@@ -799,6 +839,7 @@ mod tests {
                 secure: false,
                 passive: false,
                 ime: true,
+                context_menu: true,
                 placeholder_color: None,
                 selection_color: None,
             },

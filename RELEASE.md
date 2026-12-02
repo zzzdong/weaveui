@@ -49,7 +49,7 @@ cargo package -p weaveui --list --allow-dirty   # 校验包内容（首次发布
   `Space` / `Divider` / `Tag` / `Progress` / `Checkbox` / `Switch` / `RadioGroup` /
   `Tabs` / `List` / `VirtualList` / `Tree` / `Select` / `MenuItem` / `MenuBar` / `Slider` /
   `Scroll` / `Message` / `Loading` / `Alert` / `Avatar` / `Badge` / `Breadcrumb` / `Card` /
-  `Collapse` / `Empty` / `Link` / `Pagination` / `Statistic` / `Steps` / `TextField` /
+  `Collapse` / `Empty` / `Link` / `Pagination` / `Statistic` / `Steps` / `Input` /
   `InputNumber`。
 - 虚拟列表：只挂可见行 + 缓冲，滚动命令按逻辑下标重绑；固定行高，内容总高由上下占位块撑起。
 - 主题：TDesign token 表（浅色 / 深色 / 任意覆盖）、三档阴影、全量 TDesign 矢量图标。

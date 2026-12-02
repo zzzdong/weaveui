@@ -94,6 +94,8 @@ pub struct Runtime {
     frame_clipboard: Option<Arc<str>>,
     /// 本帧要写回宿主的剪贴板文本（拷贝 / 剪切）。
     pending_clipboard: Vec<String>,
+    /// 模态浮层打开前的焦点：遮罩消失后归还给它。
+    modal_focus: Option<Element>,
     /// 全窗口唯一的字形测量引擎：布局与插入符定位共用同一份缓存。
     measures: Rc<TextEngine>,
     /// 窗口时钟（秒）：`dt` 的累加。撤销合并窗口、连击判定都用它。
@@ -145,6 +147,7 @@ impl Runtime {
             caret: CaretBlink::default(),
             cursor: Cursor::Default,
             blur_pending: false,
+            modal_focus: None,
             frame_clipboard: None,
             pending_clipboard: Vec::new(),
             measures: Rc::clone(&measures),
@@ -225,6 +228,45 @@ impl Runtime {
         }
         self.active_ticks.retain(|node| !self.store.belongs_to(*node, root));
         self.ui.unmount(&mut self.store, id)
+    }
+
+    /// 结构删除后的运行时收尾：`Dom::remove_subtree` 报告了被删节点，这里把
+    /// 仍指向它们的「当前目标」统一清掉。
+    ///
+    /// 组件可以在任意 `Ctx` 写入点删掉自己的子树，这条路径不经过 `Runtime::unmount`。
+    /// 不在这里收尾的话：焦点停在死节点上会让键盘静默失效、悬停不变会让光标与
+    /// 气泡滞留、`capture` / `drag` 不清理会让拖动状态永远挂着。
+    fn reconcile_removed(&mut self, removed: &[Element]) {
+        let gone = |id: Element| removed.contains(&id);
+        if self.focused.is_some_and(gone) {
+            self.focused = None;
+            self.caret.reset();
+        }
+        if self.hovered.is_some_and(gone) {
+            self.hovered = None;
+            // 气泡锚在旧节点上：即使本帧没有后续指针事件，也必须立即收掉。
+            self.tooltip.follow(&self.store, None, self.clock);
+            self.tooltip.sync_overlay(&mut self.store, self.ui.theme());
+        }
+        if self.capture.is_some_and(gone) {
+            self.capture = None;
+        }
+        if self.pressed.is_some_and(gone) {
+            self.pressed = None;
+        }
+        if self.secondary_pressed.is_some_and(gone) {
+            self.secondary_pressed = None;
+        }
+        if self.aux_pressed.is_some_and(|(node, _)| gone(node)) {
+            self.aux_pressed = None;
+        }
+        if self.drag.as_ref().is_some_and(|drag| gone(drag.source())) {
+            self.drag = None;
+        }
+        if self.modal_focus.is_some_and(gone) {
+            self.modal_focus = None;
+        }
+        self.active_ticks.retain(|node| !gone(*node));
     }
 
     /// 只读实体表。
@@ -541,10 +583,16 @@ impl Runtime {
     /// 失焦（下一帧生效，Widget 会收到 `LostFocus`）。
     ///
     /// 不能在这里直接清 `focused`：原语 `Blur` 与 Widget `LostFocus` 都要经过
-    /// `apply_focus` 同一条路径，否则控件（如 TextField）的 `focused` 标志收不到
+    /// `apply_focus` 同一条路径，否则控件（如 Input）的 `focused` 标志收不到
     /// 通知，焦点环会残留。
     pub fn blur(&mut self) {
         self.blur_pending = true;
+    }
+
+    /// 当前焦点输入框（没有焦点时为 `None`）。
+    #[must_use]
+    pub fn focused(&self) -> Option<Element> {
+        self.focused
     }
 
     /// 把焦点实体的盒子登记为损伤，让旧光标像素被下一帧重绘覆盖。
@@ -559,7 +607,14 @@ impl Runtime {
     /// 与编辑快捷键走同一套原语实现（`RawEventKind::Edit`）；没有焦点时静默忽略。
     pub fn edit(&mut self, action: EditAction) {
         if let Some(id) = self.focused {
-            self.push(RawEventKind::Edit(action), Some(id));
+            self.apply_edit(id, action);
+        }
+    }
+
+    /// 把编辑动作投给指定输入框；目标不是当前焦点就静默忽略（焦点是唯一入口）。
+    fn apply_edit(&mut self, target: Element, action: EditAction) {
+        if self.focused == Some(target) {
+            self.push(RawEventKind::Edit(action), Some(target));
         }
     }
 
@@ -618,6 +673,12 @@ impl Runtime {
             self.apply_focus(None, &mut report);
         }
 
+        // 0a. 控件在上一帧排队的编辑动作：回到事件期执行，与快捷键同一条路径。
+        // 放在取事件之前，`wants_clipboard` 才会把排队中的 Paste 算进去。
+        for edit in self.ui.take_edits() {
+            self.apply_edit(edit.target, edit.action);
+        }
+
         // 0. 事件 → 命中 → 沿祖先路由 → 原语行为
         let events = std::mem::take(&mut self.events);
         report.events = events.len();
@@ -633,289 +694,7 @@ impl Runtime {
             None
         };
         for (kind, hint, passive) in events {
-            // 按键与 IME 只送到焦点：没有焦点就丢掉，绝不能按坐标兜底。
-            let targeted = matches!(
-                kind,
-                RawEventKind::KeyPress { .. }
-                    | RawEventKind::ImePreedit { .. }
-                    | RawEventKind::ImeCommit { .. }
-                    | RawEventKind::ImeCancel
-            );
-            // Tab / Shift+Tab 是焦点遍历，不属于任何原语，也不归浮层策略管。
-            // 例外：键盘已被被动捕获面接管时，Tab 是业务输入（终端里就是制表符），
-            // 不能再顺手把焦点切走——`Runtime::key` 已把它作为 `RawCommand::Key` 上报。
-            if let RawEventKind::KeyPress { name, shift, .. } = &kind
-                && name.as_ref() == KEY_TAB
-            {
-                if self.passive_focus_target().is_none() {
-                    self.focus_step(*shift, &mut report);
-                }
-                continue;
-            }
-
-            // PointerLeave 不查命中（指针已在窗口外），直接收住旧悬停与拖放。
-            if matches!(kind, RawEventKind::PointerLeave) {
-                self.update_hover(None, &mut report);
-                self.cancel_drag(self.pointer);
-                continue;
-            }
-
-            // 只有指针类事件需要命中：按键 / IME / 编辑动作是「送给焦点」的，
-            // 对它们做全树命中纯属浪费（命中是 O(整棵树) 的几何查询）。
-            let pointer_event = matches!(
-                kind,
-                RawEventKind::PointerMove { .. }
-                    | RawEventKind::PointerDown { .. }
-                    | RawEventKind::PointerUp { .. }
-                    | RawEventKind::SecondaryDown { .. }
-                    | RawEventKind::SecondaryUp { .. }
-                    | RawEventKind::AuxDown { .. }
-                    | RawEventKind::AuxUp { .. }
-                    | RawEventKind::Wheel { .. }
-            );
-            let scene_hit = if pointer_event {
-                hit_scene(&self.store, self.pointer)
-            } else {
-                // 非指针事件只需要「栈顶浮层」这一个事实（Esc 与焦点陷阱用）。
-                SceneHit {
-                    node: None,
-                    mask: None,
-                    layer: None,
-                    top: self.store.overlays().last().map(|entry| entry.root),
-                }
-            };
-            let hit = scene_hit.node;
-
-            let dragged = match &kind {
-                RawEventKind::PointerMove { x, y } => {
-                    self.advance_drag(Point::new(*x, *y));
-                    false
-                }
-                RawEventKind::PointerUp { .. } => self.finish_drag(hit),
-                _ => false,
-            };
-            // 悬停变化由命中改变的一方（这里）直接报告给旧目标；不这样做，
-            // 离开的节点会永远停在 Hovered（绘制层只读 state.interaction）。
-            if matches!(
-                kind,
-                RawEventKind::PointerMove { .. }
-                    | RawEventKind::PointerDown { .. }
-                    | RawEventKind::PointerUp { .. }
-                    | RawEventKind::SecondaryDown { .. }
-                    | RawEventKind::SecondaryUp { .. }
-                    | RawEventKind::AuxDown { .. }
-                    | RawEventKind::AuxUp { .. }
-            ) {
-                self.update_hover(hit, &mut report);
-            }
-
-            // 浮层策略只产出动作；主循环照动作投递关闭请求、丢弃事件、收住指针状态。
-            let action = overlay::resolve(&kind, hint, &scene_hit, &self.store, targeted);
-            if let Some(key) = action.dismiss {
-                self.push_dismiss(key);
-            }
-            if action.consumed {
-                continue;
-            }
-            if action.blocked_by_mask {
-                self.pressed = None;
-                self.secondary_pressed = None;
-                self.aux_pressed = None;
-                self.capture = None;
-                self.cancel_drag(self.pointer);
-                continue;
-            }
-            // 事件确实穿过浮层策略：现在才把被动捕获面的旁路命令放进路由。
-            if let Some(command) = passive {
-                self.commands.push(command);
-            }
-
-            // 右键：不派发给原语、不推进交互态，只在抬起落点一致时产出一条命令。
-            if matches!(
-                kind,
-                RawEventKind::SecondaryDown { .. } | RawEventKind::SecondaryUp { .. }
-            ) {
-                match &kind {
-                    RawEventKind::SecondaryDown { x, y } => {
-                        self.secondary_pressed = hit;
-                        if let Some(id) = hit {
-                            self.route_widget_event(
-                                id,
-                                UiEventKind::PointerDown {
-                                    button: PointerButton::Secondary,
-                                    x: *x,
-                                    y: *y,
-                                },
-                            );
-                        }
-                    }
-                    RawEventKind::SecondaryUp { x, y } => {
-                        if self.secondary_pressed == hit
-                            && let Some(id) = hit
-                            && let Some(widget) = self.widget_for(id)
-                        {
-                            self.commands.push(RawCommand::ContextClick {
-                                target: widget,
-                                key: id,
-                                x: self.pointer.x,
-                                y: self.pointer.y,
-                            });
-                        }
-                        if let Some(id) = hit {
-                            self.route_widget_event(
-                                id,
-                                UiEventKind::PointerUp {
-                                    button: PointerButton::Secondary,
-                                    x: *x,
-                                    y: *y,
-                                },
-                            );
-                        }
-                        self.secondary_pressed = None;
-                    }
-                    _ => {}
-                }
-                continue;
-            }
-
-            // 辅助按键：与右键同规则，但按 (落点, 按键) 配对，不改动原语状态。
-            if matches!(kind, RawEventKind::AuxDown { .. } | RawEventKind::AuxUp { .. }) {
-                match &kind {
-                    RawEventKind::AuxDown { button, x, y } => {
-                        self.aux_pressed = hit.map(|id| (id, *button));
-                        if let Some(id) = hit {
-                            self.route_widget_event(
-                                id,
-                                UiEventKind::PointerDown {
-                                    button: PointerButton::Aux(*button),
-                                    x: *x,
-                                    y: *y,
-                                },
-                            );
-                        }
-                    }
-                    RawEventKind::AuxUp { button, x, y } => {
-                        if self.aux_pressed == hit.map(|id| (id, *button))
-                            && let Some(id) = hit
-                            && let Some(widget) = self.widget_for(id)
-                        {
-                            self.commands.push(RawCommand::AuxClick {
-                                target: widget,
-                                key: id,
-                                button: *button,
-                            });
-                        }
-                        if let Some(id) = hit {
-                            self.route_widget_event(
-                                id,
-                                UiEventKind::PointerUp {
-                                    button: PointerButton::Aux(*button),
-                                    x: *x,
-                                    y: *y,
-                                },
-                            );
-                        }
-                        self.aux_pressed = None;
-                    }
-                    _ => {}
-                }
-                continue;
-            }
-
-            // 滚动条是覆盖层：命中优先于内容，否则右边缘那几个像素永远点不到。
-            let bar = if matches!(kind, RawEventKind::PointerDown { .. }) {
-                self.scrollbar_at(hit)
-            } else {
-                None
-            };
-            // 按下后移动指针属于"拖拽"：必须回到捕获的实体，否则拖出输入框 / 滑块就丢事件。
-            let capture = match kind {
-                RawEventKind::PointerMove { .. } => self.capture,
-                _ => None,
-            };
-            let start = match (hint, capture, bar, hit) {
-                (Some(id), _, _, _) => id,
-                (None, _, Some(id), _) => id,
-                (None, Some(id), None, _) => id,
-                // 按键 / IME 在派发时用**当前**焦点：同帧里先点击聚焦再按键时，
-                // push 时刻的焦点还是旧值，不能用它决定落点。
-                (None, None, None, _) if targeted => {
-                    let Some(focused) = self.focused else { continue };
-                    focused
-                }
-                (None, None, None, Some(id)) => id,
-                (None, None, None, None) => {
-                    // 在内容外松手：没有命中目标，但捕获仍要收尾，否则拖动状态永远挂着。
-                    if matches!(kind, RawEventKind::PointerUp { .. }) {
-                        if let Some(capture) = self.capture.take() {
-                            self.dispatch(capture, &kind, &mut report);
-                        }
-                        self.pressed = None;
-                    }
-                    continue;
-                }
-            };
-            // 连击要在派发之前登记：原语据本次按下的次数决定"定位光标 / 选词 / 全选"。
-            if matches!(kind, RawEventKind::PointerDown { .. }) && bar.is_none() {
-                self.register_click(start);
-            }
-            self.route(start, &kind, &mut report);
-
-            let widget_event = match &kind {
-                RawEventKind::PointerMove { x, y } => Some(UiEventKind::PointerMove { x: *x, y: *y }),
-                RawEventKind::PointerDown { x, y } => Some(UiEventKind::PointerDown {
-                    button: PointerButton::Primary,
-                    x: *x,
-                    y: *y,
-                }),
-                RawEventKind::PointerUp { x, y } => Some(UiEventKind::PointerUp {
-                    button: PointerButton::Primary,
-                    x: *x,
-                    y: *y,
-                }),
-                RawEventKind::Wheel { delta_x, delta_y } => Some(UiEventKind::Wheel {
-                    delta_x: *delta_x,
-                    delta_y: *delta_y,
-                }),
-                _ => None,
-            };
-            if let Some(kind) = widget_event {
-                self.route_widget_event(start, kind);
-            }
-
-            match &kind {
-                RawEventKind::PointerDown { x, y } => {
-                    self.capture = Some(start);
-                    // 点滚动条不算点击、也不改焦点（与原生滚动条一致）。
-                    self.pressed = bar.is_none().then_some(start);
-                    if bar.is_none() {
-                        self.begin_drag(start, Point::new(*x, *y));
-                        // 点击输入框才接管键盘焦点；点别处一律失焦（IME 与光标跟着收）。
-                        let focus = self.focus_target(start);
-                        self.apply_focus(focus, &mut report);
-                    }
-                }
-                RawEventKind::PointerUp { .. } => {
-                    // 点击命令带上被点中的节点：Widget 直接比句柄就知道点的是哪个控件。
-                    if !dragged
-                        && self.pressed == Some(start)
-                        && let Some(widget) = self.widget_for(start)
-                    {
-                        self.commands.push(RawCommand::Click {
-                            target: widget,
-                            key: Some(start),
-                        });
-                    }
-                    // 松开时把 PointerUp 也送进捕获目标，拖动状态才能确定性收尾。
-                    if let Some(capture) = self.capture.take()
-                        && capture != start
-                    {
-                        self.dispatch(capture, &kind, &mut report);
-                    }
-                    self.pressed = None;
-                }
-                _ => {}
-            }
+            self.handle_raw_event(kind, hint, passive, &mut report);
         }
         // 悬停气泡：命中变化后重新计时，到点后由 `sync_overlay` 建浮层。
         self.tooltip.follow(&self.store, self.hovered, self.clock);
@@ -941,7 +720,20 @@ impl Runtime {
         self.tooltip.sync_overlay(&mut self.store, self.ui.theme());
 
         // 2. Widget 的写入直接落在 DOM 上：帧内统一 drain 一次。
-        let inv = self.store.take_invalidations();
+        let mut inv = self.store.take_invalidations();
+        // 结构删除由 `Dom` 直接报告：焦点 / 悬停 / 捕获 / 拖放不能停在死节点上。
+        if !inv.removed.is_empty() {
+            self.reconcile_removed(&inv.removed);
+            self.sync_cursor(host);
+            // 收尾本身可能关掉悬停气泡（一层浮层）：并入同一帧，否则它的旧像素
+            // 要等到下一次损伤才会被覆盖。
+            let after = self.store.take_invalidations();
+            if let Some(rect) = after.damage {
+                inv.damage = Some(inv.damage.map_or(rect, |existing| existing.union(rect)));
+            }
+            inv.layout.extend(after.layout);
+            inv.mask_changed |= after.mask_changed;
+        }
         if let Some(rect) = inv.damage {
             self.damage.mark_logical(rect, self.scale);
         }
@@ -952,8 +744,16 @@ impl Runtime {
                 self.scale,
             );
             if self.store.top_modal_root().is_some() {
+                // 打开前记下焦点，遮罩期间主树不可交互。
+                if self.modal_focus.is_none() {
+                    self.modal_focus = self.focused;
+                }
                 self.apply_focus(None, &mut report);
                 self.update_hover(None, &mut report);
+            } else if let Some(previous) = self.modal_focus.take() {
+                // 遮罩消失：把焦点还给打开它的输入框（可能已随结构卸载）。
+                let restore = self.store.contains(previous);
+                self.apply_focus(restore.then_some(previous), &mut report);
             }
         }
         for id in crate::layout::dirty::lift(&self.store, &inv.layout) {
@@ -984,6 +784,318 @@ impl Runtime {
             }
         }
         report
+    }
+
+    /// 处理一条原始事件：命中、悬停、浮层策略与指针状态机。
+    ///
+    /// 从 `run_frame` 抽出后，帧流水线只保留编排（事件 → 命令 → tick → 布局 → 渲染），
+    /// 交互策略与坐标/焦点落点集中在同一个方法里。每个分支都是「本事件到此为止」，
+    /// 因此原来的 `continue` 在这里是 `return`。
+    fn handle_raw_event(
+        &mut self,
+        kind: RawEventKind,
+        hint: Option<Element>,
+        passive: Option<RawCommand>,
+        report: &mut FrameReport,
+    ) {
+        // 按键与 IME 只送到焦点：没有焦点就丢掉，绝不能按坐标兜底。
+        let targeted = matches!(
+            kind,
+            RawEventKind::KeyPress { .. }
+                | RawEventKind::ImePreedit { .. }
+                | RawEventKind::ImeCommit { .. }
+                | RawEventKind::ImeCancel
+        );
+        // 焦点是**派发时刻**的事实：入队时的 hint 只对 Focus / Blur / Edit 有意义。
+        // 模态焦点陷阱必须用当前焦点判断，否则送往模态内输入框的按键会被误吞。
+        let hint = if targeted { self.focused } else { hint };
+        // Tab / Shift+Tab 是焦点遍历，不属于任何原语，也不归浮层策略管。
+        // 例外：键盘已被被动捕获面接管时，Tab 是业务输入（终端里就是制表符），
+        // 不能再顺手把焦点切走——`Runtime::key` 已把它作为 `RawCommand::Key` 上报。
+        if let RawEventKind::KeyPress { name, shift, .. } = &kind
+            && name.as_ref() == KEY_TAB
+        {
+            if self.passive_focus_target().is_none() {
+                self.focus_step(*shift, report);
+            }
+            return;
+        }
+
+        // PointerLeave 不查命中（指针已在窗口外），直接收住旧悬停与拖放。
+        if matches!(kind, RawEventKind::PointerLeave) {
+            self.update_hover(None, report);
+            self.cancel_drag(self.pointer);
+            return;
+        }
+
+        // 只有指针类事件需要命中：按键 / IME / 编辑动作是「送给焦点」的，
+        // 对它们做全树命中纯属浪费（命中是 O(整棵树) 的几何查询）。
+        let pointer_event = matches!(
+            kind,
+            RawEventKind::PointerMove { .. }
+                | RawEventKind::PointerDown { .. }
+                | RawEventKind::PointerUp { .. }
+                | RawEventKind::SecondaryDown { .. }
+                | RawEventKind::SecondaryUp { .. }
+                | RawEventKind::AuxDown { .. }
+                | RawEventKind::AuxUp { .. }
+                | RawEventKind::Wheel { .. }
+        );
+        let scene_hit = if pointer_event {
+            hit_scene(&self.store, self.pointer)
+        } else {
+            // 非指针事件只需要「栈顶浮层」这一个事实（Esc 与焦点陷阱用）。
+            SceneHit {
+                node: None,
+                mask: None,
+                layer: None,
+                top: self.store.overlays().last().map(|entry| entry.root),
+            }
+        };
+        let hit = scene_hit.node;
+
+        let dragged = match &kind {
+            RawEventKind::PointerMove { x, y } => {
+                self.advance_drag(Point::new(*x, *y));
+                false
+            }
+            RawEventKind::PointerUp { .. } => self.finish_drag(hit),
+            _ => false,
+        };
+        // 悬停变化由命中改变的一方（这里）直接报告给旧目标；不这样做，
+        // 离开的节点会永远停在 Hovered（绘制层只读 state.interaction）。
+        if matches!(
+            kind,
+            RawEventKind::PointerMove { .. }
+                | RawEventKind::PointerDown { .. }
+                | RawEventKind::PointerUp { .. }
+                | RawEventKind::SecondaryDown { .. }
+                | RawEventKind::SecondaryUp { .. }
+                | RawEventKind::AuxDown { .. }
+                | RawEventKind::AuxUp { .. }
+        ) {
+            self.update_hover(hit, report);
+        }
+
+        // 浮层策略只产出动作；主循环照动作投递关闭请求、丢弃事件、收住指针状态。
+        let action = overlay::resolve(&kind, hint, &scene_hit, &self.store, targeted);
+        if let Some(key) = action.dismiss {
+            self.push_dismiss(key);
+        }
+        if action.consumed {
+            return;
+        }
+        if action.blocked_by_mask {
+            self.pressed = None;
+            self.secondary_pressed = None;
+            self.aux_pressed = None;
+            self.capture = None;
+            self.cancel_drag(self.pointer);
+            return;
+        }
+        // 事件确实穿过浮层策略：现在才把被动捕获面的旁路命令放进路由。
+        if let Some(command) = passive {
+            self.commands.push(command);
+        }
+
+        // 右键：不派发给原语、不推进交互态，只在抬起落点一致时产出一条命令。
+        if matches!(
+            kind,
+            RawEventKind::SecondaryDown { .. } | RawEventKind::SecondaryUp { .. }
+        ) {
+            match &kind {
+                RawEventKind::SecondaryDown { x, y } => {
+                    self.secondary_pressed = hit;
+                    // 右键落在输入框上时接管焦点（与原生一致）：菜单动作要投给焦点
+                    // 输入框，所以必须先让它拿到焦点；落在别处不改变焦点。
+                    if let Some(id) = hit
+                        && let Some(focus) = self.focus_target(id)
+                    {
+                        self.apply_focus(Some(focus), report);
+                    }
+                    if let Some(id) = hit {
+                        self.route_widget_event(
+                            id,
+                            UiEventKind::PointerDown {
+                                button: PointerButton::Secondary,
+                                x: *x,
+                                y: *y,
+                            },
+                        );
+                    }
+                }
+                RawEventKind::SecondaryUp { x, y } => {
+                    if self.secondary_pressed == hit
+                        && let Some(id) = hit
+                        && let Some(widget) = self.widget_for(id)
+                    {
+                        self.commands.push(RawCommand::ContextClick {
+                            target: widget,
+                            key: id,
+                            x: self.pointer.x,
+                            y: self.pointer.y,
+                        });
+                    }
+                    if let Some(id) = hit {
+                        self.route_widget_event(
+                            id,
+                            UiEventKind::PointerUp {
+                                button: PointerButton::Secondary,
+                                x: *x,
+                                y: *y,
+                            },
+                        );
+                    }
+                    self.secondary_pressed = None;
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        // 辅助按键：与右键同规则，但按 (落点, 按键) 配对，不改动原语状态。
+        if matches!(kind, RawEventKind::AuxDown { .. } | RawEventKind::AuxUp { .. }) {
+            match &kind {
+                RawEventKind::AuxDown { button, x, y } => {
+                    self.aux_pressed = hit.map(|id| (id, *button));
+                    if let Some(id) = hit {
+                        self.route_widget_event(
+                            id,
+                            UiEventKind::PointerDown {
+                                button: PointerButton::Aux(*button),
+                                x: *x,
+                                y: *y,
+                            },
+                        );
+                    }
+                }
+                RawEventKind::AuxUp { button, x, y } => {
+                    if self.aux_pressed == hit.map(|id| (id, *button))
+                        && let Some(id) = hit
+                        && let Some(widget) = self.widget_for(id)
+                    {
+                        self.commands.push(RawCommand::AuxClick {
+                            target: widget,
+                            key: id,
+                            button: *button,
+                        });
+                    }
+                    if let Some(id) = hit {
+                        self.route_widget_event(
+                            id,
+                            UiEventKind::PointerUp {
+                                button: PointerButton::Aux(*button),
+                                x: *x,
+                                y: *y,
+                            },
+                        );
+                    }
+                    self.aux_pressed = None;
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        // 滚动条是覆盖层：命中优先于内容，否则右边缘那几个像素永远点不到。
+        let bar = if matches!(kind, RawEventKind::PointerDown { .. }) {
+            self.scrollbar_at(hit)
+        } else {
+            None
+        };
+        // 按下后移动指针属于"拖拽"：必须回到捕获的实体，否则拖出输入框 / 滑块就丢事件。
+        let capture = match kind {
+            RawEventKind::PointerMove { .. } => self.capture,
+            _ => None,
+        };
+        let start = match (hint, capture, bar, hit) {
+            (Some(id), _, _, _) => id,
+            (None, _, Some(id), _) => id,
+            (None, Some(id), None, _) => id,
+            // 按键 / IME 在派发时用**当前**焦点：同帧里先点击聚焦再按键时，
+            // push 时刻的焦点还是旧值，不能用它决定落点。
+            (None, None, None, _) if targeted => {
+                let Some(focused) = self.focused else { return };
+                focused
+            }
+            (None, None, None, Some(id)) => id,
+            (None, None, None, None) => {
+                // 在内容外松手：没有命中目标，但捕获仍要收尾，否则拖动状态永远挂着。
+                if matches!(kind, RawEventKind::PointerUp { .. }) {
+                    if let Some(capture) = self.capture.take() {
+                        self.dispatch(capture, &kind, report);
+                    }
+                    self.pressed = None;
+                }
+                return;
+            }
+        };
+        // 连击要在派发之前登记：原语据本次按下的次数决定"定位光标 / 选词 / 全选"。
+        if matches!(kind, RawEventKind::PointerDown { .. }) && bar.is_none() {
+            self.register_click(start);
+        }
+        self.route(start, &kind, report);
+
+        let widget_event = match &kind {
+            RawEventKind::PointerMove { x, y } => Some(UiEventKind::PointerMove { x: *x, y: *y }),
+            RawEventKind::PointerDown { x, y } => Some(UiEventKind::PointerDown {
+                button: PointerButton::Primary,
+                x: *x,
+                y: *y,
+            }),
+            RawEventKind::PointerUp { x, y } => Some(UiEventKind::PointerUp {
+                button: PointerButton::Primary,
+                x: *x,
+                y: *y,
+            }),
+            RawEventKind::Wheel { delta_x, delta_y } => Some(UiEventKind::Wheel {
+                delta_x: *delta_x,
+                delta_y: *delta_y,
+            }),
+            _ => None,
+        };
+        if let Some(kind) = widget_event {
+            self.route_widget_event(start, kind);
+        }
+
+        match &kind {
+            RawEventKind::PointerDown { x, y } => {
+                self.capture = Some(start);
+                // 点滚动条不算点击、也不改焦点（与原生滚动条一致）。
+                self.pressed = bar.is_none().then_some(start);
+                if bar.is_none() {
+                    self.begin_drag(start, Point::new(*x, *y));
+                    // 点击输入框才接管键盘焦点；点主树别处一律失焦（IME 与光标跟着收）。
+                    // 浮层内的按压不改变主树焦点：否则「粘贴」这类菜单项会先把目标
+                    // 输入框失焦，编辑动作无处可投。
+                    match (self.focus_target(start), self.store.in_overlay(start)) {
+                        (Some(focus), _) => self.apply_focus(Some(focus), report),
+                        (None, false) => self.apply_focus(None, report),
+                        (None, true) => {}
+                    }
+                }
+            }
+            RawEventKind::PointerUp { .. } => {
+                // 点击命令带上被点中的节点：Widget 直接比句柄就知道点的是哪个控件。
+                if !dragged
+                    && self.pressed == Some(start)
+                    && let Some(widget) = self.widget_for(start)
+                {
+                    self.commands.push(RawCommand::Click {
+                        target: widget,
+                        key: Some(start),
+                    });
+                }
+                // 松开时把 PointerUp 也送进捕获目标，拖动状态才能确定性收尾。
+                if let Some(capture) = self.capture.take()
+                    && capture != start
+                {
+                    self.dispatch(capture, &kind, report);
+                }
+                self.pressed = None;
+            }
+            _ => {}
+        }
     }
 
     /// 把关闭请求投给浮层的归属 Widget。
@@ -1364,7 +1476,6 @@ impl Runtime {
             let widget = self.widget_for(id);
             let scroll_extent = self.store.get(id).map(scroll_extent_of);
             let env = FrameEnv {
-                caret_hint: None,
                 scroll_extent,
                 clipboard: None,
                 dragging: false,
@@ -1408,25 +1519,7 @@ impl Runtime {
     }
 
     fn make_env(&self, target: Element, kind: &RawEventKind) -> FrameEnv {
-        let caret_hint = match kind {
-            RawEventKind::PointerDown { x, y, .. } | RawEventKind::PointerMove { x, y, .. } => {
-                self.store.get(target).and_then(|node| {
-                    let PrimitiveState::TextInput(input) = &node.state.primitive else {
-                        return None;
-                    };
-                    let style = &node.style().layout;
-                    let local_x =
-                        (x - node.layout.origin.x - style.border.left - style.padding.left + input.scroll).max(0.0);
-                    let local_y = (y - node.layout.origin.y - style.border.top - style.padding.top).max(0.0);
-                    let mut editor = input.editor.clone();
-                    Some(editor.caret_offset_at_point(local_x, local_y))
-                })
-            }
-            _ => None,
-        };
-
         FrameEnv {
-            caret_hint,
             scroll_extent: self.store.get(target).map(scroll_extent_of),
             clipboard: self.frame_clipboard.clone(),
             dragging: self.capture == Some(target) && matches!(kind, RawEventKind::PointerMove { .. }),

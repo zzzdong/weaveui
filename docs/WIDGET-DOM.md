@@ -31,7 +31,8 @@ DOM 是结构、样式、原语状态与几何的唯一真源；没有声明树�
 ### 1.2 非目标
 
 - 不做每帧重建的声明树与全树 Reconciler；XML 只在 `build` 期物化一次。
-- 不做响应式属性图（Slint 式依赖追踪）：VM 字段变更由生成的 setter 显式记脏位。
+- 不做响应式属性图（Slint 式依赖追踪）：普通 VM 字段由生成的 setter 显式记脏位；
+  `markup::Ref<T>` 字段改用版本号 + 帧末扫描（无节点级闭包，见 `docs/XML-MVVM.md §4.3.1`）。
 - 不做节点级闭包回调（`Rc<RefCell>` 再入）；业务事件走命令。
 - 不保留旧 `Decl` / `ViewTree` / `Reconciler` / key API 的任何兼容层。
 
@@ -40,7 +41,7 @@ DOM 是结构、样式、原语状态与几何的唯一真源；没有声明树�
 ## 2. 分层与依赖
 
 ```text
-widget     组件 / 控件 / 主题 / Ctx / 实例表        ← 用户唯一实现面
+widget     组件层（框架：Ctx / 实例表 / 路由 / 主题；controls/：具体控件）  ← 用户唯一实现面
    ↓ Ctx（唯一写入口：owner 校验 + 写入即上报失效）
 dom        Node / 写 API / 失效 / 原语行为 / 命中    ← 结构、样式、状态、几何的唯一真源
    ↓ 只读
@@ -110,15 +111,19 @@ Dom（视觉树唯一真源）
   pending: Invalidations      本帧累积的失效
 
 WidgetTree（逻辑树唯一真源）
-  WidgetSlot { widget: Box<dyn Widget>, root: Element, children: Vec<WidgetId> }
+  WidgetSlot { widget: Box<dyn Widget>, root: Element,
+               parent: Option<WidgetId>, children: Vec<WidgetId> }
   roots: Vec<WidgetId>
 ```
 
 - 视觉父子、绘制顺序、命中与几何只在 `Dom`。
-- 实例身份、生命周期与逻辑父子只在 `WidgetTree`；`children` 是逻辑边的唯一存储，
-  不另存 `parent`，向上查询由 `children` 反查。
+- 实例身份、生命周期与逻辑父子只在 `WidgetTree`；`children` 是逻辑边的唯一来源，
+  `parent` 是同一批唯一写入口（`flush` 入表 / `remove_instance`）同步维护的 O(1) 反查缓存，
+  debug 下由 `parent_of` 校验两者一致。
 - `Node.owner` 是视觉节点到逻辑实例的绑定，不是第三棵树。
 - 结构删除的 `Removed.owners` 只负责报告「哪些实例的根没了」，不参与父子推导。
+- `Dom` 同时把被删节点（先序）写进 `Invalidations.removed`：运行时据此清理焦点 /
+  悬停 / 捕获 / 拖放等「当前目标」指针。实例清理走 `Removed.owners`，两者各管各的。
 
 没有第三棵树，没有中间表示，没有每帧 diff。
 
@@ -223,14 +228,17 @@ impl Ctx<'_> {
 }
 ```
 
-`Ctx::node`（只读 `&Node` 快照）、`tell`（向直接逻辑子实例发控件消息）与
-`mount_control`（挂载隐藏实例）都是 **crate 内部**的：业务面用
-`bounds` / `kind` / `value` / `slider` 这组窄读口。
+`Ctx::node`（只读 `&Node` 快照）与 `mount_control`（挂载控件实例）是 **crate 内部**的；
+业务面用 `bounds` / `kind` / `value` / `slider` 这组窄读口。
 
-结构写入比属性写入宽一档：`append` / `insert_before` 的目标父节点必须属于当前实例的
-逻辑子树（自己或逻辑后代），因此宿主可以往 `Card::body` 这类插入点放节点；
-`remove` 只能删 `owner == self` 的节点，控件根必须走 `unmount`。
-属性写入仍是严格的 `owner == self`。
+浮层有两个公开入口：`open_overlay(spec)` 归自己，`open_overlay_for(owner, spec)` 代逻辑
+子树内的实例开层（`owner` 取 `WidgetHandle::id`）。后者的 dismiss 回投给 `owner`、随它卸载
+级联关闭，宿主因此可以替子控件开下拉 / 菜单而不接管它的关闭决策。
+
+**写入权 = 自己的逻辑子树**（自己 + 全部逻辑后代）：宿主的句柄 setter 直接写控件节点，
+控件自己的 `sync` 写自己的节点；子写父、兄弟互写仍在 debug 下 panic。
+`remove` 只能删本子树内的节点，控件根必须走 `unmount`（删除自己的根由 `Ctx` 直接断言拒绝）；
+`insert_before` 同时校验**目标容器与子节点**，跨实例搬运节点同样会被拒绝。
 
 修改已有节点只有三条路：`set_layout`（只重排）、`set_visual`（只重绘）、
 `edit_layout` / `edit_visual`（读-改-写）。`Style` 只是**构造值**——新建节点时一次性给
@@ -260,19 +268,30 @@ pub(crate) struct ButtonWidget {
 
 impl Button {
     pub fn build(cx: &mut Ctx, parent: Element, label: &str) -> Self;
-    pub fn set_label(&self, cx: &mut Ctx, text: &str);      // 内部走 Ctx::tell
+    pub fn set_label(&self, cx: &mut Ctx, text: &str);      // 直接 cx.set_text
     pub fn set_disabled(&self, cx: &mut Ctx, disabled: bool);
+    pub fn handle(&self, cx: &Ctx<'_>) -> WidgetHandle;      // 全部值句柄统一有
 }
 ```
 
-视觉状态由实例持有，在 `on_event` 里写最终样式；控件内部节点归控件实例，属性写入
-仍然只允许 owner 自己。宿主 / markup 写控件根的样式走 `tell(StyleMsg)`，不再直写。
+**所有值句柄都暴露 `handle(cx) -> WidgetHandle`**：句柄只存 `root`，实例 `id` 由
+`Node.owner` 反查（`Ctx::handle_of`），不保存第二份身份——复制一份 id 才会出现
+「工具路径伪造 id」这类错。给任意控件配浮层时写
+`cx.open_overlay_for(button.handle(cx).id, OverlaySpec::anchored(button.root))`，
+卸载写 `cx.unmount(button.handle(cx))`。
+
+`Grid::configure` 这类操作既有节点的工具路径不挂新实例，节点归调用方，所以
+`handle(cx)` 返回的就是调用方实例（`root` 是那个节点），不要拿它去 `unmount`。
+
+**句柄直接写 DOM，没有属性消息通道**：`set_label` 就是一次 `cx.set_text(label, ..)`，
+`set_variant` 这类影响样式的配置改完共享状态后立即重绘。实例只保留瞬时交互态
+（hover / pressed / focus），持久语义（disabled、checked、expanded、selected）住 DOM，
+两边都从节点现状读回。控件 `sync` 一律用 `edit_*`，只改自己托管的字段。
 `EventFlow::Handled` 表示「停止冒泡」，只写视觉态的控件返回 `Pass`。
 
-迁移状态：`B0a–B8` 已完成。`Button` / `Checkbox` / `Switch` / `Link` / `Tag` / `Badge` /
-`Loading` / `TextField` / `InputNumber` / `Slider` / `Tabs` / `List` / `RadioGroup` /
-`Breadcrumb` / `Collapse` / `Steps` / `Pagination` / `Select` / `MenuItem` / `MenuBar` /
-`VirtualList` / `Tree` 都是「值句柄 + 隐藏实例」；markup 不再生成事件 / 命令转发。
+迁移状态：全部控件都是「值句柄 + 隐藏实例 + 直写 DOM」；`Ctx::tell` / `PendingTell` /
+`Widget::apply_msg` / `StyleMsg` 已删除，markup 也不生成事件 / 命令转发。
+浮层统一按归属实例开：`open_overlay` / `open_overlay_for`，`OverlayDismiss` 回投给 owner。
 
 有业务状态、生命周期或子组件的才实现 `Component`（等价 Qt / Win32 自定义控件）。
 
@@ -380,10 +399,10 @@ Grid 与 Flex 共用同一棵 `FlexNode` 求解树和同一份 `write_back`：�
   → reserver.reserve() 得到真 WidgetId
   → 立刻 build（Ctx 换 owner）→ 得到 root: Element
   → dom.attach(parent, root)，返回 WidgetHandle（id 与 root 均可用）
-批末 flush：removed → unmounts → mounts → tells
+批末 flush：removed → unmounts → mounts → actions
   → insert_reserved(id, WidgetSlot { widget, root, children: [] })
   → 在父 slot 的 children 追加 id
-  → 应用构造期 tell（此时目标已入表）
+  → 投递向上动作（`on_child_action`），有界轮数防自激
 ```
 
 - **卸载**：`Ctx::unmount` / `WidgetTree::unmount_recursive` 按**逻辑子树**递归回收实例，
@@ -391,6 +410,9 @@ Grid 与 Flex 共用同一棵 `FlexNode` 求解树和同一份 `write_back`：�
 - **结构删除有两个入口，必须都闭环**：`Dom::remove_subtree` 返回
   `Removed { nodes, owners }`，`Ctx::remove` / `Ctx::close_overlay` 把「随结构消失的
   其它实例」（排除自己）移交批末清理。`Removed.owners` 只报告实例消失，不反向推导父子。
+- 批末清理走 `WidgetTree::remove_owner_cascade`：先按归属级联关闭浮层（浮层是独立根，
+  不在被删子树里），再移除逻辑子树与残留 DOM 根（`mount_hidden` 的持有根挂在主树根下）。
+  运行时一侧据 `Invalidations.removed` 清掉指向死节点的焦点 / 悬停 / 捕获 / 拖放。
 
 ### 5.3 浮层
 
@@ -398,21 +420,25 @@ Grid 与 Flex 共用同一棵 `FlexNode` 求解树和同一份 `write_back`：�
 遮罩是命中屏障。策略在 `dom/overlay.rs` + `runtime/overlay.rs`（纯函数），身份就是
 `root`；归属不另存字段——关闭请求的落点由 `root` 的 `owner` 解析。实例卸载级联关闭。
 
+开层有两个入口：`Ctx::open_overlay(spec)` 归自己，`Ctx::open_overlay_for(owner, spec)`
+代逻辑子树内的实例开层（控件句柄用）。`OverlayHandle` 带 `owner`；关层只清理浮层内容里
+挂载的子实例，浮层根自己的 owner 不算「随结构删除而消失」。
+
 悬停气泡由 `runtime/tooltip.rs` 自建一层浮层（`owner` 为空的孤儿节点），
 `Tooltip` 自己管延时、锚定与开关，`Runtime` 只在帧边界调两次。
 
 ### 5.4 主题与 DPI
 
-`set_theme` / 字体变化：按 `WidgetTree` 逻辑先序遍历，先对所有实例调 `sync`
-（结构节点在 `markup` 层有自己的 `Baseline` 重算），再统一应用宿主 / XML 发出的
-`tell`，最后重放 XML 样式与显隐。`build` 里不存主题，`sync` 从 `cx.theme()` 取，
-杜绝缓存旧值。DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
+`set_theme` / 字体变化：按 `WidgetTree` 逻辑**后序**（子先父）遍历，先对所有实例调
+`sync`（结构节点在 `markup` 层有自己的 `Baseline` 重算），宿主随后重放 XML 样式与显隐，
+保证覆盖值落在控件基线之后。`build` 里不存主题，`sync` 从 `cx.theme()` 取，杜绝缓存旧值。
+DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
 
 ### 5.5 帧流水线
 
 ```text
 事件 → 命中/原语 → 命令路由（逻辑树冒泡）→ 组件写入 DOM（即时上报）
-    → 批末 flush 挂载/卸载/消息 → tick → drain 失效 → 布局 → 渲染
+    → 批末 flush 挂载/卸载/动作 → tick → drain 失效 → 布局 → 渲染
 ```
 
 没有「重建」阶段：失效在写入那一刻产生，帧末只 drain；静止帧是「无失效 + 无活跃 tick
@@ -504,11 +530,12 @@ Grid 与 Flex 共用同一棵 `FlexNode` 求解树和同一份 `write_back`：�
   `Divider` / `Tag` / `Progress` / `Checkbox` / `Switch` / `RadioGroup` / `Tabs` / `List` /
   `VirtualList` / `Tree` / `Select` / `MenuItem` / `MenuBar` / `Slider` / `Scroll` / `Message` /
   `Loading` / `Alert` / `Avatar` / `Badge` / `Breadcrumb` / `Card` / `Collapse` / `Empty` /
-  `Link` / `Pagination` / `Statistic` / `Steps` / `TextField` / `InputNumber`。
+  `Link` / `Pagination` / `Statistic` / `Steps` / `Input` / `InputNumber`。
 - 主题：TDesign token 表（浅色 / 深色 / 任意覆盖）、三档阴影、全量图标。
 - 输入：选区 / IME / 撤销 / 剪贴板 / 按词移动；拖放；右键与辅助键。
 - 浮层：居中 / 顶居中 / 锚定 / 指定坐标四种放置，遮罩是命中屏障，
-  `OverlayDismiss` 回投给声明者。
+  `OverlayDismiss` 回投给声明者；同屏多个顶居中浮层按声明顺序纵向堆叠
+  （间距 = 前一条实际高度 + 8px），关闭后后面的自动上移。
 - 渲染：vello_cpu 区域光栅化；`Renderer` trait 预留 GPU 后端。
 - 宿主：winit + softbuffer（多窗口）、离屏 `NoHost`；`--no-default-features` 可用。
 - XML 视图与 ViewModel（`markup`）：物化一次，之后仍由组件直写。
@@ -520,9 +547,14 @@ Grid 与 Flex 共用同一棵 `FlexNode` 求解树和同一份 `write_back`：�
 - `Tree` 展开 / 收起重建可见行。
 - 损伤是单矩形并集：相距很远的两处同时变化会退化为一次较大的重画。
 - 布局脏边界内是整棵子树重建（`FlexNode` 不复用）。
+- `tdesign_icons.rs` 是约 1 MB 的生成静态表，影响编译时间；运行时几何已用 `Arc` 共享，
+  不再按帧复制 `BezPath`。
+- `Layout::size_is_stable` 以「两轴 > 0」判定已布局：合法零尺寸节点在脏边界上会退回
+  父 / 视口约束重新求解。暂不引入 `solved` 标志（会改变零尺寸节点的重排结果，收益不足以
+  覆盖风险），遇到真实场景再补。
 - 控件层仍有一部分同构样板（hover 状态机、行样式）。
 - 控件迁移：`Button` / `Checkbox` / `Switch` / `Link` / `Tag` / `Badge` / `Loading` /
-  `TextField` / `InputNumber` / `Slider` / `Tabs` / `List` / `RadioGroup` / `Breadcrumb` /
+  `Input` / `InputNumber` / `Slider` / `Tabs` / `List` / `RadioGroup` / `Breadcrumb` /
   `Collapse` / `Steps` / `Pagination` / `Select` / `MenuItem` / `MenuBar` / `VirtualList` /
   `Tree` / `Progress` / `Alert` / `Avatar` / `Statistic` / `Empty` / `Divider` / `Card` /
   `Row` / `Column` / `Center` / `Space` / `Grid` / `Scroll` / `Text` / `Message`
@@ -541,13 +573,27 @@ Grid 与 Flex 共用同一棵 `FlexNode` 求解树和同一份 `write_back`：�
 
 ## 偏差记录
 
+> 2026-12-02 起，「控件属性消息」（`Ctx::tell` / `PendingTell` / `Widget::apply_msg` /
+> `StyleMsg`）已整体删除；下面 2026-12-01 的条目里提到 `tell` / `StyleMsg` 的写法属于
+> 当时的历史记录，现行契约见 §4.2 / §4.3。
+
+- 2026-12-02：**Input 对齐 TDesign**。控件与 XML 标签由 `TextField` 改名为 `Input`；
+  高度取 `--td-comp-size-m`（32px）、左右内边距 `--td-comp-paddingLR-s`（8px）、1px 边框。
+  TDesign 的 `.t-input` 用 `width: 100%`，本布局没有百分比长度，改为建树时给
+  `min_width = 180px`（`set_width` 或 XML `width` 会清掉它）；`InputNumber` 内部数字按
+  `.t-align-center` 水平居中。
+- 2026-12-02：**DOM 直写改造**。写入权从严格 owner 放宽到「自己的逻辑子树」；全部控件
+  改为句柄直接写节点，实例只保留瞬时交互态，持久语义（disabled / checked / expanded /
+  selected）住 DOM；浮层新增 `Ctx::open_overlay_for(owner, spec)` 与 `OverlayHandle.owner`，
+  关层不再把浮层根自己的 owner 判成「随结构删除而消失」；主题同步改为逻辑后序（子先父）。
+
 > 按时间保留每次「实现与规格不一致」的决策。早期条目的类型名与章节号按**当时版本**记录
 > （例如命令的 `key` 从 `NodeKey` → `NodeId` → `Element`；"§6.1 四道闸"现在是 §5.1），
 > 保留原文以免丢失决策脉络。
 
 - 2026-11-26：**声明层的旧单测随实现一起删除**。`hit` / `layout` / `scene` / `overlay` /
   `event` / `drag` 的单元测试直接构造 `Decl`，`Decl` 删除后它们失去输入；等价行为由
-  `tests/widget.rs` 的端到端断言承担。这些模块的行为未变，后续可按 `NodeData`
+  `tests/widget_*` 的端到端断言承担。这些模块的行为未变，后续可按 `NodeData`
   补回更细的单测。
 - 2026-11-26：**命令的 `key` 字段类型从 `NodeKey` 改为 `NodeId`**。`NodeKey` 类型、
   `child_key` / `child_local` / `ROOT_KEY` / `LocalKey` 一起删除；浮层身份就是它的根节点。
@@ -662,7 +708,7 @@ Grid 与 Flex 共用同一棵 `FlexNode` 求解树和同一份 `write_back`：�
   `div / div_in / column / row / center / text / text_with / button / tag / divider / progress`
   与补丁式的 `edit_layout` / `edit_visual`。后者先取当前样式再改指定字段，
   避免 `set_style(Style::default())` 抹掉节点已有的背景、圆角与文字色。
-  `examples/widget_demo.rs` 不再出现 `Style` / `NodeData`（自绘仍可用 `create`）。
+  `examples/gallery.rs` 不再出现 `Style` / `NodeData`（自绘仍可用 `create`）。
 - 2026-11-30：**悬停气泡抽成 `runtime/tooltip.rs`**。此前 `Runtime` 同时持有
   `RuntimeTooltip` 与 `tooltip_overlay` 两个字段以及三个方法（`refresh_tooltip` /
   `nearest_tooltip` / `refresh_tooltip_overlay`）。现在状态与浮层生命周期收进
@@ -737,17 +783,17 @@ Grid 与 Flex 共用同一棵 `FlexNode` 求解树和同一份 `write_back`：�
   宿主点击后先改自己的状态，再发消息。`Link` 的悬停态、`Tag` / `Badge` 文本更新、
   `Loading` 的相位与帧预约都移入实例；`Loading` 消费自己的 `Timer`，宿主不再 tick。
   markup 对 `Checkbox` / `Switch` 的事件转发与 `sync` 分发删除，样式仍走 `StyleMsg`。
-- 2026-12-01：**B3 原语控件迁移**。`TextField` / `Slider` 的值仍在 DOM 原语状态里，
+- 2026-12-01：**B3 原语控件迁移**。`Input` / `Slider` 的值仍在 DOM 原语状态里，
   句柄提供 `value(cx)` 读回；写值、宽度、禁用、密码模式走 `tell`。
   `InputNumber` 的数值状态移入 `InputNumberWidget`，对外 `value(cx)` 从输入框文本解析；
-  内部 `TextField` 通过 `mount_control` 成为逻辑子实例，`set_width` / `set_value` 由
+  内部 `Input` 通过 `mount_control` 成为逻辑子实例，`set_width` / `set_value` 由
   父控件发消息。`InputNumber` 仍由宿主把 `Click` / `TextChanged` 翻译成 `step` / `commit`
   （B4 复合控件再统一收口）。
 - 2026-12-02：**lieterm 适配补充 API**。`Button` 增加 `set_icon` / `set_tooltip` /
   `set_width` / `set_border`，`Text` 增加 `set_visual`，容器增量支持 border / color / cursor，
   `Tabs` / `Divider` 增加窄宽度 setter，`MenuItem` 暴露实例句柄。lieterm 因而能去掉
   `Button.label`、裸 `NodeData::Icon`、重复 `append` 与整份 `apply_style`，并在输入清空时
-  正确使用 `TextField::set_value`。
+  正确使用 `Input::set_value`。
 - 2026-12-01：**清理与架构守卫**。删除无调用的控件事件 / 主题转发样板；新增
   `widget_contract_stays_logical` 守卫，禁止 `Widget` trait 出现
   measure / arrange / paint / hit_test / layout 等视觉协议。所有公开控件与容器均已是
@@ -757,7 +803,7 @@ Grid 与 Flex 共用同一棵 `FlexNode` 求解树和同一份 `write_back`：�
   `NodeData::Scroll` 结构节点。`Baseline::Scroll` 在控件实例上跳过直写。
 - 2026-12-01：**Message 迁移**。Message 改为隐藏 Widget 实例：主树里只挂零尺寸隐藏根，
   浮层由实例自己打开并持有；到期 `Timer` 由实例消费并关闭浮层，再
-  `notify_parent(MessageAction::Closed)`。宿主收到动作后用 `cx.unmount(message.handle())`
+  `notify_parent(MessageAction::Closed)`。宿主收到动作后用 `cx.unmount(message.handle(cx))`
   回收实例。`is_timer` / `close` 的手动轮询路径删除。
 - 2026-12-01：**Text 原语迁移**。`Text` 成为 Widget 实例，内容与字体移入实例，
   `set_text` 走 `tell`。文本内容没有独立状态机，`Ctx::set_text` 对 `Kind::Text` 放宽为
@@ -811,3 +857,59 @@ Grid 与 Flex 共用同一棵 `FlexNode` 求解树和同一份 `write_back`：�
   `Dom` 读内容显示态。宿主不再转发事件与主题。`Control::selected_index` 对已迁移控件
   不再可用，测试改读宿主状态或 DOM 样式。`Pagination` 的 `page_root` / `index_of`
   接受当前页参数；markup `Control` 保存视图级页缓存，仅服务无 `Ctx` 的动作映射。
+- 2026-12-02：**结构删除与模态键盘的 P0 修复**。
+  1. 模态浮层内的输入框此前收不到任何按键/IME：焦点陷阱用入队时的 `hint` 判断
+     「焦点是否在模态内」，而按键/IME 的 `hint` 恒为 `None`，于是全部被吞。现在
+     主循环对 `targeted` 事件改用**派发时刻**的 `Runtime::focused`，`hint` 只服务
+     `Focus` / `Blur` / `Edit`。回归：`modal_input_receives_keyboard`。
+  2. `Ctx::remove` 删除含浮层归属者的子树时，浮层是独立根、不会被 `remove_subtree`
+     摘掉，`OverlayDismiss` 又只能投给已卸载实例，于是带遮罩的浮层会永久拦住窗口。
+     批末 `removed` 清理改为 `remove_owner_cascade`：按归属级联关浮层（含嵌套），
+     再移除逻辑子树与 `mount_hidden` 的残留根。回归：`removing_an_owner_subtree_closes_its_overlays`。
+  3. 结构删除不经过 `Runtime::unmount`，焦点 / 悬停 / 捕获 / 拖放会停在死节点上
+     （键盘静默失效、气泡滞留、拖动状态不释放）。`Invalidations` 新增 `removed`
+     通道，Runtime 在同帧 `reconcile_removed` 统一清指针并补一次 `sync_cursor`；
+     收尾自身产生的失效（如关闭气泡）并入同一帧损伤。回归：
+     `removing_the_focused_node_clears_runtime_focus`。
+- 2026-12-02：**P1 性能与结构收口**。
+  1. 逻辑树恢复 `WidgetSlot.parent` 缓存（B0b 曾删除）：`parent_of` 从 O(n) 反查降为
+     O(1)，命令冒泡 / 事件派发 / 每帧 tick 不再随实例数平方增长。`children` 仍是逻辑边
+     唯一来源，`parent` 只在 `flush` 入表与 `remove_instance` 同步维护，debug 下
+     `parent_of` 断言两边一致。
+  2. `subtree_ids` 去掉逐节点 `out.contains` 去重（逻辑树无环且子表不重复），并把派发期
+     授权作用域改为 `dispatch_scope`：只有 debug 构建计算整棵逻辑子树，release 传空
+     （写入权检查本就编译掉），避免每次派发凭空分配一份 `Vec<WidgetId>`。
+  3. 插入符定位下沉到 `text_input` 原语：用 `PrimitiveCtx::pointer_local` 与内容盒几何
+     就地换算，删除 `Env::caret_offset`。此前 Runtime 为每次 PointerDown/Move 克隆整份
+     `TextEditor`，且手写坐标换算忽略了祖先 transform。
+  4. 删除 `FlexNode` 的 `is_dirty` / `has_new_layout` / `in_initial_state`：宿主每次布局
+     都重建值语义树，这些字段只写不读；保留只在单次求解内有效的 `is_frozen`。
+  5. `run_frame` 的事件处理整体抽为 `handle_raw_event`：帧流水线只保留
+     「事件 → 命令 → tick → 布局 → 渲染」编排，命中 / 悬停 / 焦点 / 拖放 / 浮层策略
+     集中在一个方法里，后续可继续按状态机下沉。
+- 2026-12-02：**P2 契约收口**。
+  1. `Dom::set_data` 的 kind 不匹配、`set_text` / `set_value` / `set_slider` 的错类型调用
+     从静默 no-op 改为 debug 断言：release 仍安全退化，debug 直接暴露调用方错误。
+  2. `Ctx` 记录当前实例的 DOM 根；`Ctx::remove` 拒绝删除自己的根（会让实例留在表里却
+     没有可写节点），卸载必须走 `Ctx::unmount`。
+  3. `Ctx::insert_before` 同时校验目标容器与子节点的写入权；跨实例搬运节点不再被放行。
+  4. `tests/architecture.rs::code_only` 改为只跳过 `#[cfg(test)]` **修饰的那一个 item**
+     （按花括号匹配），不再从第一个 `#[cfg(test)]` 起丢弃文件剩余部分；新增
+     `code_only_skips_test_items_without_hiding_later_code` 钉住「测试模块之后的代码仍扫描」。
+  5. 零尺寸外观（`Layout::size_is_stable` 的 >0 启发式）保持现状并记入已知取舍：
+     引入 `solved` 标志会改变零尺寸节点的重排结果，等真实场景再补。
+- 2026-12-02：**拆分 `tests/widget.rs`**。110 KB 单文件按主题拆为 6 个独立测试 crate：
+  `widget_core`（核心闭环与基础控件）、`widget_events`（事件 / 焦点 / 定时器 / 悬停）、
+  `widget_layout`（布局与容器）、`widget_lifecycle`（挂载 / 卸载 / 结构删除）、
+  `widget_permissions`（写入权）、`widget_overlays`（菜单 / Dialog / 模态）；
+  跨文件夹具（`Counter` / `Form` 与查询小工具）收进 `tests/common/mod.rs`。
+  测试数不变（401）。
+- 2026-12-02：**图标几何共享 + 变换下沉**。`IconGeometry.path` 从 `BezPath` 改为
+  `Arc<BezPath>`：线程缓存命中只做引用计数克隆。填充型图标在解析期 `close_path`，
+  绘制用 `closed = false`（后端不再为闭合复制路径）；`scene::icon_node` 不再复制路径并
+  `apply_affine`，而是把缩放 / 平移写进 `SceneNode.transform`——vello 在局部空间展开
+  描边后再应用变换，因此归一化线宽语义不变。`render::Element::Path.path` 随之改为
+  `Arc<BezPath>`。每帧每个图标不再分配或复制 `BezPath`。回归：
+  `cached_geometry_shares_one_path_per_icon`、
+  `icon_node_shares_the_normalized_path_and_scales_via_transform`、
+  `filled_icon_is_preclosed_so_the_backend_never_copies_it`。

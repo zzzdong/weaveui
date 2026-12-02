@@ -5,7 +5,8 @@
 //!
 //! 判定口径：
 //! - 只扫描**代码**：`//` 行注释连同行尾注释一并剥离（规格文档注释里会提到被禁止的模块名）；
-//! - 跳过 `#[cfg(test)]` 起的测试模块（测试允许跨层构造场景，约定测试模块在文件末尾）；
+//! - 跳过 `#[cfg(test)]` 修饰的 item（常规是文件末尾的 `mod tests { .. }`），只跳过该项本身，
+//!   不会因较早的 `#[cfg(test)]` 项丢弃文件剩余代码；
 //! - 规则是**白名单**：每层列出允许依赖的模块，未列入即违规——新增反向依赖必须显式改这里，
 //!   与「先改文档再改代码」同一纪律。
 
@@ -87,16 +88,38 @@ fn source_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
 }
 
-/// 去掉行注释与测试模块，返回仅剩的代码文本。
+/// 去掉行注释与 `#[cfg(test)]` 项，返回仅剩的代码文本。
+///
+/// 只跳过 `#[cfg(test)]` **修饰的那一个 item**（常规是文件末尾的 `mod tests { .. }`），
+/// 而不是从第一个 `#[cfg(test)]` 起丢掉文件剩余部分：否则一个早于测试模块的
+/// `#[cfg(test)] use ...` 会让后面的所有越界依赖逃过守卫。
 fn code_only(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
-    let mut in_tests = false;
+    let mut pending_test_item = false;
+    let mut skip_depth = 0i32;
     for line in source.lines() {
         let trimmed = line.trim_start();
-        if trimmed.starts_with("#[cfg(test)]") {
-            in_tests = true;
+        if skip_depth > 0 {
+            skip_depth += brace_delta(line);
+            if skip_depth <= 0 {
+                skip_depth = 0;
+            }
+            continue;
         }
-        if in_tests {
+        if pending_test_item {
+            // 属性后可能有空行 / 更多属性；等到真正的 item 行再决定跳过范围。
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            pending_test_item = false;
+            let depth = brace_delta(line);
+            if depth > 0 {
+                skip_depth = depth;
+            }
+            continue;
+        }
+        if trimmed.starts_with("#[cfg(test)]") {
+            pending_test_item = true;
             continue;
         }
         // 行注释：源码里没有包含 `//` 的字符串字面量参与模块路径，直接截断即可。
@@ -108,6 +131,34 @@ fn code_only(source: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+/// 一行里花括号的净增量；忽略字符串字面量与行注释里的括号。
+fn brace_delta(line: &str) -> i32 {
+    let mut depth = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => in_string = true,
+            '/' if chars.peek() == Some(&'/') => break,
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    depth
 }
 
 /// 收集一个目录下所有 Rust 源文件的 `crate::<module>` 引用。
@@ -142,6 +193,28 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
         }
     }
     files
+}
+
+#[test]
+fn code_only_skips_test_items_without_hiding_later_code() {
+    let source = concat!(
+        "#[cfg(test)]\n",
+        "use crate::dom::HiddenUse;\n",
+        "use crate::layout::VisibleUse;\n",
+        "#[cfg(test)]\n",
+        "mod tests {\n",
+        "    use crate::scene::HiddenInTests;\n",
+        "}\n",
+        "use crate::widget::Tail;\n",
+    );
+    let code = code_only(source);
+    assert!(!code.contains("crate::dom::HiddenUse"), "cfg(test) item 本身应跳过");
+    assert!(code.contains("crate::layout::VisibleUse"), "正常代码必须继续扫描");
+    assert!(!code.contains("crate::scene::HiddenInTests"), "测试模块内容应跳过");
+    assert!(
+        code.contains("crate::widget::Tail"),
+        "测试模块之后的代码仍要扫描，不能被提前截断"
+    );
 }
 
 #[test]

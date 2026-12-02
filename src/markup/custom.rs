@@ -49,8 +49,7 @@ pub trait CustomWidget: 'static {
 }
 
 /// 标签 → 控件工厂。参数：宿主 `Ctx`、父节点、原始属性表。
-pub type CustomFactory =
-    Rc<dyn for<'a, 'b> Fn(&'a mut Ctx<'b>, Element, &[(String, String)]) -> Box<dyn CustomWidget>>;
+pub type CustomFactory = Rc<dyn for<'a, 'b> Fn(&'a mut Ctx<'b>, Element, &[(String, String)]) -> Box<dyn CustomWidget>>;
 
 thread_local! {
     static FACTORIES: RefCell<HashMap<String, CustomFactory>> = RefCell::new(HashMap::new());

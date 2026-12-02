@@ -31,6 +31,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::geom::{Affine, BezPath};
 
@@ -40,8 +41,11 @@ mod tdesign_icons;
 /// 图标的描边路径与归一化线宽。
 #[derive(Debug, Clone, PartialEq)]
 pub struct IconGeometry {
-    /// 归一化坐标下的路径（0..1）。
-    pub path: BezPath,
+    /// 归一化坐标下的路径（0..1），**共享只读**：重复取同一图标只做 `Arc` 克隆。
+    ///
+    /// 填充型图标在解析期已经 `close_path`，绘制时直接用 `closed = false` 填充，
+    /// 避免后端为了闭合再复制一次路径。
+    pub path: Arc<BezPath>,
     /// 归一化线宽，相对图标边长；填充型图标为 0。
     pub stroke_width: f64,
     /// 是否按填充而非描边绘制（TDesign 的 `*-filled` 图标）。
@@ -188,8 +192,12 @@ fn tdesign_geometry(name: &str) -> Option<IconGeometry> {
     }
     let mut path = BezPath::from_svg(tdesign_icons::path(entry)).ok()?;
     path.apply_affine(Affine::scale(1.0 / 24.0));
+    // 填充型在解析期闭合一次：绘制用 `closed = false`，后端不再为闭合克隆路径。
+    if entry.filled {
+        path.close_path();
+    }
     let geometry = IconGeometry {
-        path,
+        path: Arc::new(path),
         stroke_width: if entry.filled { 0.0 } else { 2.0 / 24.0 },
         filled: entry.filled,
     };
@@ -201,9 +209,32 @@ fn tdesign_geometry(name: &str) -> Option<IconGeometry> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use crate::geom::PathEl;
 
     use super::*;
+
+    #[test]
+    fn cached_geometry_shares_one_path_per_icon() {
+        let first = Icon::Close.geometry();
+        let second = Icon::Close.geometry();
+        assert!(
+            Arc::ptr_eq(&first.path, &second.path),
+            "同一图标的重复取用必须共享同一份路径，不能每次克隆 BezPath"
+        );
+        assert!(!Arc::ptr_eq(&first.path, &Icon::Plus.geometry().path));
+    }
+
+    #[test]
+    fn filled_icon_paths_are_closed_at_parse_time() {
+        let geometry = Icon::named("add-circle-filled").geometry();
+        assert!(geometry.filled);
+        assert!(
+            matches!(geometry.path.elements().last(), Some(&PathEl::ClosePath)),
+            "填充型图标应在解析期闭合，绘制期用 closed = false 直接填充"
+        );
+    }
 
     #[test]
     fn every_builtin_icon_uses_a_tdesign_path() {

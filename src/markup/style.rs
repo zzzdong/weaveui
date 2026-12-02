@@ -37,15 +37,8 @@ pub(crate) fn apply(cx: &mut Ctx<'_>, node: Element, attrs: &[(String, String)])
         }
     }
     if touched {
-        match cx.owner_of(node) {
-            Some(owner) if owner != cx.widget_id() => {
-                cx.tell(owner, crate::widget::StyleMsg { layout, visual });
-            }
-            _ => {
-                cx.set_layout(node, layout);
-                cx.set_visual(node, visual);
-            }
-        }
+        cx.set_layout(node, layout);
+        cx.set_visual(node, visual);
     }
 }
 
@@ -68,7 +61,11 @@ pub(crate) fn token_value(theme: &UiTheme, name: &str) -> TokenValue {
 fn apply_one(layout: &mut LayoutStyle, visual: &mut VisualStyle, theme: &UiTheme, name: &str, raw: &str) -> bool {
     let value = raw.trim();
     match name {
-        "width" => layout.width = length(value, name),
+        "width" => {
+            layout.width = length(value, name);
+            // 显式宽度优先于控件给的默认最小宽度（如 <Input> 的 180px）。
+            layout.min_width = Length::Auto;
+        }
         "height" => layout.height = length(value, name),
         "min-width" => layout.min_width = length(value, name),
         "min-height" => layout.min_height = length(value, name),

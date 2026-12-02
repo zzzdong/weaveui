@@ -14,7 +14,7 @@
 
 ```text
 Component = WidgetTree 中的实例
-Button / Select / TextField / Tabs = 普通 Rust 句柄
+Button / Select / Input / Tabs = 普通 Rust 句柄
 DOM 节点 owner = 创建它的 Component 的 WidgetId
 ```
 
@@ -125,7 +125,7 @@ WidgetTree 仍然不存 children；逻辑层级从 DOM 的 `parent + owner` 推�
 1. 跨 Widget 写入：父 Widget 是否可写子 Widget 的 DOM 子树；
 2. setter 语义：同步写 DOM、定向命令、还是句柄共享状态；
 3. 主题同步顺序：叶子 Widget 应先同步，父 Widget / markup 覆盖后同步；
-4. 公共控件迁移顺序：Button → Select → TextField → 复合控件；
+4. 公共控件迁移顺序：Button → Select → Input → 复合控件；
 5. 虚拟列表：只给池内控件建 Widget，不给数据行建 Widget。
 
 这是最贴近“从 DOM 得到 Widget”的方案。
@@ -166,7 +166,7 @@ modal 仍应保留 overlay root / Layer 语义，不能只靠 `display:none`。
 
 1. **短期**：保持当前手动转发，确保功能不回退。
 2. **中期**：若要去掉手动转发，优先把 ControlSlot 收敛为正式轻量机制，避免大改 owner。
-3. **长期**：走 C。先写清跨 Widget 写入协议，再以 Button 做最小验证；随后迁 Select / TextField。
+3. **长期**：走 C。先写清跨 Widget 写入协议，再以 Button 做最小验证；随后迁 Select / Input。
 4. 所有方案落地前先更新 `docs/WIDGET-DOM.md §4.4`，并在偏差记录留痕。
 
 ## 6. 当前仓库状态

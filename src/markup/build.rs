@@ -16,9 +16,9 @@ use crate::dom::{
 };
 use crate::widget::{
     Alert, AlertTheme, Avatar, Badge, BgToken, BorderToken, Breadcrumb, Button, ButtonVariant, Card, Center, Checkbox,
-    Collapse, Column, ControlTone, Ctx, Divider, Empty, FontToken, Grid, InputNumber, Link, List, Loading, MiscToken,
-    Pagination, Progress, RadioGroup, Row, Select, Slider, Statistic, Steps, Switch, Tabs, TabsTheme, Tag, Text,
-    TextField, TextToken, TokenValue, UiTheme,
+    Collapse, Column, ControlTone, Ctx, Divider, Empty, FontToken, Grid, Input, InputNumber, Link, List, Loading,
+    MiscToken, Pagination, Progress, RadioGroup, Row, Select, Slider, Statistic, Steps, Switch, Tabs, TabsTheme, Tag,
+    Text, TextToken, TokenValue, UiTheme,
 };
 
 use super::control::{Baseline, Control, Inner, Structural};
@@ -125,14 +125,13 @@ impl Built {
                 }
                 None
             }
-            RawCommand::TextChanged { key, value, .. } => self
-                .actions
-                .get(&(*key, EventKind::Change))
-                .map(|name| Action {
+            RawCommand::TextChanged { key, value, .. } => {
+                self.actions.get(&(*key, EventKind::Change)).map(|name| Action {
                     name,
                     index: None,
                     value: Some(value),
-                }),
+                })
+            }
             _ => None,
         }
     }
@@ -360,9 +359,9 @@ fn element(
             let node = cx.create_child(parent, NodeData::Icon { icon, size });
             Control::new(Inner::Node(node), attrs.clone())
         }
-        "TextField" => {
+        "Input" => {
             let placeholder = attr(&attrs, "placeholder").and_then(plain).unwrap_or("");
-            let field = TextField::build(cx, parent, placeholder);
+            let field = Input::build(cx, parent, placeholder);
             // 初值必须走原语写值：`NodeData::TextInput.initial` 只是种子，不产生失效。
             if let Some(value) = attr(&attrs, "value").and_then(plain) {
                 field.set_value(cx, value);
@@ -370,7 +369,7 @@ fn element(
             if bool_attr(&attrs, "secure").unwrap_or(false) {
                 field.set_secure(cx, true);
             }
-            Control::new(Inner::TextField(field), attrs.clone())
+            Control::new(Inner::Input(field), attrs.clone())
         }
         "InputNumber" => {
             let value = f64_attr(&attrs, "value", 0.0);
@@ -497,9 +496,9 @@ fn element(
         }
         other => match custom::build(cx, parent, other, &attrs) {
             Some(widget) => Control::custom(widget, attrs.clone()),
-            None => panic!(
-                "未知标签 <{other}>（v1 支持的标签见 docs/XML-MVVM.md §4.1；自定义标签需先 register_custom）"
-            ),
+            None => {
+                panic!("未知标签 <{other}>（v1 支持的标签见 docs/XML-MVVM.md §4.1；自定义标签需先 register_custom）")
+            }
         },
     };
 
@@ -625,18 +624,8 @@ pub(crate) fn container_defaults(cx: &mut Ctx<'_>, node: Element, tag: &str) {
         }
         _ => {}
     }
-    if let Some(owner) = cx.owner_of(node).filter(|owner| *owner != cx.widget_id()) {
-        cx.tell(
-            owner,
-            crate::widget::StyleMsg {
-                layout: style.layout,
-                visual: style.visual,
-            },
-        );
-    } else {
-        cx.set_layout(node, style.layout);
-        cx.set_visual(node, style.visual);
-    }
+    cx.set_layout(node, style.layout);
+    cx.set_visual(node, style.visual);
 }
 
 // ---- 属性取值 ----
