@@ -28,6 +28,10 @@ impl ShellVmCommands for ShellVm {
         self.last = format!("level:{value}");
     }
 
+    fn set_count(&mut self, value: &str) {
+        self.last = format!("count:{value}");
+    }
+
     fn pick(&mut self, index: usize) {
         self.last = format!("pick:{index}");
     }

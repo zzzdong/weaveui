@@ -2,6 +2,7 @@
 <Column id="root" width="320" padding="12" gap="8">
   <Text id="last" text="{last}"/>
   <Input id="name" placeholder="名字" on-change="Rename"/>
+  <InputNumber id="count" min="0" max="10" step="1" value="0" on-change="SetCount"/>
   <Slider id="level" min="0" max="10" value="{level}" on-change="SetLevel"/>
   <List id="list" items="甲,乙,丙" on-click="Pick"/>
   <Collapse id="panel" title="折叠">

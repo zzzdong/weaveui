@@ -220,7 +220,6 @@ impl Component for PaginationHost {
     fn command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> bool {
         let page = self.pagination.as_ref().expect("分页存在");
         let next = match command {
-            RawCommand::Click { key: Some(key), .. } if *key == page.next_root() => Some(self.page + 1),
             RawCommand::Click { key: Some(key), .. } => page.index_of(*key, self.page),
             _ => None,
         };
@@ -273,5 +272,70 @@ fn pagination_slides_without_underflow() {
     };
     assert_eq!(current, 10);
     assert!(page.page_root(10, current).is_some(), "末页可见");
-    assert!(page.page_root(1, current).is_none(), "窗口滑走后首页不可见");
+    assert!(page.page_root(1, current).is_some(), "首页固定，交给省略号收窄中间");
+    assert!(page.page_root(5, current).is_none(), "中间页被省略");
+
+    // 左右箭头参与映射：上一页 / 下一页，边界返回 None。
+    assert_eq!(page.index_of(page.prev_root(), 10), Some(9));
+    assert_eq!(page.index_of(page.next_root(), 10), None, "末页禁用下一页");
+    assert_eq!(page.index_of(page.prev_root(), 1), None, "首页禁用上一页");
+    assert_eq!(page.index_of(page.next_root(), 1), Some(2));
+}
+
+#[derive(Default)]
+struct BigPaginationHost {
+    pagination: Option<Pagination>,
+    page: usize,
+}
+
+impl Component for BigPaginationHost {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        self.page = 50;
+        let pagination = Pagination::build(cx, root, 100);
+        pagination.set_page(cx, self.page);
+        self.pagination = Some(pagination);
+        root
+    }
+}
+
+#[test]
+fn pagination_collapses_large_ranges_into_ellipsis() {
+    let mut runtime = Runtime::new(480, 160);
+    let id = runtime.mount(BigPaginationHost::default()).id;
+    let mut no_host = NoHost::default();
+    runtime.run_frame(&mut no_host, 0.016);
+
+    let page = runtime
+        .component_mut::<BigPaginationHost>(id)
+        .expect("宿主存在")
+        .pagination
+        .as_ref()
+        .expect("分页存在")
+        .clone();
+
+    assert!(page.page_root(1, 50).is_some(), "首页固定");
+    assert!(page.page_root(100, 50).is_some(), "末页固定");
+    assert!(page.page_root(49, 50).is_some(), "当前页前一位可见");
+    assert!(page.page_root(50, 50).is_some(), "当前页可见");
+    assert!(page.page_root(51, 50).is_some(), "当前页后一位可见");
+    assert!(page.page_root(2, 50).is_none(), "中间页被省略");
+
+    // DOM 槽位：prev + 7 个页码槽 + next；中间两段应显示省略号。
+    let slots = runtime.store().children(page.root).to_vec();
+    assert_eq!(slots.len(), 9);
+    let label_text = |runtime: &Runtime, slot: usize| -> String {
+        let label = runtime.store().children(slots[1 + slot])[0];
+        match runtime.store().get(label).expect("标签存在").data() {
+            NodeData::Text { content, .. } => content.to_string(),
+            other => panic!("页码标签应为文本：{other:?}"),
+        }
+    };
+    assert_eq!(label_text(&runtime, 0), "1");
+    assert_eq!(label_text(&runtime, 1), "…");
+    assert_eq!(label_text(&runtime, 2), "49");
+    assert_eq!(label_text(&runtime, 3), "50");
+    assert_eq!(label_text(&runtime, 4), "51");
+    assert_eq!(label_text(&runtime, 5), "…");
+    assert_eq!(label_text(&runtime, 6), "100");
 }

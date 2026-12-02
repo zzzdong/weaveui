@@ -16,6 +16,7 @@ struct ProbeVm {
     last: String,
     name: String,
     level: f64,
+    count: f64,
 }
 
 /// 由 XML 生成的接口：实现者提供"命令要做什么"。
@@ -28,6 +29,11 @@ impl ProbeVmCommands for ProbeVm {
     fn set_level(&mut self, value: f64) {
         self.level = value;
         self.last = format!("level:{value}");
+    }
+
+    fn set_count(&mut self, value: &str) {
+        self.count = value.parse().unwrap_or(self.count);
+        self.last = format!("count:{value}");
     }
 
     fn pick(&mut self, index: usize) {
@@ -167,6 +173,39 @@ fn dragging_the_slider_reaches_the_trait_as_a_number() {
     let app = runtime.component_mut::<App>(handle.id).unwrap();
     assert!(app.vm.level > 5.0, "80% 位置应当落在高值区：{}", app.vm.level);
     assert!(app.vm.last.starts_with("level:"), "{}", app.vm.last);
+}
+
+#[test]
+fn input_number_steppers_and_typing_reach_on_change() {
+    let (mut runtime, handle) = mount();
+    let root = node(&mut runtime, handle, |view| view.count.node());
+    let parts = runtime.store().children(root).to_vec();
+    assert_eq!(parts.len(), 3, "减号 / 输入框 / 加号");
+    let (dec, field, inc) = (parts[0], parts[1], parts[2]);
+
+    // 点 + 两次：控件内部步进，绑定层归一化成 TextChanged 交给 on-change。
+    click(&mut runtime, inc);
+    click(&mut runtime, inc);
+    let app = runtime.component_mut::<App>(handle.id).unwrap();
+    assert_eq!(app.vm.count, 2.0);
+    assert_eq!(app.vm.last, "count:2");
+    frame(&mut runtime);
+
+    click(&mut runtime, dec);
+    assert_eq!(runtime.component_mut::<App>(handle.id).unwrap().vm.count, 1.0);
+
+    // 在内部输入框里替换文本：同样走 on-change。
+    let center = runtime.store().get(field).unwrap().layout().bounds().center();
+    runtime.pointer_down(center.x, center.y);
+    frame(&mut runtime);
+    runtime.pointer_up(center.x, center.y);
+    frame(&mut runtime);
+    runtime.edit(weaveui::dom::EditAction::Replace("7".into()));
+    frame(&mut runtime);
+
+    let app = runtime.component_mut::<App>(handle.id).unwrap();
+    assert_eq!(app.vm.count, 7.0);
+    assert_eq!(app.vm.last, "count:7");
 }
 
 #[test]

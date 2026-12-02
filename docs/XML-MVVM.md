@@ -631,6 +631,8 @@ impl Component for App {
   代替 `apply_all`。两条路都对，前者更省心、后者更省格式化开销。
 - `dispatch` 只调 trait，控件自管的命令（`Collapse` 展开、`<Dialog>` 关闭）在它内部就被
   消费，不会进 trait。
+- `InputNumber` 的 `on-change` 同时覆盖手输文本与 `+/−` 步进：点步进按钮时控件先按 `step`
+  改值并夹到 `min/max`，绑定层再把结果归一化成 `TextChanged` 调同一个方法（`value` 是新值文本）。
 
 ### 8.2 手动模式（动作枚举）
 

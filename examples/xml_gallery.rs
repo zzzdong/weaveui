@@ -11,7 +11,7 @@ use std::rc::Rc;
 use weaveui::dom::{Display, Element, NodeData};
 use weaveui::markup::{CustomWidget, register_custom};
 use weaveui::view_model;
-use weaveui::widget::{Ctx, Message};
+use weaveui::widget::{Ctx, MessageHost};
 use weaveui::window::run_app;
 
 /// `<Toast text="{status}"/>`：状态文案一变就弹一条 Message。
@@ -21,17 +21,18 @@ use weaveui::window::run_app;
 struct ToastWidget {
     root: Element,
     last: String,
-    active: Option<Message>,
+    messages: MessageHost,
 }
 
 impl ToastWidget {
     fn new(cx: &mut Ctx<'_>, parent: Element) -> Self {
         let root = cx.create_child(parent, NodeData::Div);
         cx.edit_layout(root, |layout| layout.display = Display::None);
+        let messages = MessageHost::build(cx, root);
         Self {
             root,
             last: String::new(),
-            active: None,
+            messages,
         }
     }
 }
@@ -50,10 +51,8 @@ impl CustomWidget for ToastWidget {
         if first {
             return;
         }
-        if let Some(old) = self.active.take() {
-            cx.unmount(old.handle(cx));
-        }
-        self.active = Some(Message::show(cx, value, 2.0));
+        // 多条消息由 MessageHost 统一入列 / 堆叠 / 回收。
+        self.messages.show(cx, value, 2.0);
     }
 }
 

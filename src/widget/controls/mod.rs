@@ -66,7 +66,7 @@ pub use list::List;
 pub use loading::Loading;
 pub use menu_bar::{MenuBar, MenuBarAction};
 pub use menu_item::{MenuItem, MenuItemAction};
-pub use message::{Message, MessageAction, MessageTheme};
+pub use message::{Message, MessageAction, MessageHost, MessageTheme};
 pub use pagination::Pagination;
 pub use progress::Progress;
 pub use radio_group::RadioGroup;

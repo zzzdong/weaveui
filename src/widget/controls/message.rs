@@ -1,15 +1,15 @@
 //! `message` 控件。
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use super::util::font_spec;
 use crate::dom::{
     AlignItems, DismissPolicy, Display, Element, FlexDirection, Icon, LayoutStyle, NodeData, OverlaySpec,
-    PointerEvents, RawCommand, TextVerticalAnchor,
+    PointerEvents, RawCommand, TextVerticalAnchor, WidgetId,
 };
-use crate::geom::{Corners, Edges};
+use crate::geom::{Corners, Edges, Size};
 use crate::widget::ctx::{Ctx, OverlayHandle, Widget, WidgetHandle};
 use crate::widget::theme::{BgToken, BorderToken, FontToken, RadiusToken, Shade, TextToken};
 
@@ -75,6 +75,30 @@ impl Message {
         }
     }
 
+    /// 宿主内部入口：把消息挂成 `owner` 的逻辑子级，DOM 持有根放在 `parent` 下。
+    ///
+    /// 这样 `MessageAction::Closed` 会回投给 `owner`（通常是 [`MessageHost`]），
+    /// 由宿主的 `on_child_action` 统一回收，而不是散落在业务组件里。
+    pub(crate) fn spawn_under(
+        cx: &mut Ctx<'_>,
+        parent: Element,
+        owner: WidgetId,
+        kind: MessageTheme,
+        text: Arc<str>,
+        seconds: f64,
+    ) -> Self {
+        let state = Rc::new(Cell::new(MessageState::default()));
+        let handle = cx.mount_hidden_under(
+            parent,
+            owner,
+            MessageWidget::new(kind, text, seconds, Rc::clone(&state)),
+        );
+        Self {
+            root: handle.root,
+            state,
+        }
+    }
+
     /// 卸载用句柄。
     #[must_use]
     pub fn handle(&self, cx: &Ctx<'_>) -> WidgetHandle {
@@ -93,6 +117,70 @@ impl Message {
         if label != Element::default() {
             cx.set_text(label, text);
         }
+    }
+}
+
+/// 消息宿主：统一管理同屏多条 [`Message`] 的显示与回收。
+///
+/// 挂载一次后，业务组件只调用 [`MessageHost::show`]；每条消息的逻辑父级都是这个
+/// 宿主实例，因此 `MessageAction::Closed` 回来时由宿主自己按 `from` 精确回收，
+/// 业务组件不再需要维护 `Vec<Message>` 或转发关闭动作。
+#[derive(Debug, Clone)]
+pub struct MessageHost {
+    handle: WidgetHandle,
+    active: Rc<RefCell<Vec<Message>>>,
+}
+
+pub(crate) struct MessageHostWidget {
+    active: Rc<RefCell<Vec<Message>>>,
+}
+
+impl MessageHost {
+    /// 在 `parent` 下挂一个隐藏宿主实例（不占布局）。
+    #[must_use]
+    pub fn build(cx: &mut Ctx<'_>, parent: Element) -> Self {
+        let active = Rc::new(RefCell::new(Vec::new()));
+        let handle = cx.mount_hidden_under(
+            parent,
+            cx.widget_id(),
+            MessageHostWidget {
+                active: Rc::clone(&active),
+            },
+        );
+        Self { handle, active }
+    }
+
+    /// 弹一条信息消息；同屏多条由布局层自动纵向堆叠。
+    pub fn show(&self, cx: &mut Ctx<'_>, text: impl Into<Arc<str>>, seconds: f64) {
+        self.show_with_theme(cx, MessageTheme::Info, text, seconds);
+    }
+
+    /// 弹一条带语义图标的消息。
+    pub fn show_with_theme(&self, cx: &mut Ctx<'_>, theme: MessageTheme, text: impl Into<Arc<str>>, seconds: f64) {
+        let message = Message::spawn_under(cx, self.handle.root, self.handle.id, theme, text.into(), seconds);
+        self.active.borrow_mut().push(message);
+    }
+}
+
+impl Widget for MessageHostWidget {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        cx.create(NodeData::Div)
+    }
+
+    fn on_child_action(&mut self, from: WidgetId, action: &mut dyn std::any::Any, cx: &mut Ctx<'_>) -> bool {
+        if action.downcast_ref::<MessageAction>().is_none() {
+            return false;
+        }
+        let index = self
+            .active
+            .borrow()
+            .iter()
+            .position(|message| message.handle(cx).id == from);
+        if let Some(index) = index {
+            let message = self.active.borrow_mut().remove(index);
+            cx.unmount(message.handle(cx));
+        }
+        true
     }
 }
 
@@ -122,6 +210,8 @@ impl MessageWidget {
             layout.align_items = AlignItems::Center;
             layout.padding = Edges::new(10.0, 16.0, 10.0, 16.0);
             layout.border = Edges::all(1.0);
+            // 图标与正文留出呼吸感；没有 gap 时两者会贴在一起。
+            layout.gap = Size::new(8.0, 0.0);
         });
         cx.edit_visual(overlay.root, |visual| {
             visual.background = background;
@@ -169,17 +259,19 @@ impl Widget for MessageWidget {
                 .dismiss(DismissPolicy::None),
         );
         let theme = cx.theme_shared();
+        // Message 用填充版图标：小尺寸下“i / !”的点是白色镂空，比描边版的
+        // 细点清晰得多，也与 TDesign Message 的默认外观一致。
         let glyph = match self.theme {
-            MessageTheme::Info => Icon::InfoCircle,
-            MessageTheme::Success => Icon::CheckCircle,
-            MessageTheme::Warning => Icon::WarningCircle,
-            MessageTheme::Error => Icon::ErrorCircle,
+            MessageTheme::Info => Icon::named("info-circle-filled"),
+            MessageTheme::Success => Icon::named("check-circle-filled"),
+            MessageTheme::Warning => Icon::named("error-triangle-filled"),
+            MessageTheme::Error => Icon::named("error-circle-filled"),
         };
         let icon = cx.create_child(
             overlay.root,
             NodeData::Icon {
                 icon: glyph,
-                size: 18.0,
+                size: 20.0,
             },
         );
         let label = cx.create_child(

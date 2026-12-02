@@ -525,12 +525,64 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
         })
         .collect();
 
+    // InputNumber：文本变化来自内部 Input，点击步进按钮要先归一化成 TextChanged。
+    // 这两组代码只对 `on-change` + 文本载荷的动作生成。
+    let typing_lookups: Vec<TokenStream2> = scope
+        .actions
+        .iter()
+        .filter(|action| !action.indexed && action.payload == Payload::Text)
+        .map(|action| {
+            let variant = format_ident!("{}", action.name);
+            let control = &idents[&action.node];
+            quote! {
+                if self.#control.is_text_input(key) {
+                    return Some(#action_ident::#variant);
+                }
+            }
+        })
+        .collect();
+
+    let normalize_calls: Vec<TokenStream2> = scope
+        .actions
+        .iter()
+        .filter(|action| !action.indexed && action.payload == Payload::Text)
+        .map(|action| {
+            let control = &idents[&action.node];
+            quote! {
+                if normalized.is_none()
+                    && let ::weaveui::dom::RawCommand::Click { key: Some(key), .. } = command
+                    && let Some(value) = self.#control.step_from_click(cx, *key)
+                {
+                    normalized = Some(::weaveui::dom::RawCommand::TextChanged {
+                        target: cx.widget_id(),
+                        key: self.#control.node(),
+                        value: ::std::sync::Arc::from(value.as_str()),
+                    });
+                }
+            }
+        })
+        .collect();
+
+    let normalize_block = if normalize_calls.is_empty() {
+        quote! {}
+    } else {
+        quote! {
+            let normalized = {
+                let mut normalized: Option<::weaveui::dom::RawCommand> = None;
+                #(#normalize_calls)*
+                normalized
+            };
+            let command = normalized.as_ref().unwrap_or(command);
+        }
+    };
+
     // 没有动作时不要生成"取出不可达的动作值"的代码：空枚举会让后面的语句变成
     // unreachable（`-D warnings` 下直接失败）。
     let dispatch_tail = if variants.is_empty() {
         quote! { let _ = command; false }
     } else {
         quote! {
+            #normalize_block
             let action = match self.action_of(command) {
                 Some(action) => action,
                 None => return false,
@@ -1542,6 +1594,7 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
             ) -> ::weaveui::markup::CommandFlow<#action_ident> {
                 #(#command_binders)*
                 #(#dialog_commands)*
+                #normalize_block
                 match self.action_of(command) {
                     Some(action) => ::weaveui::markup::CommandFlow::Action(action),
                     None => ::weaveui::markup::CommandFlow::Ignored,
@@ -1561,6 +1614,7 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
                 if let Some(action) = self.actions.get(&key) {
                     return Some(*action);
                 }
+                #(#typing_lookups)*
                 #(#action_lookups)*
                 #(#binder_lookups)*
                 None

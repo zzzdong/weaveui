@@ -323,9 +323,31 @@ impl<'a> Ctx<'a> {
         self.mount_any(holder, widget)
     }
 
+    /// 在 `parent` 下挂一个隐藏持有根，并让子实例的逻辑父级是 `owner`。
+    ///
+    /// 供“管理型”控件（如 `MessageHost`）使用：实例在逻辑上是 `owner` 的子级，
+    /// 关闭 / 动作会回投给 `owner`；DOM 上仍挂在调用方的子树里，随其一起删除。
+    pub(crate) fn mount_hidden_under(&mut self, parent: Element, owner: WidgetId, widget: impl Widget) -> WidgetHandle {
+        let holder = self.create(crate::dom::NodeData::Div);
+        let mut layout = crate::dom::LayoutStyle::default();
+        layout.display = crate::dom::Display::None;
+        self.set_layout(holder, layout);
+        self.append(parent, holder);
+        self.mount_any_for(holder, owner, widget)
+    }
+
     /// 挂载任意运行时单元（框架内部：`Ctx::mount` 之外没有第二个入口）。
-    pub(crate) fn mount_any(&mut self, parent: Element, mut widget: impl Widget) -> WidgetHandle {
+    pub(crate) fn mount_any(&mut self, parent: Element, widget: impl Widget) -> WidgetHandle {
+        self.mount_any_for(parent, self.owner, widget)
+    }
+
+    /// `mount_any` 的显式父实例版本：结构挂在 `parent` 下，逻辑父级是 `parent_widget`。
+    fn mount_any_for(&mut self, parent: Element, parent_widget: WidgetId, mut widget: impl Widget) -> WidgetHandle {
         self.assert_write(parent);
+        debug_assert!(
+            parent_widget == self.owner || self.structure_owners.contains(&parent_widget),
+            "只能把子实例挂到自己的逻辑子树内"
+        );
         let id = self.reserver.reserve();
         let mut posted = Vec::new();
         let mut timers = Vec::new();
@@ -336,7 +358,7 @@ impl<'a> Ctx<'a> {
             let mut child = Ctx::new(
                 self.dom,
                 id,
-                Some(self.owner),
+                Some(parent_widget),
                 Element::default(),
                 vec![id],
                 Rc::clone(&self.theme),
@@ -373,7 +395,7 @@ impl<'a> Ctx<'a> {
         self.unmounts.extend(unmounts);
         // 先登记自己，再登记 build 期间产生的孙辈：flush 时父实例先入表。
         self.mounts.push(PendingMount {
-            parent_widget: self.owner,
+            parent_widget,
             parent_node: parent,
             id,
             root,

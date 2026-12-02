@@ -205,6 +205,39 @@ impl Control {
         }
     }
 
+    /// `key` 是否是这个控件内部的文本输入节点。
+    ///
+    /// `InputNumber` 的文本变化来自内部 `Input`，键是内部节点的 `Element`，
+    /// 不是控件根；绑定层据此把 `TextChanged` 映射回 `on-change`。
+    #[must_use]
+    pub fn is_text_input(&self, key: Element) -> bool {
+        match &self.inner {
+            Inner::Input(field) => field.root == key,
+            Inner::InputNumber(number) => number.input_root() == key,
+            _ => false,
+        }
+    }
+
+    /// 命中步进按钮时执行一次步进，返回新的文本值；不是步进按钮返回 `None`。
+    ///
+    /// 绑定层在 `dispatch` 前调用它：把 `Click` 归一化成 `TextChanged`，
+    /// 后续 `on-change` 动作就能像手输文本一样拿到新值。
+    #[must_use]
+    pub fn step_from_click(&self, cx: &mut Ctx<'_>, key: Element) -> Option<String> {
+        let Inner::InputNumber(number) = &self.inner else {
+            return None;
+        };
+        let delta = if number.is_inc(key) {
+            1.0
+        } else if number.is_dec(key) {
+            -1.0
+        } else {
+            return None;
+        };
+        number.step(cx, delta);
+        Some(number.value(cx).to_string())
+    }
+
     /// 写文本（`text` 绑定）。字符串化由调用方完成。
     pub fn set_text(&mut self, cx: &mut Ctx<'_>, value: &str) {
         match &mut self.inner {

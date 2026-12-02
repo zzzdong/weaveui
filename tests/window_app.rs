@@ -25,6 +25,7 @@ impl ShellVmCommands for ShellVm {
     fn set_level(&mut self, value: f64) {
         self.level = value;
     }
+    fn set_count(&mut self, _value: &str) {}
     fn pick(&mut self, index: usize) {
         self.last = index.to_string();
     }

@@ -214,16 +214,32 @@ fn steps_and_pagination_bind_numbers() {
 #[test]
 fn pagination_click_maps_page_numbers() {
     let (mut runtime, handle) = mount();
-    let third = {
+    let (third, root) = {
         let app = runtime.component_mut::<App>(handle.id).unwrap();
-        app.view.as_ref().unwrap().pages.row_node(3).expect("第 3 页按钮")
+        let view = app.view.as_ref().unwrap();
+        (view.pages.row_node(3).expect("第 3 页按钮"), view.pages.node())
     };
+    let children = runtime.store().children(root).to_vec();
+    let (prev, next) = (children[0], children[children.len() - 1]);
     let app = runtime.component_mut::<App>(handle.id).unwrap();
-    let action = app.view.as_ref().unwrap().action_of(&RawCommand::Click {
+    let click = |key| RawCommand::Click {
         target: handle.id,
-        key: Some(third),
-    });
-    assert_eq!(action, Some(TagsVmAction::PickPage(3)));
+        key: Some(key),
+    };
+    assert_eq!(
+        app.view.as_ref().unwrap().action_of(&click(third)),
+        Some(TagsVmAction::PickPage(3))
+    );
+    assert_eq!(
+        app.view.as_ref().unwrap().action_of(&click(prev)),
+        None,
+        "第 1 页的上一页禁用"
+    );
+    assert_eq!(
+        app.view.as_ref().unwrap().action_of(&click(next)),
+        Some(TagsVmAction::PickPage(2)),
+        "下一页映射到 current + 1"
+    );
 }
 
 #[test]

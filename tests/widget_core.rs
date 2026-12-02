@@ -739,6 +739,64 @@ fn multiple_messages_stack_vertically() {
     assert_eq!(first.origin.x, second.origin.x, "仍保持水平居中");
 }
 
+#[derive(Default)]
+struct HostToast {
+    button: Element,
+    messages: Option<MessageHost>,
+}
+
+impl Component for HostToast {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        self.button = Button::build(cx, root, "提示").root;
+        self.messages = Some(MessageHost::build(cx, root));
+        root
+    }
+
+    fn command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> bool {
+        if let RawCommand::Click { key: Some(key), .. } = command
+            && *key == self.button
+        {
+            self.messages.as_ref().expect("宿主已建").show(cx, "操作提示", 1.0);
+            return true;
+        }
+        false
+    }
+}
+
+#[test]
+fn message_host_stacks_and_reclaims_its_messages() {
+    let mut runtime = Runtime::new(400, 240);
+    let id = runtime.mount(HostToast::default()).id;
+    let mut host = NoHost::default();
+    runtime.run_frame(&mut host, 0.016);
+
+    let button = runtime.component_mut::<HostToast>(id).expect("宿主存在").button;
+    let center = runtime
+        .store()
+        .get(button)
+        .expect("按钮存在")
+        .layout()
+        .bounds()
+        .center();
+    for _ in 0..2 {
+        runtime.pointer_down(center.x, center.y);
+        runtime.pointer_up(center.x, center.y);
+        runtime.run_frame(&mut host, 0.016);
+    }
+
+    let overlays = runtime.store().overlays().to_vec();
+    assert_eq!(overlays.len(), 2, "MessageHost 应保留两条消息");
+    let first = *runtime.store().get(overlays[0].root).unwrap().layout();
+    let second = *runtime.store().get(overlays[1].root).unwrap().layout();
+    assert!(second.origin.y > first.origin.y, "后发的消息排在第一条下方");
+
+    // 到点后各自关闭，宿主按 from 精确回收，不残留浮层与隐藏实例。
+    runtime.run_frame(&mut host, 1.2);
+    runtime.run_frame(&mut host, 0.05);
+    assert!(runtime.store().overlays().is_empty(), "自动关闭后不应残留浮层");
+}
+
 #[test]
 fn message_auto_closes_on_its_timer() {
     let mut runtime = Runtime::new(300, 200);
@@ -764,6 +822,46 @@ fn message_auto_closes_on_its_timer() {
     runtime.run_frame(&mut host, 1.1);
     assert!(runtime.store().overlays().is_empty(), "到期后自动收起");
     assert!(runtime.component_mut::<Toaster>(id).unwrap().message.is_none());
+}
+
+#[test]
+fn message_uses_filled_icon_and_keeps_a_gap_to_the_text() {
+    let mut runtime = Runtime::new(360, 200);
+    let id = runtime.mount(Toaster::default()).id;
+    let mut host = NoHost::default();
+    runtime.run_frame(&mut host, 0.016);
+
+    let button = runtime.component_mut::<Toaster>(id).unwrap().button;
+    let center = runtime
+        .store()
+        .get(button)
+        .expect("按钮存在")
+        .layout()
+        .bounds()
+        .center();
+    runtime.pointer_down(center.x, center.y);
+    runtime.pointer_up(center.x, center.y);
+    runtime.run_frame(&mut host, 0.016);
+
+    let overlay = runtime.store().overlays()[0].root;
+    let children = runtime.store().children(overlay);
+    assert_eq!(children.len(), 2, "消息只有图标 + 文本两个子节点");
+    let icon = runtime.store().get(children[0]).expect("图标存在");
+    let NodeData::Icon { icon: glyph, size } = icon.data() else {
+        panic!("首个子节点必须是图标");
+    };
+    assert_eq!(
+        *glyph,
+        Icon::named("info-circle-filled"),
+        "info 用填充版，小尺寸下点更清晰"
+    );
+    assert_eq!(*size, 20.0);
+    let icon_bounds = icon.layout().bounds();
+    let text_bounds = runtime.store().get(children[1]).expect("文本存在").layout().bounds();
+    assert!(
+        (text_bounds.x0 - icon_bounds.x1 - 8.0).abs() < 0.5,
+        "图标与文本间距应为 8px：icon={icon_bounds:?} text={text_bounds:?}"
+    );
 }
 
 #[derive(Default)]

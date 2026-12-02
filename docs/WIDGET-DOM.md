@@ -913,3 +913,17 @@ DPI 变化：视口尺寸变 → 全量重排 + 整窗损伤。
   `cached_geometry_shares_one_path_per_icon`、
   `icon_node_shares_the_normalized_path_and_scales_via_transform`、
   `filled_icon_is_preclosed_so_the_backend_never_copies_it`。
+- 2026-12-02：**新增 `MessageHost` 统一管理多条消息**。`Message::show` 仍是单实例句柄；
+  需要同屏多条时用 `MessageHost::build(cx, parent)` 挂一次，之后 `show` 由宿主内部维护
+  `Vec<Message>`，并在 `MessageAction::Closed` 回来时按 `from` 精确回收。消息的逻辑父级
+  是宿主实例，业务组件不再需要自己保存句柄或转发关闭动作。配套新增
+  `Ctx::mount_hidden_under(parent, owner, widget)`：DOM 持有根挂在调用方子树里，
+  逻辑父级是 `owner`，随调用方一起删除。gallery 示例已改用 `MessageHost`。
+  回归：`message_host_stacks_and_reclaims_its_messages`。
+- 2026-12-02：**分页器支持箭头联动与大页数省略**。`Pagination::index_of` 现在也把
+  左右箭头映射成 `current ∓ 1`（边界返回 `None`，箭头显示禁用态），宿主 / markup
+  的 `PickPage` 因此可以直接联动翻页。总页数超过 7 时窗口改为「首尾固定 + 中间省略号」：
+  `1 2 3 4 5 … 100` / `1 … 49 50 51 … 100` / `1 … 96 97 98 99 100`；省略号不参与
+  命中。页码文字改为继承按钮颜色（当前页反色）。回归：
+  `pagination_slides_without_underflow`、`pagination_collapses_large_ranges_into_ellipsis`、
+  `pagination_click_maps_page_numbers`。

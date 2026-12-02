@@ -18,9 +18,8 @@ use weaveui::runtime::Runtime;
 use weaveui::widget::{
     Alert, AlertTheme, Avatar, Badge, Breadcrumb, Button, Card, Center, Checkbox, Collapse, Column, Component,
     ControlTone, Ctx, Dialog, Divider, Empty, Grid, Input, InputNumber, Link, List, Loading, MenuBar, MenuBarAction,
-    MenuItem, MenuItemAction, Message, MessageAction, Pagination, Progress, RadioGroup, Row, Scroll, Select, Slider,
-    Space, Statistic, Steps, Switch, Tabs, TabsTheme, Tag, Text, Tree, TreeAction, TreeNode, VirtualList,
-    VirtualListAction,
+    MenuItem, MenuItemAction, MessageHost, Pagination, Progress, RadioGroup, Row, Scroll, Select, Slider, Space,
+    Statistic, Steps, Switch, Tabs, TabsTheme, Tag, Text, Tree, TreeAction, TreeNode, VirtualList, VirtualListAction,
 };
 
 const ITEMS: [&str; 4] = ["甲", "乙", "丙", "丁"];
@@ -60,7 +59,8 @@ struct Gallery {
     pagination: Option<Pagination>,
     page: usize,
     toast_button: Option<Button>,
-    toast: Option<Message>,
+    /// 统一管理同屏多条消息（宿主内部负责堆叠与回收）。
+    messages: Option<MessageHost>,
     dialog_button: Option<Button>,
     dialog: Option<Dialog>,
     dialog_close: Option<Button>,
@@ -71,14 +71,13 @@ impl Gallery {
         cx.set_text(self.status, message.as_ref());
     }
 
-    /// 离散操作同时更新状态栏并弹一条 Message；同一时刻只留一条。
+    /// 离散操作同时更新状态栏并弹一条 Message；多条同时存在时纵向堆叠。
     fn notify(&mut self, cx: &mut Ctx<'_>, message: impl AsRef<str>) {
         let message = message.as_ref();
         self.report(cx, message);
-        if let Some(old) = self.toast.take() {
-            cx.unmount(old.handle(cx));
+        if let Some(messages) = &self.messages {
+            messages.show(cx, message, 2.0);
         }
-        self.toast = Some(Message::show(cx, message, 2.0));
     }
 }
 
@@ -89,6 +88,7 @@ impl Component for Gallery {
             layout.width = Length::px(940.0);
             layout.height = Length::px(880.0);
         });
+        self.messages = Some(MessageHost::build(cx, self.root));
 
         let scroll = Scroll::build(cx, self.root, 920.0, 860.0);
         let content = scroll.root;
@@ -355,12 +355,6 @@ impl Component for Gallery {
     }
 
     fn on_child_action(&mut self, _from: WidgetId, action: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
-        if action.downcast_ref::<MessageAction>().is_some() {
-            if let Some(toast) = self.toast.take() {
-                cx.unmount(toast.handle(cx));
-            }
-            return true;
-        }
         if let Some(MenuBarAction::Selected { menu, item }) = action.downcast_ref::<MenuBarAction>() {
             self.notify(cx, format!("MenuBar：菜单 {menu} / 项 {item}"));
             return true;
