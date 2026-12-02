@@ -182,7 +182,7 @@ fn apply_style(&self, cx: &mut Ctx<'_>) {
 |---|---|---|
 | D1 | 写入权白名单 | 直接复用 `subtree_ids`（自己 + 逻辑后代），不新增第二份白名单 |
 | D2 | 控件托管字段 | 每个控件在 `WIDGET-DOM.md` 列一张「`apply` 写的字段」表；宿主写这些字段会被覆盖，写其它字段安全 |
-| D3 | 结构 / 池类控件 | `VirtualList::select`、`Tree` 展开等需要实例重排的 API 不做直写，保留命令路径并在文档标注。已确认的具体例外：`Select` 的 `toggle` / `open` / `close` / `select` 仍走 `tell`——浮层句柄与选项行迁移必须在实例里，宿主代开会导致 `OverlayDismiss` 落到宿主；如需直写，得先引入 `Ctx::open_overlay_for(owner, spec)` |
+| D3 | 结构 / 池类控件 | `VirtualList::select`、`Tree` 展开等需要实例重排的 API 不做直写，保留命令路径并在文档标注。浮层类控件已解决：`Ctx::open_overlay_for(owner, spec)` 让句柄代实例开层，`OverlayDismiss` 与卸载级联仍归实例；`OverlayHandle` 带 `owner`，关闭时不会把 owner 误判成「随结构删除而消失」 |
 | D4 | `Ref` 绑定 | 不在本轮；单独立项，见 `docs/dom.md` §3.4 |
 
 ## 5. 风险与护栏

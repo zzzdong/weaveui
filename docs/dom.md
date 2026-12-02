@@ -271,6 +271,51 @@ setter 都要退化成消息。因此写入权分两档：
 实例只承担三件事：**收事件、算主题样式、被卸载时级联清理**。它不持有业务状态与持久配置，
 所以「读旧字段覆盖新值」这类问题不会发生。
 
+### 2.7 浮层：开层即声明归属
+
+浮层的归属（`root` 的 `owner`）决定三件事，缺一不可：
+
+1. **关闭命令的落点**：`OverlayDismiss { key }` 投给浮层根的归属实例；
+2. **卸载级联**：归属实例被卸载 / 删除时，它的浮层一并关闭；
+3. **内容写入权**：往浮层根里写节点，按「自己的逻辑子树」校验。
+
+因此浮层不是「谁调 API 就归谁」，而是**开层时显式指定归属**：
+
+```rust
+impl Ctx<'_> {
+    /// 归自己（宿主 / 组件自管浮层）。
+    pub fn open_overlay(&mut self, spec: OverlaySpec) -> OverlayHandle;
+
+    /// 代逻辑子树内的实例开层（控件句柄用）：dismiss 仍回投给该实例。
+    pub(crate) fn open_overlay_for(&mut self, owner: WidgetId, spec: OverlaySpec) -> OverlayHandle;
+}
+
+pub struct OverlayHandle { pub key: Element, pub root: Element, pub owner: WidgetId }
+```
+
+`open_overlay(spec)` 就是 `open_overlay_for(自己, spec)`。有了它，`Select` 的下拉、`MenuItem`
+的菜单可以由**句柄**直接开合，而 `OverlayDismiss` 仍然落在控件实例上——不需要把浮层句柄
+搬进实例，也不需要「代开」这种隐式规则。
+
+两条配套一致性：
+
+- **关层不等于删实例**：`close_overlay` 只清理浮层内容里挂载的子实例，浮层根自己的 owner
+  不算「随结构删除而消失」（否则代开后再关，会把控件实例一起判死）。
+- **浮层内容可以混挂**：控件把选项行移进浮层、宿主往浮层里放节点都走 `append`，父节点在
+  各自逻辑子树内即可。
+
+四类浮层的归属对照：
+
+| 场景 | 谁开 | `owner` | 关闭由谁处理 |
+|---|---|---|---|
+| 下拉（`Select`） | 控件句柄或实例 | 控件实例 | 实例 `on_command(OverlayDismiss)`；句柄也可直接 `close` |
+| 悬停气泡（tooltip） | `Runtime` | 无（不属于任何实例） | `Runtime` 自己；非交互，不产生 dismiss |
+| 右键菜单（控件自管，如 `List`） | 控件实例 | 控件实例 | 实例；宿主收到 `Click` 后调句柄 `close` |
+| 右键菜单（全局） | 宿主 | 宿主 | 宿主 `on_command`，`RawCommand::ContextClick` 自带坐标 |
+| 导航菜单（`MenuBar` / `MenuItem`） | 子项实例 | `MenuItem` 实例 | 子项自己；`MenuBar` 通过 `notify_parent` 做互斥 |
+
+一句话：**浮层是「有主的独立根」**，归属跟着实例走，句柄只是代它开合的手。
+
 ---
 
 ## 3. 用户面：XML + derive

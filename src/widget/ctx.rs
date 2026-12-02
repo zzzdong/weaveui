@@ -367,17 +367,39 @@ impl<'a> Ctx<'a> {
 
     /// 开一层浮层：独立根（已归属当前 Widget），内容由调用方往 root 里建。
     pub fn open_overlay(&mut self, spec: OverlaySpec) -> OverlayHandle {
-        let root = self.dom.create_detached(self.owner, NodeData::Div, Style::default());
+        self.open_overlay_for(self.owner, spec)
+    }
+
+    /// 代逻辑子树内的实例开一层浮层。
+    ///
+    /// 归属写进浮层根：`OverlayDismiss` 回投给该实例、实例卸载时浮层级联关闭、
+    /// 内容写入按「逻辑子树」校验。控件句柄用它在宿主上下文里替控件开下拉 / 菜单，
+    /// 而不需要把浮层句柄搬进控件实例。
+    pub(crate) fn open_overlay_for(&mut self, owner: WidgetId, spec: OverlaySpec) -> OverlayHandle {
+        debug_assert!(
+            owner == self.owner || self.structure_owners.contains(&owner),
+            "只能代自己逻辑子树内的实例开浮层"
+        );
+        let root = self.dom.create_detached(owner, NodeData::Div, Style::default());
         self.dom.push_overlay(OverlayEntry { spec, root });
 
-        OverlayHandle { key: root, root }
+        OverlayHandle { key: root, root, owner }
     }
 
     /// 关掉一层浮层（连内容子树一起删）。
+    ///
+    /// 浮层根自身的归属实例不在「随结构删除而消失」之列：关层删的是浮层内容，
+    /// 不是实例的根节点。挂在浮层内容里的子实例仍会被清理。
     pub fn close_overlay(&mut self, handle: OverlayHandle) {
         self.assert_write(handle.root);
+        let overlay_owner = self.dom.owner_of(handle.root);
         if let Some(removed) = self.dom.close_overlay(handle.root) {
-            self.take_owners(removed.owners);
+            let owners = removed
+                .owners
+                .into_iter()
+                .filter(|owner| Some(*owner) != overlay_owner)
+                .collect();
+            self.take_owners(owners);
         }
     }
 
@@ -454,4 +476,6 @@ pub struct OverlayHandle {
     pub key: Element,
     /// 内容根；往它里面建子树。
     pub root: Element,
+    /// 归属实例：`OverlayDismiss` 的落点，也是卸载级联的依据。
+    pub owner: WidgetId,
 }
