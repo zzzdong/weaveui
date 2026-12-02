@@ -1,0 +1,347 @@
+# DOM 原语层再出发：DOM 给节点，Widget 给语义
+
+> 状态：**设计草案**（2026-12-02）。本文回答「为什么这样分层、用户面长什么样」；
+> 实现契约见 `docs/WIDGET-DOM.md`（架构规格）、`docs/CONTROL-AS-WIDGET.md`（控件实例协议）、
+> `docs/XML-MVVM.md`（XML 与 ViewModel）。与实现冲突时以实现规格为准，本文负责把
+> 「控件为什么不是一个函数」讲清楚。
+
+## 0. 一句话
+
+界面只有两层：**DOM 提供节点与写入原语**（div / text / image / scroll …），
+**Widget 是节点的语义封装**（button / tabs / table …）。控件在运行时是实例，用户手里拿的是
+只缓存 id 的**值句柄**；事件沿视觉树按归属自动派发，命令沿逻辑树冒泡。
+
+---
+
+## 1. 第一层：DOM 树
+
+### 1.1 节点原语
+
+DOM 只有少数几种节点，其它一切都是组合出来的：
+
+| 原语 | 说明 |
+|---|---|
+| `Div` | 通用容器（对应 HTML 的 `div`），布局与绘制的基本盒子 |
+| `Text` | 静态文本，不参与命中（点击穿透到父节点） |
+| `TextInput` | 可编辑文本，自带光标 / 选区 / IME / 滚动 |
+| `Scroll` | 滚动容器，自带偏移、惯性、滚动条 |
+| `Slider` | 滑块，自带拖拽与值 |
+| `Image` / `Icon` | 位图与矢量图标 |
+
+节点结构：
+
+```rust
+pub struct Node {
+    data: NodeData,          // 原语载荷
+    layout_style: LayoutStyle,
+    visual: VisualStyle,
+    state: State,            // 原语状态：滚动偏移 / 输入文本 / 光标 / 滑块值
+    layout: Layout,          // 几何：只有布局引擎写
+    parent: Option<Element>,
+    children: Vec<Element>,  // 顺序即绘制序
+    owner: Option<WidgetId>, // 归属：谁创建、谁有权写
+    tooltip: Option<Arc<str>>,
+}
+```
+
+`Element` 是节点身份（不透明句柄，`Copy`），只能在 `Ctx` 里产生、原样传回。
+`Node` 字段不对外，拿不到 `&mut Node`，因此「改了但没上报失效」在语法上就不可能。
+
+### 1.2 写入原语
+
+```rust
+impl Ctx<'_> {
+    fn create(&mut self, data: NodeData) -> Element;                    // 未挂载
+    fn create_child(&mut self, parent: Element, data: NodeData) -> Element;
+    fn append(&mut self, parent: Element, child: Element);
+    fn insert_before(&mut self, parent: Element, child: Element, before: Option<Element>);
+    fn remove(&mut self, node: Element);
+
+    fn set_layout(&mut self, node: Element, layout: LayoutStyle);       // 只重排
+    fn set_visual(&mut self, node: Element, visual: VisualStyle);       // 只重绘
+    fn set_data(&mut self, node: Element, data: NodeData);              // 换载荷
+    fn set_text(&mut self, node: Element, text: impl Into<Arc<str>>);
+    fn set_value(&mut self, node: Element, value: &str);
+    fn set_slider(&mut self, node: Element, value: f64);
+    fn set_tooltip(&mut self, node: Element, text: Option<Arc<str>>);
+
+    fn edit_layout(&mut self, node: Element, edit: impl FnOnce(&mut LayoutStyle));
+    fn edit_visual(&mut self, node: Element, edit: impl FnOnce(&mut VisualStyle));
+}
+```
+
+四条硬规则：
+
+1. **DOM 是结构 / 样式 / 原语状态 / 几何的唯一真源**：没有声明树、没有每帧重建、没有
+   diff、没有 key 体系；
+2. **写入即上报失效**：`set_layout` 只产生重排、`set_visual` 只产生重绘，分类表只有
+   `dom::invalidate` 一处；
+3. **寻址用句柄**：点击、悬停、浮层、列表行，全部用 `Element` 比较；
+4. **改已有节点只有三条路**：`set_layout` / `set_visual` / `edit_*`（读-改-写），
+   整份 `Style` 只能用于新建节点。
+
+### 1.3 事件发命令，不调用函数
+
+```xml
+<div on-click="OnClick">
+  <text>click me</text>
+</div>
+```
+
+`on-click` 不是回调注册，而是一次命令投递：运行时确认指针抬起后产生
+
+```rust
+RawCommand::Click { target: WidgetId, key: Some(node) }
+```
+
+`target` 是命中节点的归属实例，`key` 是被点中的节点。业务侧按 `key` 认领，写完业务状态后
+由 `Ctx` 把结果写回 DOM —— 没有 `Rc<RefCell<dyn Fn>>` 这类节点级闭包（易重入、借用冲突）。
+
+---
+
+## 2. 第二层：Widget 是 DOM 的封装
+
+### 2.1 三个身份，不要混
+
+| 身份 | 类型 | 谁看得到 | 回答什么 |
+|---|---|---|---|
+| 节点 | `Element` | 用户面 | 这个盒子 / 这段文本在哪 |
+| 实例 | `WidgetId` | 框架内部 | 谁拥有这棵子树、谁收事件、谁做主题同步 |
+| 值句柄 | `Button { id, root }` | 用户面 | 我怎么改这个控件 |
+
+`Node.owner` 是节点到实例的绑定；`WidgetId` 由实例表发号，不出现在业务签名里。
+控件根节点就是它的视觉入口，因此不再引入第三个 id：`view()` 就是 `root: Element`。
+
+### 2.2 Widget 契约
+
+```rust
+pub trait Widget: Any + 'static {
+    /// 只调用一次：建自己的 DOM 子树，返回根节点。
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element;
+
+    /// 节点级输入事件：沿视觉祖先链自动投递，返回是否停止冒泡。
+    fn on_event(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow { EventFlow::Pass }
+
+    /// 幂等重写：换主题 / 改缩放时把当前值再写一遍。
+    fn sync(&mut self, cx: &mut Ctx<'_>) {}
+
+    /// 语义命令：返回是否消费（消费 = 停止冒泡）。
+    fn on_command(&mut self, cmd: &RawCommand, cx: &mut Ctx<'_>) -> bool { false }
+
+    fn tick(&mut self, dt: f64, cx: &mut Ctx<'_>) {}
+
+    /// 解释一条控件属性消息（宿主 setter 产生）。
+    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool { false }
+}
+```
+
+**Widget 不是视觉原语**：没有 `measure` / `arrange` / `paint` / `hit_test`。
+布局、绘制顺序、命中、裁剪仍归 DOM；Widget 只负责「身份 + 生命周期 + 行为 + 主题基线」。
+需要新的视觉能力时扩展 `NodeData` / 原语行为，不要往 Widget 上加绘制接口。
+
+### 2.3 Button：句柄 + 实例 + 消息
+
+```rust
+// 用户面：轻量、可 Copy，不含状态机
+pub struct Button { id: WidgetId, pub root: Element }
+
+// 实例表：状态机 + 内部零件
+pub(crate) struct ButtonWidget {
+    root: Element,
+    label: Element,
+    hovered: bool,
+    pressed: bool,
+    disabled: bool,
+    variant: ButtonVariant,
+}
+
+// 宿主 → 实例的属性消息（类型擦除后交给 apply_msg 解释）
+enum ButtonMsg {
+    Label(Arc<str>),
+    Variant(ButtonVariant),
+    Disabled(bool),
+}
+```
+
+```rust
+impl Button {
+    pub fn build(cx: &mut Ctx<'_>, parent: Element, text: &str) -> Self {
+        let handle = cx.mount_control(parent, ButtonWidget::new(text));
+        Self { id: handle.id, root: handle.root }
+    }
+
+    /// 改文案：内部发一条消息，批末应用到实例。
+    pub fn set_label(&self, cx: &mut Ctx<'_>, text: &str) {
+        cx.tell(self.id, ButtonMsg::Label(text.into()));
+    }
+}
+
+impl Widget for ButtonWidget {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        let label = cx.create_child(root, NodeData::Text { .. });
+        cx.set_layout(root, ..);
+        cx.set_visual(root, ..);
+        self.root = root;
+        self.label = label;
+        root
+    }
+
+    fn on_event(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow {
+        // 只改自己的视觉状态，然后重算样式
+        match event.kind { .. }
+        self.apply_style(cx);
+        EventFlow::Pass          // 视觉态不阻止宿主观察同一事件
+    }
+
+    fn sync(&mut self, cx: &mut Ctx<'_>) { self.apply_style(cx); }
+
+    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool { .. }
+}
+```
+
+宿主调用形状：
+
+```rust
+let btn = Button::build(cx, page, "提交");   // 建
+btn.set_label(cx, "已提交");                 // 改（消息）
+// 不写 btn.on_event(...)、不写 btn.sync(...)：框架自动派发
+```
+
+### 2.4 容器控件：不存 children，也不转发事件
+
+容器（`Column` / `Row` / `Grid` / `Scroll` / `Card`）只做两件事：建自己的布局盒子、
+提供插入点。**不保存子控件列表**——子控件的视觉位置在 DOM，逻辑父子在实例表：
+
+```rust
+// 视觉父：Column 的根节点；逻辑父：挂载它的实例
+let col = Column::build(cx, page, 8.0);
+let btn = Button::build(cx, col.root, "OK");   // 视觉上是 Column 的孩子
+```
+
+两条边各归各的：
+
+| 关系 | 真源 | 谁维护 |
+|---|---|---|
+| 视觉父子 / 顺序 | `Node.parent / children` | `Ctx::append / insert_before / remove` |
+| 逻辑父子 | 实例表的 `children` | `Ctx::mount` / `Ctx::unmount`，批末入表 |
+
+事件**不靠容器转发**：命中 `Button` 的节点后沿视觉祖先链自动到达 `ButtonWidget`，再继续到
+宿主。容器只在语义上拦截时才返回 `Handled`（`Scroll` 吃滚轮、模态吞点击）；只做视觉处理的
+一律 `Pass`，否则宿主失去观察机会。
+
+插入点（`Card::body`、`Collapse::content`）暴露成 `Element`，宿主往里建节点；控件卸载时
+按逻辑树递归，宿主注入的节点随视觉子树一起消失，但不会连带卸载宿主实例。
+
+### 2.5 为什么状态不能放宿主
+
+把 `hovered` / `pressed` / `variant` 放在业务组件的结构体里，就必然要求宿主手工转发：
+
+| 做法 | 结果 |
+|---|---|
+| 宿主 `on` 里逐项调 `btn.on_event(..)` | 漏一个就 hover 失效（lieterm 的真实故障） |
+| 宿主 `sync` 里逐项调 `btn.sync(..)` | 漏一个就换主题停在旧配色 |
+| `Element → 控件状态` 的槽位表 | 第二套控件身份，与实例表语义重叠，已回退 |
+| 控件自己占一个 owner | **采用**：事件 / 主题 / 定时器都按归属自动到达 |
+
+代价是「宿主不能直接改控件根的样式」（写入权仍是 `owner == me`），因此 setter 走
+`tell`（类型化消息，批末在目标入表后应用）。这条通道有两个硬护栏：目标必须是直接逻辑子、
+轮数有界；它不是通用消息总线，公开面只有强类型句柄方法。
+
+---
+
+## 3. 用户面：XML + derive
+
+### 3.1 XML 只在 build 期物化一次
+
+```xml
+<column padding="20" gap="12">
+  <text text="计数器"/>
+  <row gap="8" align="center">
+    <button id="btn" on-click="BtnClicked" text="点我"/>
+    <text id="count" text="{count}"/>
+  </row>
+</column>
+```
+
+XML 在 `build` 期被翻译成第 1、2 层的调用，之后**永不重解析**；字段变化由生成的 setter
+打脏位，`flush` 只写脏字段。没有每帧重建、没有全树 diff、没有依赖追踪图。
+
+标签词表与控件一一对应（当前实现用 TDesign 风格大写标签：`Column` / `Button` / `Text`；
+本文示例用 HTML 小写，只是书写风格差异，落地时以现有词表为准）。
+
+### 3.2 derive 生成 View 与命令 trait
+
+```rust
+// 宏按 XML 生成：每个 id 一个具名句柄
+struct IndexView {
+    btn: Button,      // <button id="btn">
+    count: Text,      // <text id="count">
+}
+
+// 业务状态 + 命令：宏读取 XML，生成 {Vm}Commands trait 与 {Vm}Ui 外壳
+#[view_model(file = "index.ui", ui)]
+struct MyVm {
+    count: i64,
+}
+
+impl MyVmCommands for MyVm {
+    fn btn_clicked(&mut self) {   // 由 on-click="BtnClicked" 生成
+        self.count += 1;          // 改业务状态（打脏位），flush 时写回节点
+    }
+}
+```
+
+- `id` → View 上的具名句柄（`Element` 或控件值句柄）；
+- `on-click` / `on-change` → 命令 trait 的一个方法，参数由控件决定（文本框给 `&str`、
+  滑块给 `f64`、列表行给下标）；
+- VM 字段 → setter（写值 + 记脏），`flush` 按脏位写回节点；
+- 逃生门：任何绑定节点都能拿到 `Element`，随时绕过绑定层直写 DOM。
+
+细节（标签词表、绑定语法、多窗口）见 `docs/XML-MVVM.md` §4。
+
+### 3.3 一次点击的完整链路
+
+```text
+PointerUp（命中 button 的根节点）
+  → 原语确认「同一节点按下 + 抬起」→ RawCommand::Click { target: ButtonWidget, key: root }
+  → ButtonWidget::on_command 不消费（按钮自己不处理点击语义）
+  → 命令沿逻辑树冒泡到宿主 / 生成的 View
+  → 命令 trait 的 btn_clicked_command 改 VM
+  → flush 写回 <text> 节点
+  → 布局（若尺寸变化）→ 绘制
+```
+
+控件自管语义时才消费命令：`Collapse` 吃标题点击、`Select` / `MenuItem` 吃触发器点击；
+`EventFlow::Handled` 与 `on_command -> true` 的统一含义都是「到此为止」。
+
+---
+
+## 4. 不变量速查
+
+| 编号 | 不变量 |
+|---|---|
+| I1 | 视觉结构（父子、顺序）唯一真源是 DOM；逻辑父子唯一真源是实例表，不另存 parent |
+| I2 | `Node.owner` 是节点到实例的绑定，不是第三棵树 |
+| I3 | 属性写入只允许 `owner == me`；跨实例写只走 `tell`（强类型、批末、目标为直接子） |
+| I4 | 结构写入的父节点必须在调用方逻辑子树内；删除控件根必须走 `unmount` |
+| I5 | 事件沿视觉 owner 链自动派发；`Pass` 继续，`Handled` 停止 |
+| I6 | 命令的 `target` 永远是 origin，接收者由路由游标表示；未消费沿逻辑树冒泡 |
+| I7 | 主题同步按逻辑先序两阶段：先 `sync` 收消息，批末应用，最后 XML 重放 |
+| I8 | Widget 不承担 measure / arrange / paint / hit；扩展视觉能力只加 `NodeData` |
+
+---
+
+## 5. 与当前实现的差异（待落地项）
+
+| 项 | 本文愿景 | 当前实现 | 处理 |
+|---|---|---|---|
+| 标签风格 | HTML 小写 `<button>` | TDesign 大写 `<Button>` | 保留现状，词表大小写只是写法 |
+| 事件订阅 | `cx.emit_event(root, Event::Hover)` 声明兴趣 | 运行时对 owner 派发全部节点事件 | 可作为性能优化后加，不是正确性前提 |
+| 控件身份 | `WidgetId` 内部 + `root: Element` | 同左 | 已一致 |
+| 属性写入 | `tell` 消息 | 同左 | 已一致 |
+| 容器 | 不存 children | 同左（行是节点、逻辑子归实例表） | 已一致 |
+
+结论：第 1、2 层的用户面形态已经落地；本文剩余价值是把「控件为什么必须有实例身份、
+容器为什么不转发事件、状态为什么不能放宿主」写成可引用的判据，避免后续再走回
+手动转发或槽位表。
