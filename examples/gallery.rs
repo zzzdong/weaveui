@@ -1,6 +1,7 @@
 //! 全控件画廊（纯代码版）：一个 `Component` 建出所有公开控件。
 //!
-//! 每个控件只演示构造 + 必要的交互；数据处理与 XML 版保持一致，方便对照
+//! 每个控件按分区摆在卡片里，离散操作同时更新状态栏并弹一条 Message；
+//! 数据处理与 XML 版保持一致，方便对照
 //! `xml_gallery.rs` / `xml_gallery.xml`。
 //!
 //! 运行：`cargo run --example gallery`（需要图形环境）。
@@ -27,23 +28,13 @@ const STEPS: [&str; 3] = ["开始", "进行", "完成"];
 const CRUMBS: [&str; 3] = ["首页", "列表", "详情"];
 
 fn section(cx: &mut Ctx<'_>, parent: Element, title: &str) -> Element {
-    let group = cx.div_in(parent);
-    cx.edit_layout(group, |layout| layout.gap = Size::new(8.0, 8.0));
-    Text::build(
-        cx,
-        group,
-        title,
-        FontSpec {
-            size: 14.0,
-            weight: 600,
-            ..FontSpec::default()
-        },
-    );
-    group
+    let card = Card::build(cx, parent, title);
+    cx.edit_layout(card.body, |layout| layout.gap = Size::new(12.0, 12.0));
+    card.body
 }
 
 fn row(cx: &mut Ctx<'_>, parent: Element) -> Element {
-    let line = Row::build(cx, parent, 12.0).root;
+    let line = Row::build(cx, parent, 0.0).with_gap(cx, 12.0).root;
     cx.edit_layout(line, |layout| layout.wrap = FlexWrap::Wrap);
     line
 }
@@ -52,6 +43,9 @@ fn row(cx: &mut Ctx<'_>, parent: Element) -> Element {
 struct Gallery {
     root: Element,
     status: Element,
+    button: Option<Button>,
+    outline_button: Option<Button>,
+    link: Option<Link>,
     progress: Option<Progress>,
     slider: Option<Slider>,
     check: Option<Checkbox>,
@@ -75,6 +69,16 @@ struct Gallery {
 impl Gallery {
     fn report(&self, cx: &mut Ctx<'_>, message: impl AsRef<str>) {
         cx.set_text(self.status, message.as_ref());
+    }
+
+    /// 离散操作同时更新状态栏并弹一条 Message；同一时刻只留一条。
+    fn notify(&mut self, cx: &mut Ctx<'_>, message: impl AsRef<str>) {
+        let message = message.as_ref();
+        self.report(cx, message);
+        if let Some(old) = self.toast.take() {
+            cx.unmount(old.handle(cx));
+        }
+        self.toast = Some(Message::show(cx, message, 2.0));
     }
 }
 
@@ -110,10 +114,14 @@ impl Component for Gallery {
         let group = section(cx, content, "文本与展示");
         let line = row(cx, group);
         Text::build(cx, line, "Text", FontSpec::default());
-        Button::build(cx, line, "Button");
-        cx.button(line, "次级按钮")
+        self.button = Some(Button::build(cx, line, "Button（点我）"));
+        self.outline_button = Some(cx.button(line, "次级按钮"));
+        self.outline_button
+            .as_ref()
+            .unwrap()
             .set_variant(cx, weaveui::widget::ButtonVariant::Outline);
-        Link::build(cx, line, "Link");
+        self.link = Some(Link::build(cx, line, "Link（点我）"));
+        let line = row(cx, group);
         Tag::build(cx, line, "Tag", ControlTone::Primary);
         Badge::build(cx, line, Some(12));
         Avatar::build(cx, line, "李", 36.0);
@@ -132,13 +140,13 @@ impl Component for Gallery {
         let line = row(cx, group);
         Alert::build(cx, line, AlertTheme::Info, "信息提示");
         Alert::build(cx, line, AlertTheme::Success, "成功提示");
+        let line = row(cx, group);
         Alert::build(cx, line, AlertTheme::Warning, "警告提示");
         Alert::build(cx, line, AlertTheme::Error, "错误提示");
         let line = row(cx, group);
         self.progress = Some(Progress::build(cx, line, 0.25));
         self.toast_button = Some(Button::build(cx, line, "弹一条 Message"));
         Empty::build(cx, line, "暂无数据");
-        Divider::build(cx, group);
 
         // 表单
         let group = section(cx, content, "表单");
@@ -183,6 +191,7 @@ impl Component for Gallery {
         let grid = Grid::build(cx, line, &[GridTrackSize::Px(80.0), GridTrackSize::Fr(1.0)]);
         Text::build(cx, grid.root, "Grid", FontSpec::default());
         Text::build(cx, grid.root, "两列", FontSpec::default());
+        let line = row(cx, group);
         let space = Space::build(cx, line, FlexDirection::Row, 8.0);
         Text::build(cx, space.root, "Space", FontSpec::default());
         Text::build(cx, space.root, "间隔", FontSpec::default());
@@ -223,10 +232,19 @@ impl Component for Gallery {
         match command {
             RawCommand::Click { key: Some(key), .. } => {
                 if self.toast_button.as_ref().is_some_and(|button| *key == button.root) {
-                    if let Some(old) = self.toast.take() {
-                        cx.unmount(old.handle(cx));
-                    }
-                    self.toast = Some(Message::show(cx, "操作已完成", 2.0));
+                    self.notify(cx, "Message：操作已完成");
+                    return true;
+                }
+                if self.button.as_ref().is_some_and(|button| *key == button.root) {
+                    self.notify(cx, "Button：已点击");
+                    return true;
+                }
+                if self.outline_button.as_ref().is_some_and(|button| *key == button.root) {
+                    self.notify(cx, "次级 Button：已点击");
+                    return true;
+                }
+                if self.link.as_ref().is_some_and(|link| *key == link.root) {
+                    self.notify(cx, "Link：已点击");
                     return true;
                 }
                 if self.dialog_button.as_ref().is_some_and(|button| *key == button.root) {
@@ -252,7 +270,7 @@ impl Component for Gallery {
                 {
                     self.checked = !self.checked;
                     check.set_checked(cx, self.checked);
-                    self.report(cx, format!("Checkbox：{}", self.checked));
+                    self.notify(cx, format!("Checkbox：{}", self.checked));
                     return true;
                 }
                 if let Some(switch) = &self.switch
@@ -260,16 +278,18 @@ impl Component for Gallery {
                 {
                     self.switched = !self.switched;
                     switch.set_on(cx, self.switched);
-                    self.report(cx, format!("Switch：{}", self.switched));
+                    self.notify(cx, format!("Switch：{}", self.switched));
                     return true;
                 }
                 if let Some(number) = &mut self.number {
                     if number.is_inc(*key) {
                         number.step(cx, 1.0);
+                        self.notify(cx, "InputNumber：+1");
                         return true;
                     }
                     if number.is_dec(*key) {
                         number.step(cx, -1.0);
+                        self.notify(cx, "InputNumber：−1");
                         return true;
                     }
                 }
@@ -277,28 +297,28 @@ impl Component for Gallery {
                     && let Some(index) = tabs.index_of(*key)
                 {
                     tabs.select(cx, index);
-                    self.report(cx, format!("Tabs：{}", STEPS[index]));
+                    self.notify(cx, format!("Tabs：{}", STEPS[index]));
                     return true;
                 }
                 if let Some(select) = &self.select
                     && let Some(index) = select.option_at(*key)
                 {
                     select.select(cx, index);
-                    self.report(cx, format!("Select：{}", ITEMS[index]));
+                    self.notify(cx, format!("Select：{}", ITEMS[index]));
                     return true;
                 }
                 if let Some(list) = &self.list
                     && let Some(index) = list.index_of(*key)
                 {
                     list.select(cx, Some(index));
-                    self.report(cx, format!("List：{}", ITEMS[index]));
+                    self.notify(cx, format!("List：{}", ITEMS[index]));
                     return true;
                 }
                 if let Some(radio) = &self.radio
                     && let Some(index) = radio.index_of(*key)
                 {
                     radio.select(cx, index);
-                    self.report(cx, format!("RadioGroup：{}", ITEMS[index]));
+                    self.notify(cx, format!("RadioGroup：{}", ITEMS[index]));
                     return true;
                 }
                 if let Some(pagination) = &self.pagination
@@ -306,7 +326,7 @@ impl Component for Gallery {
                 {
                     pagination.set_page(cx, index);
                     self.page = index;
-                    self.report(cx, format!("Pagination：第 {index} 页"));
+                    self.notify(cx, format!("Pagination：第 {index} 页"));
                     return true;
                 }
                 false
@@ -342,19 +362,19 @@ impl Component for Gallery {
             return true;
         }
         if let Some(MenuBarAction::Selected { menu, item }) = action.downcast_ref::<MenuBarAction>() {
-            self.report(cx, format!("MenuBar：菜单 {menu} / 项 {item}"));
+            self.notify(cx, format!("MenuBar：菜单 {menu} / 项 {item}"));
             return true;
         }
         if let Some(MenuItemAction::Selected(index)) = action.downcast_ref::<MenuItemAction>() {
-            self.report(cx, format!("MenuItem：第 {index} 项"));
+            self.notify(cx, format!("MenuItem：第 {index} 项"));
             return true;
         }
         if let Some(TreeAction::Selected(id)) | Some(TreeAction::Toggled(id)) = action.downcast_ref::<TreeAction>() {
-            self.report(cx, format!("Tree：节点 {id}"));
+            self.notify(cx, format!("Tree：节点 {id}"));
             return true;
         }
         if let Some(VirtualListAction::Selected(index)) = action.downcast_ref::<VirtualListAction>() {
-            self.report(cx, format!("VirtualList：第 {index} 行"));
+            self.notify(cx, format!("VirtualList：第 {index} 行"));
             return true;
         }
         false
@@ -366,7 +386,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         |runtime: &mut Runtime| {
             runtime.mount(Gallery::default());
         },
-        WindowOptions::new("weaveui · Gallery（纯代码）").size(960, 900),
+        WindowOptions::new("weaveui · Gallery(纯代码)").size(960, 900),
     )?;
     Ok(())
 }
