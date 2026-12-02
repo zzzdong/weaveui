@@ -1,15 +1,16 @@
 //! `message` 控件。
 
-use std::any::Any;
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use super::util::font_spec;
 use crate::dom::{
     AlignItems, DismissPolicy, Display, Element, FlexDirection, Icon, LayoutStyle, NodeData, OverlaySpec,
-    PointerEvents, RawCommand, Style, TextVerticalAnchor, VisualStyle,
+    PointerEvents, RawCommand, TextVerticalAnchor,
 };
 use crate::geom::{Corners, Edges};
-use crate::widget::ctx::{Ctx, OverlayHandle, StyleMsg, Widget};
+use crate::widget::ctx::{Ctx, OverlayHandle, Widget, WidgetHandle};
 use crate::widget::theme::{BgToken, BorderToken, FontToken, RadiusToken, Shade, TextToken};
 
 /// 消息语义。
@@ -33,28 +34,30 @@ pub enum MessageAction {
     Closed,
 }
 
-/// 消息条值句柄。
-#[derive(Debug, Clone, Copy)]
-pub struct Message {
-    handle: crate::widget::ctx::WidgetHandle,
-    /// 隐藏持有节点（关闭后可 `Ctx::unmount` 回收实例）。
-    pub root: Element,
+/// 消息的跨帧零件：浮层句柄与两个内容节点，句柄与实例共用。
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct MessageState {
+    overlay: Option<OverlayHandle>,
+    icon: Element,
+    label: Element,
 }
 
-enum MessageMsg {
-    Text(Arc<str>),
-    Close,
+/// 消息条值句柄。
+#[derive(Debug, Clone)]
+pub struct Message {
+    handle: WidgetHandle,
+    /// 隐藏持有节点（关闭后可 `Ctx::unmount` 回收实例）。
+    pub root: Element,
+    state: Rc<Cell<MessageState>>,
 }
 
 pub(crate) struct MessageWidget {
     root: Element,
-    overlay: Option<OverlayHandle>,
-    icon: Element,
-    label: Element,
     theme: MessageTheme,
     text: Arc<str>,
     seconds: f64,
     tag: u64,
+    state: Rc<Cell<MessageState>>,
 }
 
 impl Message {
@@ -65,59 +68,67 @@ impl Message {
 
     /// 弹一条带语义图标的消息。
     pub fn show_with_theme(cx: &mut Ctx<'_>, kind: MessageTheme, text: impl Into<Arc<str>>, seconds: f64) -> Self {
-        let handle = cx.mount_hidden(MessageWidget::new(kind, text.into(), seconds));
+        let state = Rc::new(Cell::new(MessageState::default()));
+        let handle = cx.mount_hidden(MessageWidget::new(kind, text.into(), seconds, Rc::clone(&state)));
         Self {
             handle,
             root: handle.root,
+            state,
         }
     }
 
     /// 卸载用句柄。
     #[must_use]
-    pub const fn handle(&self) -> crate::widget::ctx::WidgetHandle {
+    pub const fn handle(&self) -> WidgetHandle {
         self.handle
     }
 
-    /// 手动关闭（幂等）。
+    /// 手动关闭（幂等）：直接卸载实例，浮层随归属级联关闭。
     pub fn close(&self, cx: &mut Ctx<'_>) {
-        cx.tell(self.handle.id, MessageMsg::Close);
+        cx.unmount(self.handle);
     }
 
-    /// 换文案。
+    /// 换文案：直接写内容节点。
     pub fn set_text(&self, cx: &mut Ctx<'_>, text: impl Into<Arc<str>>) {
-        cx.tell(self.handle.id, MessageMsg::Text(text.into()));
+        let label = self.state.get().label;
+        if label != Element::default() {
+            cx.set_text(label, text);
+        }
     }
 }
 
 impl MessageWidget {
-    fn new(theme: MessageTheme, text: Arc<str>, seconds: f64) -> Self {
+    fn new(theme: MessageTheme, text: Arc<str>, seconds: f64, state: Rc<Cell<MessageState>>) -> Self {
         Self {
             root: Element::default(),
-            overlay: None,
-            icon: Element::default(),
-            label: Element::default(),
             theme,
             text,
             seconds: seconds.max(0.0),
             tag: 0,
+            state,
         }
     }
 
     fn apply(&self, cx: &mut Ctx<'_>) {
-        let Some(overlay) = self.overlay else {
+        let state = self.state.get();
+        let Some(overlay) = state.overlay else {
             return;
         };
         let theme = cx.theme_shared();
-        let mut panel = Style::default();
-        panel.layout.direction = FlexDirection::Row;
-        panel.layout.align_items = AlignItems::Center;
-        panel.layout.padding = Edges::new(10.0, 16.0, 10.0, 16.0);
-        panel.layout.border = Edges::all(1.0);
-        panel.visual.background = theme.bg(BgToken::Container);
-        panel.visual.border_color = theme.border(BorderToken::Level2);
-        panel.visual.corner_radius = Corners::all(theme.radius(RadiusToken::Medium));
-        cx.set_layout(overlay.root, panel.layout);
-        cx.set_visual(overlay.root, panel.visual);
+        let background = theme.bg(BgToken::Container);
+        let border = theme.border(BorderToken::Level2);
+        let radius = theme.radius(RadiusToken::Medium);
+        cx.edit_layout(overlay.root, |layout| {
+            layout.direction = FlexDirection::Row;
+            layout.align_items = AlignItems::Center;
+            layout.padding = Edges::new(10.0, 16.0, 10.0, 16.0);
+            layout.border = Edges::all(1.0);
+        });
+        cx.edit_visual(overlay.root, |visual| {
+            visual.background = background;
+            visual.border_color = border;
+            visual.corner_radius = Corners::all(radius);
+        });
 
         let color = match self.theme {
             MessageTheme::Info => theme.brand(Shade::Base),
@@ -125,21 +136,21 @@ impl MessageWidget {
             MessageTheme::Warning => theme.warning(Shade::Base),
             MessageTheme::Error => theme.error(Shade::Base),
         };
-        let mut icon_visual = VisualStyle::default();
-        icon_visual.color = color;
-        icon_visual.pointer_events = PointerEvents::None;
-        cx.set_layout(self.icon, LayoutStyle::default());
-        cx.set_visual(self.icon, icon_visual);
-
-        let mut label_visual = VisualStyle::default();
-        label_visual.color = theme.text(TextToken::Primary);
-        label_visual.text_vertical_anchor = TextVerticalAnchor::Cap;
-        cx.set_layout(self.label, LayoutStyle::default());
-        cx.set_visual(self.label, label_visual);
+        cx.edit_visual(state.icon, |visual| {
+            visual.color = color;
+            visual.pointer_events = PointerEvents::None;
+        });
+        let text_color = theme.text(TextToken::Primary);
+        cx.edit_visual(state.label, |visual| {
+            visual.color = text_color;
+            visual.text_vertical_anchor = TextVerticalAnchor::Cap;
+        });
     }
 
     fn close(&mut self, cx: &mut Ctx<'_>) {
-        if let Some(overlay) = self.overlay.take() {
+        let mut state = self.state.get();
+        if let Some(overlay) = state.overlay.take() {
+            self.state.set(state);
             cx.close_overlay(overlay);
             cx.notify_parent(MessageAction::Closed);
         }
@@ -149,10 +160,7 @@ impl MessageWidget {
 impl Widget for MessageWidget {
     fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
         let hidden = cx.create(NodeData::Div);
-        let mut layout = LayoutStyle::default();
-        layout.display = Display::None;
-        cx.set_layout(hidden, layout);
-        cx.set_visual(hidden, VisualStyle::default());
+        cx.edit_layout(hidden, |layout| layout.display = Display::None);
         self.root = hidden;
 
         let overlay = cx.open_overlay(
@@ -182,9 +190,13 @@ impl Widget for MessageWidget {
                 font: font_spec(theme.font(FontToken::BodyMedium)),
             },
         );
-        self.icon = icon;
-        self.label = label;
-        self.overlay = Some(overlay);
+        cx.set_layout(icon, LayoutStyle::default());
+        cx.set_layout(label, LayoutStyle::default());
+        let mut state = self.state.get();
+        state.overlay = Some(overlay);
+        state.icon = icon;
+        state.label = label;
+        self.state.set(state);
         self.tag = overlay.key.node().to_bits();
         self.apply(cx);
         cx.wake_in(self.seconds, self.tag);
@@ -203,24 +215,5 @@ impl Widget for MessageWidget {
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
         self.apply(cx);
-    }
-
-    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
-        if let Some(style) = msg.downcast_ref::<StyleMsg>() {
-            cx.set_layout(self.root, style.layout);
-            cx.set_visual(self.root, style.visual.clone());
-            return true;
-        }
-        let Some(msg) = msg.downcast_ref::<MessageMsg>() else {
-            return false;
-        };
-        match msg {
-            MessageMsg::Text(text) => {
-                self.text = Arc::clone(text);
-                cx.set_text(self.label, Arc::clone(text));
-            }
-            MessageMsg::Close => self.close(cx),
-        }
-        true
     }
 }

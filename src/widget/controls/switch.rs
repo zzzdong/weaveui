@@ -1,104 +1,108 @@
 //! `switch` 控件。
+//!
+//! 打开状态住在 DOM：拇指的 `left` 是唯一真源。实例只保留 hover。
 
-use crate::dom::{Cursor, Element, EventFlow, Length, NodeData, PointerEvents, Style, UiEvent, UiEventKind, WidgetId};
+use crate::dom::{Cursor, Element, EventFlow, Length, NodeData, PointerEvents, UiEvent, UiEventKind};
 use crate::geom::Corners;
-use crate::widget::ctx::{Ctx, StyleMsg, Widget};
+use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, ControlHeight, Shade, SizeToken, TextToken};
-use std::any::Any;
 
-/// 开关值句柄：打开状态由宿主持有。
+/// 开关值句柄：打开状态直接写在节点上。
 #[derive(Debug, Clone, Copy)]
 pub struct Switch {
-    id: WidgetId,
     /// 根节点（点击目标）。
     pub root: Element,
-}
-
-enum SwitchMsg {
-    On(bool),
+    thumb: Element,
 }
 
 pub(crate) struct SwitchWidget {
     root: Element,
     thumb: Element,
-    on: bool,
-    width: f64,
-    handle: f64,
     hovered: bool,
 }
 
 impl Switch {
     /// 在父节点下建一个开关。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, on: bool) -> Self {
-        let handle = cx.mount_control(parent, SwitchWidget::new(on));
+        let handle = cx.mount_control(parent, SwitchWidget::new());
+        let thumb = {
+            let children = cx.node(handle.root).expect("开关根节点存在").child_nodes();
+            children[0]
+        };
+        SwitchWidget::write_on(cx, handle.root, thumb, on, false);
         Self {
-            id: handle.id,
             root: handle.root,
+            thumb,
         }
     }
 
-    /// 写入打开态。
+    /// 写入打开态：挪拇指 + 换轨道色。
     pub fn set_on(&self, cx: &mut Ctx<'_>, on: bool) {
-        cx.tell(self.id, SwitchMsg::On(on));
+        SwitchWidget::write_on(cx, self.root, self.thumb, on, false);
     }
 }
 
 impl SwitchWidget {
-    fn new(on: bool) -> Self {
+    fn new() -> Self {
         Self {
             root: Element::default(),
             thumb: Element::default(),
-            on,
-            width: 0.0,
-            handle: 0.0,
             hovered: false,
         }
     }
 
-    fn apply(&self, cx: &mut Ctx<'_>) {
-        let theme = cx.theme_shared();
-        let height = self.handle + 4.0;
+    /// 尺寸由主题推出：高度是 Xxs 控件高，宽度按黄金比，拇指 = 高 − 4。
+    fn metrics(cx: &Ctx<'_>) -> (f64, f64) {
+        let height = cx.theme().px(SizeToken::Comp(ControlHeight::Xxs));
+        ((height / 0.618).round(), height - 4.0)
+    }
 
-        let mut track = Style::default();
-        track.layout.width = Length::px(self.width);
-        track.layout.height = Length::px(height);
-        track.visual.corner_radius = Corners::all(height / 2.0);
-        track.visual.cursor = Cursor::Pointer;
-        track.visual.background = match (self.on, self.hovered) {
+    fn is_on(cx: &Ctx<'_>, thumb: Element) -> bool {
+        cx.node(thumb).is_some_and(|node| node.layout_style().inset.left > 2.0)
+    }
+
+    fn write_on(cx: &mut Ctx<'_>, root: Element, thumb: Element, on: bool, hovered: bool) {
+        let theme = cx.theme_shared();
+        let (width, handle) = Self::metrics(cx);
+        let height = handle + 4.0;
+        let track = match (on, hovered) {
             (true, true) => theme.brand(Shade::Hover),
             (true, false) => theme.brand(Shade::Base),
             (false, true) => theme.gray(5),
             (false, false) => theme.bg(BgToken::SecondaryComponent),
         };
-        cx.set_layout(self.root, track.layout);
-        cx.set_visual(self.root, track.visual);
-
-        let mut thumb = Style::default();
-        thumb.layout.position = crate::dom::PositionType::Absolute;
-        thumb.layout.inset.top = 2.0;
-        thumb.layout.inset.left = if self.on { self.width - self.handle - 2.0 } else { 2.0 };
-        thumb.layout.width = Length::px(self.handle);
-        thumb.layout.height = Length::px(self.handle);
-        thumb.visual.corner_radius = Corners::all(self.handle / 2.0);
-        thumb.visual.background = theme.text(TextToken::Anti);
-        thumb.visual.pointer_events = PointerEvents::None;
-        cx.set_layout(self.thumb, thumb.layout);
-        cx.set_visual(self.thumb, thumb.visual);
+        let knob = theme.text(TextToken::Anti);
+        cx.edit_layout(root, |layout| {
+            layout.width = Length::px(width);
+            layout.height = Length::px(height);
+        });
+        cx.edit_visual(root, |visual| {
+            visual.corner_radius = Corners::all(height / 2.0);
+            visual.cursor = Cursor::Pointer;
+            visual.background = track;
+        });
+        cx.edit_layout(thumb, |layout| {
+            layout.position = crate::dom::PositionType::Absolute;
+            layout.inset.top = 2.0;
+            layout.inset.left = if on { width - handle - 2.0 } else { 2.0 };
+            layout.width = Length::px(handle);
+            layout.height = Length::px(handle);
+        });
+        cx.edit_visual(thumb, |visual| {
+            visual.corner_radius = Corners::all(handle / 2.0);
+            visual.background = knob;
+            visual.pointer_events = PointerEvents::None;
+        });
     }
 }
 
 impl Widget for SwitchWidget {
     fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
-        let theme = cx.theme_shared();
-        let height = theme.px(SizeToken::Comp(ControlHeight::Xxs));
-        self.width = (height / 0.618).round();
-        self.handle = height - 4.0;
-
         let root = cx.create(NodeData::Div);
         let thumb = cx.create_child(root, NodeData::Div);
         self.root = root;
         self.thumb = thumb;
-        self.apply(cx);
+        Self::write_on(cx, root, thumb, false, false);
         root
     }
 
@@ -111,27 +115,13 @@ impl Widget for SwitchWidget {
             UiEventKind::PointerLeave { .. } => self.hovered = false,
             _ => return EventFlow::Pass,
         }
-        self.apply(cx);
+        let on = Self::is_on(cx, self.thumb);
+        Self::write_on(cx, self.root, self.thumb, on, self.hovered);
         EventFlow::Pass
     }
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
-        self.apply(cx);
-    }
-
-    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
-        if let Some(style) = msg.downcast_ref::<StyleMsg>() {
-            cx.set_layout(self.root, style.layout);
-            cx.set_visual(self.root, style.visual.clone());
-            return true;
-        }
-        let Some(SwitchMsg::On(on)) = msg.downcast_ref::<SwitchMsg>() else {
-            return false;
-        };
-        if self.on != *on {
-            self.on = *on;
-            self.apply(cx);
-        }
-        true
+        let on = Self::is_on(cx, self.thumb);
+        Self::write_on(cx, self.root, self.thumb, on, self.hovered);
     }
 }

@@ -1,37 +1,31 @@
 //! `checkbox` 控件。
+//!
+//! 勾选态住在 DOM：方框里有没有对勾标记就是唯一真源。实例只保留 hover。
+
+use std::sync::Arc;
 
 use super::util::font_spec;
 use crate::dom::{
-    AlignItems, Cursor, Element, EventFlow, FlexDirection, Icon, JustifyContent, LayoutStyle, Length, NodeData, Style,
-    TextVerticalAnchor, UiEvent, UiEventKind, VisualStyle, WidgetId,
+    AlignItems, Cursor, Element, EventFlow, FlexDirection, Icon, JustifyContent, Length, NodeData, TextVerticalAnchor,
+    UiEvent, UiEventKind, VisualStyle,
 };
 use crate::geom::{Corners, Edges, Size};
-use crate::widget::ctx::{Ctx, StyleMsg, Widget};
+use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, BorderToken, FontToken, PaddingLr, RadiusToken, Shade, SizeToken, TextToken};
-use std::any::Any;
-use std::sync::Arc;
 
-/// 复选框值句柄：勾选状态由宿主持有，控件只负责表现。
+/// 复选框值句柄：勾选状态直接写在方框节点上。
 #[derive(Debug, Clone, Copy)]
 pub struct Checkbox {
-    id: WidgetId,
     /// 根节点（点击目标）。
     pub root: Element,
     boxed: Element,
-}
-
-enum CheckboxMsg {
-    Checked(bool),
-    Label(Arc<str>),
+    label: Element,
 }
 
 pub(crate) struct CheckboxWidget {
     root: Element,
     boxed: Element,
     label: Element,
-    text: Arc<str>,
-    marker: Option<Element>,
-    checked: bool,
     hovered: bool,
 }
 
@@ -44,100 +38,95 @@ impl Checkbox {
 
     /// 在父节点下建一个复选框。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, label: impl Into<Arc<str>>, checked: bool) -> Self {
-        let handle = cx.mount_control(parent, CheckboxWidget::new(label.into(), checked));
+        let handle = cx.mount_control(parent, CheckboxWidget::new());
+        let (boxed, label_node) = {
+            let children = cx.node(handle.root).expect("复选框根节点存在").child_nodes();
+            (children[0], children[1])
+        };
+        cx.set_text(label_node, label);
+        CheckboxWidget::write_checked(cx, boxed, checked);
         Self {
-            id: handle.id,
             root: handle.root,
-            boxed: self_boxed(cx, handle.root),
+            boxed,
+            label: label_node,
         }
     }
 
-    /// 写入勾选态。
+    /// 写入勾选态：挂 / 摘对勾标记，并刷新方框配色。
     pub fn set_checked(&self, cx: &mut Ctx<'_>, checked: bool) {
-        cx.tell(self.id, CheckboxMsg::Checked(checked));
+        CheckboxWidget::write_checked(cx, self.boxed, checked);
     }
 
     /// 换标签文案。
     pub fn set_label(&self, cx: &mut Ctx<'_>, text: impl Into<Arc<str>>) {
-        cx.tell(self.id, CheckboxMsg::Label(text.into()));
+        cx.set_text(self.label, text);
     }
 }
 
-/// 方框是根节点的第一个子节点：控件自己创建，顺序固定。
-fn self_boxed(cx: &Ctx<'_>, root: Element) -> Element {
-    cx.node(root)
-        .and_then(|node| node.child_nodes().first().copied())
-        .expect("复选框必须有方框节点")
-}
-
 impl CheckboxWidget {
-    fn new(label: Arc<str>, checked: bool) -> Self {
+    fn new() -> Self {
         Self {
             root: Element::default(),
             boxed: Element::default(),
             label: Element::default(),
-            text: label,
-            marker: None,
-            checked,
             hovered: false,
         }
     }
 
-    fn box_style(&self, cx: &Ctx<'_>) -> Style {
-        let theme = cx.theme();
+    /// 勾选态 = 方框里有没有标记节点。
+    fn is_checked(cx: &Ctx<'_>, boxed: Element) -> bool {
+        cx.node(boxed).is_some_and(|node| !node.child_nodes().is_empty())
+    }
+
+    fn apply_box(cx: &mut Ctx<'_>, boxed: Element, checked: bool, hovered: bool) {
+        let theme = cx.theme_shared();
         let icon = theme.px(SizeToken::Icon);
-        let mut layout = LayoutStyle::default();
-        let mut visual = VisualStyle::default();
-        layout.width = Length::px(icon);
-        layout.height = Length::px(icon);
-        layout.justify_content = JustifyContent::Center;
-        layout.align_items = AlignItems::Center;
-        layout.border = Edges::all(1.0);
-        visual.corner_radius = Corners::all(theme.radius(RadiusToken::Default));
-        visual.background = if self.checked {
+        let radius = theme.radius(RadiusToken::Default);
+        let background = if checked {
             theme.brand(Shade::Base)
         } else {
             theme.bg(BgToken::Container)
         };
-        visual.border_color = if self.checked || self.hovered {
+        let border = if checked || hovered {
             theme.brand(Shade::Base)
         } else {
             theme.border(BorderToken::Level2)
         };
-        Style { layout, visual }
+        cx.edit_layout(boxed, |layout| {
+            layout.width = Length::px(icon);
+            layout.height = Length::px(icon);
+            layout.justify_content = JustifyContent::Center;
+            layout.align_items = AlignItems::Center;
+            layout.border = Edges::all(1.0);
+        });
+        cx.edit_visual(boxed, |visual| {
+            visual.corner_radius = Corners::all(radius);
+            visual.background = background;
+            visual.border_color = border;
+        });
     }
 
-    fn apply_box(&self, cx: &mut Ctx<'_>) {
-        let parts = self.box_style(cx);
-        cx.set_layout(self.boxed, parts.layout);
-        cx.set_visual(self.boxed, parts.visual);
-    }
-
-    fn write_checked(&mut self, cx: &mut Ctx<'_>, checked: bool) {
-        self.checked = checked;
-        self.apply_box(cx);
-        let icon = cx.theme().px(SizeToken::Icon);
-        match (checked, self.marker) {
+    fn write_checked(cx: &mut Ctx<'_>, boxed: Element, checked: bool) {
+        let existing = cx.node(boxed).and_then(|node| node.child_nodes().first().copied());
+        match (checked, existing) {
             (true, None) => {
+                let icon = cx.theme().px(SizeToken::Icon);
                 let marker = cx.create_child(
-                    self.boxed,
+                    boxed,
                     NodeData::Icon {
                         icon: Icon::Check,
                         size: icon,
                     },
                 );
-                let mut mark_visual = VisualStyle::default();
-                mark_visual.color = cx.theme().text(TextToken::Anti);
-                cx.set_layout(marker, LayoutStyle::default());
-                cx.set_visual(marker, mark_visual);
-                self.marker = Some(marker);
+                let color = cx.theme().text(TextToken::Anti);
+                cx.edit_layout(marker, |layout| *layout = crate::dom::LayoutStyle::default());
+                cx.edit_visual(marker, |visual| visual.color = color);
             }
-            (false, Some(marker)) => {
-                cx.remove(marker);
-                self.marker = None;
-            }
+            (false, Some(marker)) => cx.remove(marker),
             _ => {}
         }
+        let hovered = false;
+        Self::apply_box(cx, boxed, checked, hovered);
     }
 }
 
@@ -147,15 +136,16 @@ impl Widget for CheckboxWidget {
         let gap = theme.px(SizeToken::PaddingLr(PaddingLr::S));
 
         let root = cx.create(NodeData::Div);
-        let mut layout = LayoutStyle::default();
-        let mut visual = VisualStyle::default();
-        layout.direction = FlexDirection::Row;
-        layout.align_items = AlignItems::Center;
-        layout.gap = Size::new(gap, gap);
-        visual.cursor = Cursor::Pointer;
-        visual.color = theme.text(TextToken::Primary);
-        cx.set_layout(root, layout);
-        cx.set_visual(root, visual);
+        let color = theme.text(TextToken::Primary);
+        cx.edit_layout(root, |layout| {
+            layout.direction = FlexDirection::Row;
+            layout.align_items = AlignItems::Center;
+            layout.gap = Size::new(gap, gap);
+        });
+        cx.edit_visual(root, |visual| {
+            visual.cursor = Cursor::Pointer;
+            visual.color = color;
+        });
 
         let boxed = cx.create_child(root, NodeData::Div);
         let mut text_visual = VisualStyle::default();
@@ -164,18 +154,17 @@ impl Widget for CheckboxWidget {
         let label = cx.create_child(
             root,
             NodeData::Text {
-                content: Arc::clone(&self.text),
+                content: Arc::from(""),
                 font: font_spec(theme.font(FontToken::BodyMedium)),
             },
         );
-        cx.set_layout(label, LayoutStyle::default());
+        cx.set_layout(label, crate::dom::LayoutStyle::default());
         cx.set_visual(label, text_visual);
 
         self.root = root;
         self.boxed = boxed;
         self.label = label;
-        self.apply_box(cx);
-        self.write_checked(cx, self.checked);
+        Self::apply_box(cx, boxed, false, false);
         root
     }
 
@@ -188,30 +177,13 @@ impl Widget for CheckboxWidget {
             UiEventKind::PointerLeave { .. } => self.hovered = false,
             _ => return EventFlow::Pass,
         }
-        self.apply_box(cx);
+        let checked = Self::is_checked(cx, self.boxed);
+        Self::apply_box(cx, self.boxed, checked, self.hovered);
         EventFlow::Pass
     }
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
-        self.apply_box(cx);
-    }
-
-    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
-        if let Some(style) = msg.downcast_ref::<StyleMsg>() {
-            cx.set_layout(self.root, style.layout);
-            cx.set_visual(self.root, style.visual.clone());
-            return true;
-        }
-        let Some(msg) = msg.downcast_ref::<CheckboxMsg>() else {
-            return false;
-        };
-        match msg {
-            CheckboxMsg::Checked(checked) => self.write_checked(cx, *checked),
-            CheckboxMsg::Label(text) => {
-                self.text = Arc::clone(text);
-                cx.set_text(self.label, Arc::clone(text));
-            }
-        }
-        true
+        let checked = Self::is_checked(cx, self.boxed);
+        Self::apply_box(cx, self.boxed, checked, self.hovered);
     }
 }

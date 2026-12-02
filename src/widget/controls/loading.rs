@@ -1,34 +1,24 @@
 //! `loading` 控件。
+//!
+//! 文案是可选节点（`root` 的第二个子节点）；句柄直接增删 / 改写它，实例只负责自转。
 
 use super::util::font_spec;
-use crate::dom::{
-    AlignItems, Element, FlexDirection, Icon, LayoutStyle, NodeData, RawCommand, TextVerticalAnchor, VisualStyle,
-    WidgetId,
-};
+use crate::dom::{AlignItems, Element, FlexDirection, Icon, NodeData, RawCommand, TextVerticalAnchor};
 use crate::geom::Size;
-use crate::widget::ctx::{Ctx, StyleMsg, Widget};
+use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{FontToken, PaddingLr, Shade, SizeToken, TextToken};
-use std::any::Any;
-use std::sync::Arc;
 
 /// 加载指示值句柄。
 #[derive(Debug, Clone, Copy)]
 pub struct Loading {
-    id: WidgetId,
     /// 根节点。
     pub root: Element,
     icon: Element,
 }
 
-enum LoadingMsg {
-    Message(Option<Arc<str>>),
-}
-
 pub(crate) struct LoadingWidget {
     root: Element,
     icon: Element,
-    label: Option<Element>,
-    message: Option<Arc<str>>,
     phase: f64,
     side: f64,
 }
@@ -36,18 +26,30 @@ pub(crate) struct LoadingWidget {
 impl Loading {
     /// 在父节点下建一个加载指示（`message` 为空时只有图标）。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, message: &str) -> Self {
-        let message = (!message.is_empty()).then(|| Arc::from(message));
-        let handle = cx.mount_control(parent, LoadingWidget::new(message));
-        Self {
-            id: handle.id,
+        let handle = cx.mount_control(parent, LoadingWidget::new());
+        let icon = cx
+            .node(handle.root)
+            .and_then(|node| node.child_nodes().first().copied())
+            .expect("加载指示必须有图标节点");
+        let loading = Self {
             root: handle.root,
-            icon: first_icon(cx, handle.root),
+            icon,
+        };
+        if !message.is_empty() {
+            loading.set_message(cx, Some(message));
         }
+        loading
     }
 
-    /// 换文案（`None` 移除标签）。
+    /// 换文案（`None` 移除标签节点）。
     pub fn set_message(&self, cx: &mut Ctx<'_>, message: Option<&str>) {
-        cx.tell(self.id, LoadingMsg::Message(message.map(Arc::from)));
+        let existing = cx.node(self.root).and_then(|node| node.child_nodes().get(1).copied());
+        match (message, existing) {
+            (Some(text), Some(label)) => cx.set_text(label, text),
+            (Some(text), None) => self.add_label(cx, text),
+            (None, Some(label)) => cx.remove(label),
+            (None, None) => {}
+        }
     }
 
     /// 图标节点（测试 / 锚定用）。
@@ -55,63 +57,48 @@ impl Loading {
     pub fn icon_root(&self) -> Element {
         self.icon
     }
-}
 
-fn first_icon(cx: &Ctx<'_>, root: Element) -> Element {
-    cx.node(root)
-        .and_then(|node| node.child_nodes().first().copied())
-        .expect("加载指示必须有图标节点")
+    fn add_label(&self, cx: &mut Ctx<'_>, text: &str) {
+        let theme = cx.theme_shared();
+        let label = cx.create_child(
+            self.root,
+            NodeData::Text {
+                content: text.into(),
+                font: font_spec(theme.font(FontToken::BodyMedium)),
+            },
+        );
+        let color = theme.text(TextToken::Secondary);
+        cx.edit_visual(label, |visual| {
+            visual.color = color;
+            visual.text_vertical_anchor = TextVerticalAnchor::Cap;
+        });
+    }
 }
 
 impl LoadingWidget {
-    fn new(message: Option<Arc<str>>) -> Self {
+    fn new() -> Self {
         Self {
             root: Element::default(),
             icon: Element::default(),
-            label: None,
-            message,
             phase: 0.0,
             side: 20.0,
         }
     }
 
-    fn write_message(&mut self, cx: &mut Ctx<'_>, message: Option<Arc<str>>) {
-        self.message = message;
-        match (self.message.clone(), self.label) {
-            (Some(text), Some(label)) => cx.set_text(label, text),
-            (None, Some(label)) => {
-                cx.remove(label);
-                self.label = None;
-            }
-            (Some(text), None) => {
-                let theme = cx.theme_shared();
-                let label = cx.create_child(
-                    self.root,
-                    NodeData::Text {
-                        content: text,
-                        font: font_spec(theme.font(FontToken::BodyMedium)),
-                    },
-                );
-                let mut visual = VisualStyle::default();
-                visual.color = theme.text(TextToken::Secondary);
-                visual.text_vertical_anchor = TextVerticalAnchor::Cap;
-                cx.set_layout(label, LayoutStyle::default());
-                cx.set_visual(label, visual);
-                self.label = Some(label);
-            }
-            (None, None) => {}
-        }
-    }
-
     fn apply_icon(&self, cx: &mut Ctx<'_>) {
         let center = self.side / 2.0;
-        let mut visual = VisualStyle::default();
-        visual.color = cx.theme().brand(Shade::Base);
-        visual.transform = crate::geom::Affine::translate((center, center))
+        let color = cx.theme().brand(Shade::Base);
+        let transform = crate::geom::Affine::translate((center, center))
             * crate::geom::Affine::rotate(self.phase)
             * crate::geom::Affine::translate((-center, -center));
-        cx.set_layout(self.icon, LayoutStyle::default());
-        cx.set_visual(self.icon, visual);
+        cx.edit_visual(self.icon, |visual| {
+            visual.color = color;
+            visual.transform = transform;
+        });
+    }
+
+    fn tag(&self) -> u64 {
+        self.icon.node().to_bits()
     }
 }
 
@@ -121,13 +108,11 @@ impl Widget for LoadingWidget {
         let gap = theme.px(SizeToken::PaddingLr(PaddingLr::Xs));
 
         let root = cx.create(NodeData::Div);
-        let mut layout = LayoutStyle::default();
-        layout.direction = FlexDirection::Row;
-        layout.align_items = AlignItems::Center;
-        layout.gap = Size::new(gap, gap);
-        cx.set_layout(root, layout);
-        cx.set_visual(root, VisualStyle::default());
-
+        cx.edit_layout(root, |layout| {
+            layout.direction = FlexDirection::Row;
+            layout.align_items = AlignItems::Center;
+            layout.gap = Size::new(gap, gap);
+        });
         let icon = cx.create_child(
             root,
             NodeData::Icon {
@@ -138,19 +123,18 @@ impl Widget for LoadingWidget {
         self.root = root;
         self.icon = icon;
         self.apply_icon(cx);
-        self.write_message(cx, self.message.clone());
         root
     }
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
         self.apply_icon(cx);
-        if let Some(label) = self.label {
-            let theme = cx.theme_shared();
-            let mut visual = VisualStyle::default();
-            visual.color = theme.text(TextToken::Secondary);
-            visual.text_vertical_anchor = TextVerticalAnchor::Cap;
-            cx.set_layout(label, LayoutStyle::default());
-            cx.set_visual(label, visual);
+        let label = cx.node(self.root).and_then(|node| node.child_nodes().get(1).copied());
+        if let Some(label) = label {
+            let color = cx.theme().text(TextToken::Secondary);
+            cx.edit_visual(label, |visual| {
+                visual.color = color;
+                visual.text_vertical_anchor = TextVerticalAnchor::Cap;
+            });
         }
     }
 
@@ -165,24 +149,5 @@ impl Widget for LoadingWidget {
 
     fn on_command(&mut self, command: &RawCommand, _cx: &mut Ctx<'_>) -> bool {
         matches!(command, RawCommand::Timer { tag, .. } if *tag == self.tag())
-    }
-
-    fn apply_msg(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
-        if let Some(style) = msg.downcast_ref::<StyleMsg>() {
-            cx.set_layout(self.root, style.layout);
-            cx.set_visual(self.root, style.visual.clone());
-            return true;
-        }
-        let Some(LoadingMsg::Message(message)) = msg.downcast_ref::<LoadingMsg>() else {
-            return false;
-        };
-        self.write_message(cx, message.clone());
-        true
-    }
-}
-
-impl LoadingWidget {
-    fn tag(&self) -> u64 {
-        self.icon.node().to_bits()
     }
 }
