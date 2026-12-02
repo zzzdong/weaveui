@@ -80,25 +80,28 @@ fn apply_style(&self, cx: &mut Ctx<'_>) {
 
 ## 3. 改造阶段
 
-### S1 协议与写入权（先拆通道，让编译器逼出所有调用点）· 1 人日
+**执行顺序**：先放宽写入权（可编译、可测），再逐控件迁移（每个控件一次性删掉自己的消息），
+最后删掉通道本身。这样排序不是留兼容层——每个控件迁移后它的 `*Msg` 立即删除，不存在双路径；
+只是让每一步都能被现有测试验证，避免整棵分支长期处于不可验证的红状态。最终状态与
+「一次性重构」完全相同。
+
+### S1 写入权放宽（不改任何调用点）· 1 人日
 
 范围：
 
-- `widget/ctx.rs`：删 `tell` 与 `EffectSink.tells`；`assert_owned` / `assert_visual_write` /
-  `assert_structure_parent` 合为 `assert_write`（逻辑子树白名单），删 Text 特例；
+- `widget/ctx.rs`：`assert_owned` / `assert_visual_write` / `assert_structure_parent` 合为
+  `assert_write`（逻辑子树白名单，复用 `structure_owners`），删 Text 特例；
 - `set_layout_external` / `set_visual_external` 合并进 `set_layout` / `set_visual`
   （调用点只有 `container.rs:177-178`、`grid.rs:170`）；
-- `widget/tree.rs`：删 `PendingTell`、`apply_tells`、各处 `tells` 向量与 flush 参数；
-- `widget/component.rs`：删 `apply_msg` 转发；
-- `widget/mod.rs`：删 `StyleMsg` 导出。
+- 保留 `tell` / `apply_msg` / `StyleMsg`，此时所有 setter 仍走消息，行为零变化。
 
-本阶段结束时全仓必然编译不过（30 个控件的 `apply_msg` / `*Msg` 失去宿主），这是预期结果：
-编译器会给出完整的迁移清单，S2 逐文件修完。
+验收：`cargo test --all-features` 全绿；新增三条 debug 断言测试（父写子合法、兄弟 panic、
+祖先 panic）。
 
 ### S2 控件直写迁移 · 5 人日
 
 32 个控件全部改成「句柄持有要写的节点 + setter 直写 + 实例只留瞬时态」。
-波次只是工作顺序，**不要求每波结束时可编译**。
+波次只是工作顺序；每个控件切换完整（删自己的 `*Msg` + 改 `apply_msg`），提交时保持可编译。
 
 **波次 1 纯数据（13）**：`Text`、`Link`、`Tag`、`Badge`、`Avatar`、`Statistic`、`Divider`、
 `Progress`、`Empty`、`Alert`、`Card`、`Button`、`Container`（`Column` / `Row` / `Grid` /
@@ -143,7 +146,18 @@ fn apply_style(&self, cx: &mut Ctx<'_>) {
 
 例外项只允许保留控件**内部**的私有方法，不恢复 `tell` 通道、不恢复类型擦除消息。
 
-### S5 门禁、测试与文档 · 1.5 人日
+### S5 删除消息通道 · 0.5 人日
+
+所有控件迁完后，通道本身没有用户了：
+
+- `widget/ctx.rs`：删 `tell`、`EffectSink.tells`；
+- `widget/tree.rs`：删 `PendingTell`、`apply_tells`、各处 `tells` 向量与 flush 参数；
+- `widget/component.rs`：删 `apply_msg` 转发；
+- `widget/mod.rs`：删 `StyleMsg` 导出与相关 import。
+
+验收：§0 的 `grep` 归零。
+
+### S6 门禁、测试与文档 · 1 人日
 
 新增断言（钉住不变量）：
 
@@ -175,7 +189,7 @@ fn apply_style(&self, cx: &mut Ctx<'_>) {
 
 | 风险 | 护栏 |
 |---|---|
-| R1 主题 `sync` 覆盖宿主写入 | D2 托管字段表 + S5 回归测试 |
+| R1 主题 `sync` 覆盖宿主写入 | D2 托管字段表 + S6 回归测试 |
 | R2 写入权放宽后跨实例误写 | debug 断言 + 兄弟 / 祖先 panic 测试 |
 | R3 控件状态拆分遗漏（勾选、选中、展开） | S4 对照表逐控件核对 |
 | R4 中间态不可编译 / 不可运行 | 以分支为单位开发，中间不发布、不合入；合入前一次性过 §0 门禁 |
@@ -185,19 +199,21 @@ fn apply_style(&self, cx: &mut Ctx<'_>) {
 
 | 阶段 | 内容 | 人日 |
 |---|---|---|
-| S1 | 协议删除与写入权 | 1 |
+| S1 | 写入权放宽 | 1 |
 | S2 | 控件直写迁移 32 个 | 5 |
 | S3 | markup 与宏收口 | 1 |
 | S4 | 状态语义落点 | 1.5 |
-| S5 | 门禁、测试与文档 | 1.5 |
+| S5 | 删除消息通道 | 0.5 |
+| S6 | 门禁、测试与文档 | 1 |
 | | **合计（含缓冲 11–12）** | **10** |
 
 不含：`Ref` 响应式绑定（D4，另行评估）。
 
 ## 7. 提交规范
 
-- 提交只用于留痕，允许中间态编译不过（WIP）；不要求每个提交可运行。
+- 每个提交保持可编译：先放宽写入权，再逐个控件切换（一个控件一次性删干净自己的消息），
+  最后删通道本身；允许 WIP，但优先让 `cargo test` 能跑。
 - 一个控件或一组相关文件一个提交，标题用中文 conventional commit：
-  `refactor(widget): 删除控件属性消息通道`、`refactor(widget): Button 改直写 DOM`。
+  `refactor(widget): 放宽节点写入到逻辑子树`、`refactor(widget): Button 改直写 DOM`。
 - 只 `git add -u`（避免把构建产物带进提交）；只提交不推送。
 - 合入前可整体 squash，或按用户要求保留阶段提交。
