@@ -2,7 +2,7 @@
 //!
 //! 放在 `dom` 而不是 `scene`：场景要用它绘制，Runtime 要用它做命中优先级，
 //! 原语要用它把拖动换算成偏移。三处各写一遍公式必然会错位（改一处忘两处），
-//! 所以收敛成一个纯函数；它只依赖 `geom`，符合 `docs/WIDGET-DOM.md` 的依赖纪律。
+//! 所以收敛成一个纯函数；它只依赖 `geom`，符合 `docs/DESIGN.md` 的依赖纪律。
 
 use crate::geom::{Point, Rect, Size, rect};
 

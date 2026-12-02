@@ -15,10 +15,9 @@ WeaveUI 从 zzzui 的 XML-MVVM 与 retained widget 分支孵化而来，提供�
 
 | 文档 | 内容 |
 |---|---|
-| [`docs/WIDGET-DOM.md`](docs/WIDGET-DOM.md) | 架构规格：分层、`Component` / `Ctx` / `Element` 契约、关键机制、决策与偏差记录 |
-| [`docs/XML-MVVM.md`](docs/XML-MVVM.md) | XML 视图、ViewModel 绑定、`#[view_model]` 生成物 |
+| [`docs/DESIGN.md`](docs/DESIGN.md) | 唯一设计文档：分层、`Component` / `Ctx` / `Element` 契约、事件与命令、失效与损伤、布局 / 文本 / 渲染、XML + ViewModel |
 | [`RELEASE.md`](RELEASE.md) | 发布门禁与能力边界 |
-| [`AGENTS.md`](AGENTS.md) | 仓库开发约定（分层约束、不变量、避坑清单） |
+| [`AGENTS.md`](AGENTS.md) | 仓库开发约定（工作原则、依赖约束、避坑清单） |
 
 ## 分层
 
@@ -125,7 +124,7 @@ markup 尚未接入 `Space` / `VirtualList` / `Tree` / `MenuBar` / `MenuItem` / 
 结构可以用 XML 描述（标签 = 现有控件），**XML 里的每个动作生成命令接口的一个方法**，
 业务只写实现；VM 字段变更由生成的 setter 记脏位，`flush` 只写脏字段——仍是"直写 DOM"，
 没有每帧重建。重复区（`<for>`）按 `key` 复用行，`<Dialog>` 按 `open` 开合浮层。
-规格见 [`docs/XML-MVVM.md`](docs/XML-MVVM.md)。
+规格见 [`docs/DESIGN.md` §9](docs/DESIGN.md#9-xml-视图与-viewmodel)。
 
 ```xml
 <Column id="root" fill="viewport" padding="16" gap="8">
@@ -160,7 +159,7 @@ XML 里 `<Window id="settings" open="{show}" vm="SettingsVm" title="设置" widt
 字段也可以声明成 `weaveui::markup::Ref<T>`，绑定就改用帧末版本扫描：命令里
 `self.count.set(self.count.get() + 1)`，不需要 `cx`，也不需要生成的 setter；同一个
 `Ref` 克隆给多个 VM 即可跨组件共享。两种值源按字段类型自动选择，详见
-[`docs/XML-MVVM.md` §4.3.1](docs/XML-MVVM.md)。
+[`docs/DESIGN.md` §9.4](docs/DESIGN.md#94-reft-值源)。
 
 去掉 `ui` 则只生成 `View`：自己实现 `Component`，`command` 里
 `view.dispatch(cmd, cx, &mut vm)` 之后跟一次 `view.apply_all(cx, &vm)`。

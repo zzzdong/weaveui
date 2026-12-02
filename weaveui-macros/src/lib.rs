@@ -1,7 +1,7 @@
 //! `#[view_model]`：在编译期读 XML，生成 View 结构体、字段 setter（写值 + 记脏）、
 //! `flush`、动作枚举、重复区行视图与事件转发。
 //!
-//! 规格见 `docs/XML-MVVM.md`。生成物全部引用 `::weaveui::...` 全路径，本 crate 不依赖
+//! 规格见 `docs/DESIGN.md` §9。生成物全部引用 `::weaveui::...` 全路径，本 crate 不依赖
 //! `weaveui` 本身。结构体本身会被**重写**——注入一个 `u32` 脏位字段，所以属性必须写在
 //! `#[derive(...)]` 之前。
 

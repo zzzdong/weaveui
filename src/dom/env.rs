@@ -2,7 +2,7 @@
 //!
 //! 原语行为需要字形命中、剪贴板与滚动范围；能力经本模块倒置注入，
 //! `dom` 不得依赖 `scene` / `platform` / `runtime` / `widget`（编辑器底座
-//! `editor` 复用 parley 是明确豁免，见 `docs/WIDGET-DOM.md`）。
+//! `editor` 复用 parley 是明确豁免，见 `docs/DESIGN.md`）。
 
 use std::sync::Arc;
 

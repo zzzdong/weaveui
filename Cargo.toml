@@ -28,7 +28,7 @@ default = ["winit", "clipboard"]
 winit = ["dep:winit", "dep:softbuffer"]
 # 系统剪贴板后端；关掉后剪贴板方法退化为空实现。
 clipboard = ["dep:arboard"]
-# XML 描述 UI + ViewModel 绑定（docs/XML-MVVM.md）；关闭时核心库零宏、零 XML 依赖。
+# XML 描述 UI + ViewModel 绑定（docs/DESIGN.md §9）；关闭时核心库零宏、零 XML 依赖。
 markup = ["dep:roxmltree", "dep:weaveui-macros"]
 
 [dependencies]

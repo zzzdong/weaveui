@@ -497,7 +497,7 @@ fn element(
         other => match custom::build(cx, parent, other, &attrs) {
             Some(widget) => Control::custom(widget, attrs.clone()),
             None => {
-                panic!("未知标签 <{other}>（v1 支持的标签见 docs/XML-MVVM.md §4.1；自定义标签需先 register_custom）")
+                panic!("未知标签 <{other}>（v1 支持的标签见 docs/DESIGN.md §9.2；自定义标签需先 register_custom）")
             }
         },
     };

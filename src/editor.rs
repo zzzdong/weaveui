@@ -1,6 +1,6 @@
 //! 文本编辑底座：包装 parley 的 `PlainEditor<Color>`，对外只暴露纯值 API。
 //!
-//! 这一层是「单一 parley 底座」的编辑侧（见 `docs/WIDGET-DOM.md`）：
+//! 这一层是「单一 parley 底座」的编辑侧（见 `docs/DESIGN.md`）：
 //! - 只依赖 `text`（排版 IR / 共享上下文 / `FontSpec`）与 `geom`，不依赖 `dom`，无依赖环；
 //! - 编辑器状态随实体跨帧保留（`dom::state::InputState` 直接持有 [`TextEditor`]），不回到 Runtime 集中式状态机；
 //! - 所有 parley 操作走 `text::with_parley_context`，与静态 `TextEngine` 共用同一份字体/排版上下文；

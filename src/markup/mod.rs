@@ -1,4 +1,4 @@
-//! XML 描述 UI + ViewModel 绑定底座（规格见 `docs/XML-MVVM.md`）。
+//! XML 描述 UI + ViewModel 绑定底座（规格见 `docs/DESIGN.md` §9）。
 //!
 //! 本模块只做两件事：
 //!

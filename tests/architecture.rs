@@ -1,4 +1,4 @@
-//! 分层依赖守卫（`docs/WIDGET-DOM.md` §7）。
+//! 分层依赖守卫（`docs/DESIGN.md` §2）。
 //!
 //! 规格里的依赖方向此前只有文字约束，没有自动化保护。这里扫描源码模块之间的
 //! `crate::<module>` 引用，任何越界依赖都让测试失败。
@@ -272,7 +272,7 @@ fn modules_only_depend_on_their_allowed_layers() {
 
     assert!(
         violations.is_empty(),
-        "分层依赖越界（见 docs/WIDGET-DOM.md §7）:\n{}",
+        "分层依赖越界（见 docs/DESIGN.md §2）:\n{}",
         violations.join("\n")
     );
 }
