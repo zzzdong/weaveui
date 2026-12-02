@@ -725,9 +725,40 @@ impl<H: AppHandler> ApplicationHandler<UserEvent> for WinitApp<H> {
     }
 }
 
+/// 强制走 X11；只在 Linux 且有 `DISPLAY` 时调用。
+#[cfg(target_os = "linux")]
+fn build_x11_event_loop() -> Result<EventLoop<UserEvent>, ::winit::error::EventLoopError> {
+    use ::winit::platform::x11::EventLoopBuilderExtX11;
+    let mut builder = EventLoop::<UserEvent>::with_user_event();
+    builder.with_x11();
+    builder.build()
+}
+
+/// 建事件循环。
+///
+/// winit 0.30 只看环境变量选一次后端：只要 `WAYLAND_DISPLAY` 非空就走 Wayland，
+/// 即使 socket 是坏的也不回退。WSLg 正是这种环境（与 Chromium 一样走 X11 才稳），
+/// 所以在 WSL 下显式强制 X11；其它 Linux 保留 winit 的后端优先级，建失败再回退 X11。
+fn build_event_loop() -> Result<EventLoop<UserEvent>, ::winit::error::EventLoopError> {
+    #[cfg(target_os = "linux")]
+    {
+        let wsl = ::std::fs::read_to_string("/proc/version")
+            .is_ok_and(|version| version.contains("Microsoft") || version.contains("WSL"));
+        if wsl && ::std::env::var_os("DISPLAY").is_some() {
+            return build_x11_event_loop();
+        }
+    }
+    let event_loop = EventLoop::<UserEvent>::with_user_event().build();
+    #[cfg(target_os = "linux")]
+    if event_loop.is_err() && ::std::env::var_os("DISPLAY").is_some() {
+        return build_x11_event_loop();
+    }
+    event_loop
+}
+
 /// 启动事件循环并打开主窗口；业务可通过 [`WindowContext::opener`] 打开更多窗口。
 pub fn run<H: AppHandler>(handler: H, options: WindowOptions) -> Result<(), ::winit::error::EventLoopError> {
-    let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
+    let event_loop = build_event_loop()?;
     let opener = WindowOpener {
         proxy: event_loop.create_proxy(),
     };

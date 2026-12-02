@@ -235,6 +235,9 @@ markup 未支持 `Menu` / `Tree` / `Message` / `Image` 标签。
 - XML 视图做窗口自适应：根节点写 `fill="viewport"`（根的父容器是视口，主轴默认按内容尺寸，
   不声明就永远撑不满），内容区用 `<Scroll grow="1">` 吃掉剩余高度。容器默认
   `align-items: stretch`（CSS `normal` 语义），要内容宽度写 `align="start"`。
+- WSLg 会同时给 `WAYLAND_DISPLAY` 与 `DISPLAY`，但 wayland socket 常连不上
+  （`Connection reset by peer`）；`platform::winit::build_event_loop` 在 WSL 下检测到
+  `DISPLAY` 时直接强制 X11（其它 Linux 仅在建循环失败时回退），示例不要自己清环境变量。
 - 多窗口：平台层一窗口一份 `Runtime`/`Host`；XML 子窗口用
   `<Window id open="{bool}" vm="VmType" title width height>`，子窗口类型必须也是
   `#[view_model(..., ui)]`。关窗按 `WindowTicket`（opener 投递时即返回），不要等 `WindowId`；
