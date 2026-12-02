@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Column id="root" padding="12" gap="8">
+  <Text id="title" text="{title}"/>
+  <Button id="retitle" label="改标题" on-click="Retitle"/>
+  <Text id="count" text="{count}"/>
+  <Text id="name" text="{name}"/>
+  <TextField id="name_field" placeholder="名字" value="{name}" on-change="Rename"/>
+  <Slider id="level" min="0" max="10" value="{level}" on-change="SetLevel"/>
+  <Button id="inc" label="+1" on-click="Increment"/>
+
+  <if id="detail" test="{show}">
+    <Text text="详情可见"/>
+  </if>
+  <Button id="toggle" label="切换" on-click="Toggle"/>
+
+  <for id="rows" each="{rows}" key="id">
+    <Row id="row" on-click="Remove">
+      <Text id="row_name" text="{name}"/>
+    </Row>
+  </for>
+  <Button id="add" label="添加" on-click="Add"/>
+
+  <Button id="ask" label="打开对话框" on-click="Ask"/>
+  <Dialog id="confirm" open="{open}" on-dismiss="Close">
+    <Text id="dialog_text" text="{name}"/>
+    <Button id="close" label="关闭" on-click="Close"/>
+  </Dialog>
+</Column>

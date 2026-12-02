@@ -225,8 +225,9 @@ markup 未支持 `Menu` / `Tree` / `Message` / `Image` 标签。
 - Tooltip 是节点属性（`Dom::set_tooltip`），Runtime 统一做 0.5 s 延时与锚定气泡浮层；
   不要自己监听 Enter 排定时器。气泡内容不参与命中，不会抢走 hover。
 - XML 视图（feature `markup`）只物化一次，之后仍由 `Ctx` 直写：`flush` 只写脏位对应的
-  字段；样式属性是"读-改-写"合并，写回走 `set_layout` / `set_visual`（`markup` 内部的
-  `Style` 只做构造值，不要用 `Style::default()` 覆盖已有节点）。
+  字段；`Ref<T>` 字段不生成 setter、不占脏位，改由 `flush` 末尾的版本扫描按字段重放
+  （`tests/markup_ref.rs`）。样式属性是"读-改-写"合并，写回走 `set_layout` / `set_visual`
+  （`markup` 内部的 `Style` 只做构造值，不要用 `Style::default()` 覆盖已有节点）。
   主题切换顺序固定为「结构节点 `Baseline` → 控件 `sync` → 重放 XML 样式 → 显隐」，
   否则覆盖值会粘住旧主题，或把 `<Div display="none">` 改成可见。
 - XML 事件属性用连字符（`on-click`）而不是 `on:click`：`on:` 是命名空间前缀，未声明

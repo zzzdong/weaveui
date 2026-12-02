@@ -31,7 +31,8 @@ DOM 是结构、样式、原语状态与几何的唯一真源；没有声明树�
 ### 1.2 非目标
 
 - 不做每帧重建的声明树与全树 Reconciler；XML 只在 `build` 期物化一次。
-- 不做响应式属性图（Slint 式依赖追踪）：VM 字段变更由生成的 setter 显式记脏位。
+- 不做响应式属性图（Slint 式依赖追踪）：普通 VM 字段由生成的 setter 显式记脏位；
+  `markup::Ref<T>` 字段改用版本号 + 帧末扫描（无节点级闭包，见 `docs/XML-MVVM.md §4.3.1`）。
 - 不做节点级闭包回调（`Rc<RefCell>` 再入）；业务事件走命令。
 - 不保留旧 `Decl` / `ViewTree` / `Reconciler` / key API 的任何兼容层。
 

@@ -185,6 +185,42 @@ XML 版覆盖上表全部标签，未接入的六个控件只在纯代码版里�
 自己响应用户点击的状态，写 `expanded="true"` 只决定初始态。要读当前态用
 `Control::is_expanded()`。
 
+### 4.3.1 `Ref<T>` 值源：帧末按版本扫描
+
+VM 字段声明为 `weaveui::markup::Ref<T>` 时，绑定从「setter + 脏位」切换为
+「版本号 + 帧末扫描」（设计动机见 `docs/dom.md §3.4`）：
+
+```rust
+use weaveui::markup::Ref;
+use weaveui::view_model;
+
+#[view_model(file = "counter.xml", ui)]
+#[derive(Default)]
+struct CounterVm {
+    count: Ref<i64>,
+}
+
+impl CounterVmCommands for CounterVm {
+    fn increment(&mut self) {
+        self.count.set(self.count.get() + 1); // 不需要 cx，也没有生成的 setter
+    }
+}
+```
+
+- XML 写法不变（`{count}`），**字段类型决定值源**：普通字段走 setter + 脏位，
+  `Ref<T>` 走版本扫描；同一 VM 可以混用。
+- `text` / `value` / `on` / `checked` / `disabled` / `test`、`<for each>`、
+  `<Dialog open>` / `<Window open>` 以及弹层面板绑定都支持 `Ref`。
+- `Ref` 字段**不生成 setter、不占 `u32` 脏位**；`set(&self, ...)` 与
+  `update(&self, |value| ...)` 只递增版本号。
+- 扫描在 `flush` 末尾（命令与 tick 之后、布局之前）执行：版本变了才写 DOM。
+  外部持有同一份 `Ref` 克隆改值，下一帧自动生效；手动模式也可以直接调
+  `view.scan(cx, &vm)`。
+- 同一个 `Ref` 克隆给多个 VM / View 即可跨组件共享，没有状态复制
+  （`tests/markup_ref.rs` 有双组件用例）。
+- `<if>` 仍只切 `display`，`<for>` 仍由 `ListBinder` 按 key 复用行；结构绑定不重建整棵树。
+- 纯代码模式不使用 `Ref`：控件句柄本来就是 `set_xxx(cx, ...)` 直写。
+
 ### 4.4 `<if>` 语义：显隐，不增删
 
 `<if id="adv" test="{flag}">…</if>` 编译成：一个包装 `Div`（必须有 `id`），子树**始终存在**，
@@ -667,6 +703,7 @@ cx.set_text(self.view.count.node(), "3"); // 逃生门
 | W1 | 生成的 `{Vm}App`（`WindowApp`）+ `with_launcher` + `run_app`；宏参数 `title/width/height` | 完成（`tests/window_app.rs`） |
 | W2 | XML `<Window>` 实体：`open` / `vm` / 尺寸，按票据开合 | 完成（`tests/markup_windows.rs`） |
 | W3 | 主窗口打开/关闭独立设置窗口 | 完成（`tests/markup_windows.rs`；示例已精简，不再单独演示子窗口） |
+| R1 | `Ref<T>` 值源 + 帧末版本扫描（§4.3.1） | 完成（`tests/markup_ref.rs`：全部绑定种类、跨组件共享、弹层面板） |
 
 ## 11. 验证
 

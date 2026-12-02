@@ -157,6 +157,11 @@ XML 里 `<Window id="settings" open="{show}" vm="SettingsVm" title="设置" widt
 会打开一个**独立窗口**（自己的 `Runtime` 与 VM），父窗口改回 `open=false` 即按票据关闭。
 平台层本来就支持多窗口；宏把 `WindowOpener` 注入到视图里，不需要自己写窗口分派。
 
+字段也可以声明成 `weaveui::markup::Ref<T>`，绑定就改用帧末版本扫描：命令里
+`self.count.set(self.count.get() + 1)`，不需要 `cx`，也不需要生成的 setter；同一个
+`Ref` 克隆给多个 VM 即可跨组件共享。两种值源按字段类型自动选择，详见
+[`docs/XML-MVVM.md` §4.3.1](docs/XML-MVVM.md)。
+
 去掉 `ui` 则只生成 `View`：自己实现 `Component`，`command` 里
 `view.dispatch(cmd, cx, &mut vm)` 之后跟一次 `view.apply_all(cx, &vm)`。
 

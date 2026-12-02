@@ -462,9 +462,10 @@ PointerUp（命中 button 的根节点）
 控件自管语义时才消费命令：`Collapse` 吃标题点击、`Select` / `MenuItem` 吃触发器点击；
 `EventFlow::Handled` 与 `on_command -> true` 的统一含义都是「到此为止」。
 
-### 3.4 响应式绑定：`Ref` + 帧末扫描
+### 3.4 响应式绑定：`Ref` + 帧末扫描（已落地）
 
-`{count}` 可以不是「字段 + 生成 setter」，而是展开成一条绑定，值源是单线程内的可观察值：
+`{count}` 可以不是「字段 + 生成 setter」，而是展开成一条绑定：只要 VM 字段声明为
+`weaveui::markup::Ref<T>`，宏就为它生成版本扫描而不是 setter 与脏位。值源是单线程内的可观察值：
 
 ```rust
 /// 单线程 UI 内的可观察值：Rc 共享 + 版本号，不跨线程。
@@ -485,17 +486,21 @@ impl<T: Clone> Ref<T> {
 }
 ```
 
-绑定表由 derive 生成，每条记住目标节点、依赖的版本号与写回动作：
+绑定表由 derive 生成：每个 Ref 字段一个 `Cell<u64>` 的 `seen`，字段对应的每条绑定
+（含 `<if>` / `<for>` / `<Dialog>` / `<Window>` 的打开态）记下写回动作。扫描时版本号
+变了才重放该字段的全部写入：
 
 ```rust
-struct Binding {
-    node: Element,
-    kind: BindKind,                // Text / Value / Checked / Current / Visible …
-    sources: Vec<Rc<Cell<u64>>>,   // 这条绑定依赖哪些 Ref
-    seen: Cell<u64>,               // 上次求值时各 source 版本之和
-    apply: fn(&mut Ctx<'_>, Element), // 宏按属性类别生成
+// 生成代码形态（按字段分组展开，不额外堆分配闭包）
+let version = vm.count.version().get();
+if version != self.__weaveui_ref_seen_count.get() {
+    self.__weaveui_ref_seen_count.set(version);
+    self.count.set_text(cx, &vm.count.get().to_string());
 }
 ```
+
+`Ref` 字段**不生成 setter、不占 `u32` 脏位**；普通字段仍是 setter + 脏位。两种值源
+由字段类型决定，同一 VM 可以混用。VM 外部拿到同一份 `Ref` 克隆即可跨组件共享。
 
 刷新时机固定在**命令与 tick 之后、布局之前**，所以同一帧里读到的文本宽度就是新值：
 
@@ -520,8 +525,9 @@ struct Binding {
 控件句柄；如果希望 `view().count` 也能读写，View 里放同一份 `Rc` 的克隆即可，没有状态复制。
 命令里 `self.count.set(self.count.get() + 1)` 不需要 `cx`。
 
-结构绑定不参与扫描：`<if test>` 只切 `display`（子树保留），`<for each>` 由 `ListBinder`
-按 key 做行复用；两者都不重建整棵树。
+结构绑定也按版本变化触发，但走各自的写入路径：`<if test>` 只切 `display`（子树保留），
+`<for each>` 由 `ListBinder` 按 key 做行复用；两者都不重建整棵树，也不进通用的
+`Control::set_*` 绑定表。
 
 **纯代码模式不使用 `Ref`**：不写 XML 时直接 `btn.set_label(cx, "已提交")`。`Ref` 只服务
 绑定层，控件与运行时都不知道它的存在。
@@ -554,7 +560,7 @@ struct Binding {
 | 控件身份 | `WidgetId` 内部 + `root: Element` | 同左 | 已一致 |
 | 属性写入 | 句柄直写 DOM（`set_text` / `edit_*`） | `tell` + `apply_msg` + `StyleMsg` 消息通道 | **确认删除**：markup 写控件根样式也改 `edit_*` |
 | 控件状态 | 实例只持瞬时交互态（hover / pressed） | 实例缓存 `disabled` / `variant` / `checked` 等 | **需改造**：持久语义归还 DOM 或业务状态 |
-| XML 绑定 | `Ref` + 帧末扫描（§3.4） | VM 字段 + 生成 setter + 脏位 | 可选演进：跨组件共享时才值得换 |
+| XML 绑定 | `Ref` + 帧末扫描（§3.4） | 两种值源并存：普通字段脏位 / `Ref<T>` 版本扫描 | 已实现，按字段类型自动选择 |
 | 容器 | 不存 children | 同左（行是节点、逻辑子归实例表） | 已一致 |
 
 结论：第 1、2 层的用户面形态基本落地；与本文的差距集中在**写入通道**——去掉消息、
