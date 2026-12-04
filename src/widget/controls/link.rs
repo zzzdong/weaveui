@@ -1,11 +1,23 @@
-//! `link` 控件：文字链接。
+//! `link` 控件：可点击文字链接。
+//!
+//! 悬停变色、发送 `LinkAction::Clicked` 给宿主；宿主通过 `on_child_action` 捕获
+//! 并决定打开浏览器、复制或其它动作。
 
 use std::sync::Arc;
 
 use super::util::font_spec;
-use crate::dom::{Cursor, Element, EventFlow, NodeData, PointerEvents, TextVerticalAnchor, UiEvent, UiEventKind};
+use crate::dom::{
+    Cursor, Element, EventFlow, NodeData, PointerEvents, RawCommand, TextVerticalAnchor, UiEvent, UiEventKind,
+};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{FontToken, Shade, TextToken};
+
+/// 宿主可监听的动作。
+#[derive(Debug, Clone)]
+pub enum LinkAction {
+    /// 用户点击了链接；携带当前文案。
+    Clicked(String),
+}
 
 /// 文字链接值句柄。
 #[derive(Debug, Clone, Copy)]
@@ -100,6 +112,22 @@ impl Widget for LinkWidget {
             self.render(cx);
         }
         EventFlow::Pass
+    }
+
+    fn on_command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> bool {
+        if let RawCommand::Click { key: Some(key), .. } = command
+            && *key == self.root
+        {
+            let text = cx
+                .node(self.label)
+                .map(|n| match n.data() {
+                    NodeData::Text { content, .. } => content.to_string(),
+                    _ => String::new(),
+                })
+                .unwrap_or_default();
+            cx.notify_parent(LinkAction::Clicked(text));
+        }
+        true
     }
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {

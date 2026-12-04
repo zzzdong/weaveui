@@ -254,6 +254,22 @@ impl Control {
         }
     }
 
+    /// 用主题 token 写文字色（仅 `<Text>` 控件）。
+    pub fn set_color(&mut self, cx: &mut Ctx<'_>, token: crate::widget::TextToken) {
+        match &mut self.inner {
+            Inner::Text(text) => text.set_color(cx, token),
+            other => panic!("{} 不支持 color 绑定", kind_of(other)),
+        }
+    }
+
+    /// 用原始颜色值写文字色（仅 `<Text>` 控件）。
+    pub fn set_color_value(&mut self, cx: &mut Ctx<'_>, color: crate::geom::Color) {
+        match &mut self.inner {
+            Inner::Text(text) => text.set_color_value(cx, color),
+            other => panic!("{} 不支持 color_value 绑定", kind_of(other)),
+        }
+    }
+
     /// 写输入框文本（`value` 绑定 + 字符串字段）。
     pub fn set_str(&mut self, cx: &mut Ctx<'_>, value: &str) {
         match &mut self.inner {
@@ -351,6 +367,10 @@ impl Control {
     pub fn sync(&mut self, cx: &mut Ctx<'_>) {
         if let Inner::Custom(widget) = &mut self.inner {
             widget.sync(cx);
+            // Custom 控件先写 baseline（新主题），再重放 XML style override 覆盖。
+            // 以前只调 widget.sync 不 apply style → 主题 dirty 后 XML override 被吃掉。
+            let node = self.node();
+            style::apply(cx, node, self.style.as_slice());
         } else {
             let node = self.node();
             build::rebase(cx, node, &self.baseline);

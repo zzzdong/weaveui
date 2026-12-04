@@ -265,5 +265,8 @@ fn indicator_style(theme: &UiTheme, active: bool) -> Style {
     } else {
         Color::TRANSPARENT
     };
+    // 两个状态都开过渡，切换时 old/new transition 都 > 0 才触发；
+    // 静止帧两个 indicator 的 background 都没变 → should_transition 永远不触发，零开销。
+    visual.transition_duration = 0.2;
     Style { layout, visual }
 }

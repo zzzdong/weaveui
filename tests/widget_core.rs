@@ -285,6 +285,7 @@ impl Component for Explorer {
                 self.selected = Some(*id);
                 true
             }
+            Some(weaveui::widget::TreeAction::Dropped { .. }) => true,
             None => false,
         }
     }

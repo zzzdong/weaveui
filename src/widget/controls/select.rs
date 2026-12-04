@@ -16,7 +16,7 @@ use crate::dom::{
 use crate::geom::{Corners, Edges};
 use crate::widget::ctx::{Ctx, OverlayHandle, Widget};
 use crate::widget::theme::{
-    BgToken, BorderToken, ControlHeight, FontToken, PaddingLr, RadiusToken, Shade, SizeToken, TextToken,
+    BgToken, BorderToken, ControlHeight, FontToken, PaddingLr, RadiusToken, Shade, ShadowToken, SizeToken, TextToken,
 };
 
 /// 选择器值句柄。
@@ -266,6 +266,7 @@ impl SelectParts {
             visual.background = background;
             visual.border_color = border;
             visual.corner_radius = Corners::all(radius);
+            visual.shadow = Some(theme.shadow(ShadowToken::Two));
         });
         for row in &self.rows {
             cx.append(handle.root, *row);

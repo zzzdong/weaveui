@@ -56,5 +56,5 @@ pub use store::{Dom, Invalidations, Node, Removed};
 pub use style::{
     AlignContent, AlignItems, AlignSelf, Display, FlexDirection, FlexWrap, FontSpec, GridItem, GridTrackSize,
     GridTracks, JustifyContent, LayoutStyle, Length, PositionType, ShadowLayer, ShadowSpec, Style, StyleRef, TextAlign,
-    TextVerticalAnchor, VisualStyle,
+    TextVerticalAnchor, Transition, TransitionEasing, VisualStyle,
 };

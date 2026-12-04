@@ -504,6 +504,39 @@ impl ShadowSpec {
     }
 }
 
+/// 缓动函数枚举；对应 TDesign 动画规范。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TransitionEasing {
+    /// 线性。
+    Linear,
+    /// ease-in：cubic-bezier(0.42, 0, 1, 1)。
+    EaseIn,
+    /// ease-out：cubic-bezier(0, 0, 0.58, 1)。
+    #[default]
+    EaseOut,
+    /// ease-in-out：cubic-bezier(0.38, 0, 0.24, 1)（TDesign 主力）。
+    EaseInOut,
+}
+
+impl TransitionEasing {
+    /// 给定 0..=1 线性时间，返回插值系数。
+    pub fn factor(self, t: f64) -> f64 {
+        let t = t.clamp(0.0, 1.0);
+        match self {
+            Self::Linear => t,
+            Self::EaseIn => t * t,
+            Self::EaseOut => 1.0 - (1.0 - t) * (1.0 - t),
+            Self::EaseInOut => {
+                if t < 0.5 {
+                    2.0 * t * t
+                } else {
+                    1.0 - (-2.0 * t + 2.0).powi(2) / 2.0
+                }
+            }
+        }
+    }
+}
+
 /// 视觉字段。改动只登记脏矩形，不触发布局。
 #[derive(Debug, Clone, PartialEq)]
 pub struct VisualStyle {
@@ -549,6 +582,13 @@ pub struct VisualStyle {
     pub pointer_events: PointerEvents,
     /// 指针形状。
     pub cursor: Cursor,
+    /// 视觉过渡动画时长（秒）；`0.0` 表示无过渡。
+    ///
+    /// 写入侧声明"这次视觉变化应产生过渡"，Runtime 在 `set_visual` 拦截层消费，
+    /// 自动注册 Transition 并在后续帧插值。
+    pub transition_duration: f64,
+    /// 过渡缓动函数。
+    pub transition_easing: TransitionEasing,
 }
 
 impl Default for VisualStyle {
@@ -572,6 +612,8 @@ impl Default for VisualStyle {
             z_index: 0,
             pointer_events: PointerEvents::Auto,
             cursor: Cursor::Default,
+            transition_duration: 0.0,
+            transition_easing: TransitionEasing::default(),
         }
     }
 }
@@ -591,6 +633,114 @@ impl VisualStyle {
         self.inherit_color = inherit;
         self
     }
+
+    /// 两个 VisualStyle 之间是否有可插值字段的差异。
+    ///
+    /// 用于 `set_visual` 拦截层判断是否值得注册 Transition。
+    /// transition_duration 本身不参与这个判断。
+    #[must_use]
+    pub fn has_interpolatable_diff(&self, other: &VisualStyle) -> bool {
+        (
+            self.background,
+            self.border_color,
+            self.border_dash,
+            self.corner_radius,
+            self.color,
+            self.opacity,
+        ) != (
+            other.background,
+            other.border_color,
+            other.border_dash,
+            other.corner_radius,
+            other.color,
+            other.opacity,
+        )
+    }
+}
+
+/// 单个节点的活跃过渡动画。
+#[derive(Debug, Clone)]
+pub struct Transition {
+    /// 起始视觉状态（不含 transition 字段，插值时用 end 的 duration/easing）。
+    pub start: VisualStyle,
+    /// 目标视觉状态（控件写入的"终点"）。
+    pub end: VisualStyle,
+    /// 已流逝秒数。
+    pub elapsed: f64,
+}
+
+impl Transition {
+    /// 给定 dt（秒），推进过渡。
+    ///
+    /// 返回 `None` 表示过渡已结束（调用者应直接写入 end 并清除 Transition）；
+    /// 返回 `Some(interpolated)` 表示这一帧的插值结果，调用者应写入它并继续注册下一次 wake。
+    #[must_use]
+    pub fn tick(&mut self, dt: f64) -> Option<VisualStyle> {
+        let duration = self.end.transition_duration.max(0.001);
+        self.elapsed += dt;
+        let t = self.elapsed / duration;
+        if t >= 1.0 {
+            return None;
+        }
+        let factor = self.end.transition_easing.factor(t);
+        Some(interpolate_visual(&self.start, &self.end, factor))
+    }
+
+    /// 正在进行的过渡被新的 `set_visual` 打断：把当前帧的插值结果当作新起点，
+    /// 新目标态作为新终点，时长重置。
+    pub fn retarget(&mut self, new_end: VisualStyle) {
+        // 把当前帧快照算出来作为新 start
+        let duration = self.end.transition_duration.max(0.001);
+        let factor = self.end.transition_easing.factor((self.elapsed / duration).min(1.0));
+        let current = interpolate_visual(&self.start, &self.end, factor);
+        self.start = current;
+        self.end = new_end;
+        self.elapsed = 0.0;
+    }
+}
+
+/// 在两个 VisualStyle 之间按 factor 线性插值可插值字段。
+fn interpolate_visual(a: &VisualStyle, b: &VisualStyle, factor: f64) -> VisualStyle {
+    let f = factor.clamp(0.0, 1.0);
+    VisualStyle {
+        background: lerp_color(a.background, b.background, f),
+        border_color: lerp_color(a.border_color, b.border_color, f),
+        border_dash: match (a.border_dash, b.border_dash) {
+            (Some(x), Some(y)) => Some(x + (y - x) * f),
+            _ => b.border_dash,
+        },
+        corner_radius: lerp_corners(a.corner_radius, b.corner_radius, f),
+        focus_ring: b.focus_ring, // 不插值 focus_ring（出现/消失直接切）
+        focus_ring_width: b.focus_ring_width,
+        shadow: b.shadow,       // 不插值 shadow（结构复杂且高频插值收益低）
+        transform: b.transform, // 不插值仿射变换（高频开销高）
+        color: lerp_color(a.color, b.color, f),
+        inherit_color: b.inherit_color,
+        opacity: a.opacity + (b.opacity - a.opacity) * f,
+        z_index: b.z_index,
+        text_align: b.text_align,
+        text_vertical_anchor: b.text_vertical_anchor,
+        pointer_events: b.pointer_events,
+        cursor: b.cursor,
+        transition_duration: b.transition_duration, // 由 end 接管
+        transition_easing: b.transition_easing,
+    }
+}
+
+fn lerp_color(a: Color, b: Color, f: f64) -> Color {
+    let a = [a.r as f64, a.g as f64, a.b as f64, a.a as f64];
+    let b = [b.r as f64, b.g as f64, b.b as f64, b.a as f64];
+    let out: [u8; 4] = std::array::from_fn(|i| (a[i] + (b[i] - a[i]) * f).round().clamp(0.0, 255.0) as u8);
+    Color::new(out[0], out[1], out[2], out[3])
+}
+
+fn lerp_corners(a: Corners, b: Corners, f: f64) -> Corners {
+    Corners::new(
+        a.top_left + (b.top_left - a.top_left) * f,
+        a.top_right + (b.top_right - a.top_right) * f,
+        a.bottom_right + (b.bottom_right - a.bottom_right) * f,
+        a.bottom_left + (b.bottom_left - a.bottom_left) * f,
+    )
 }
 
 /// 一个节点的完整样式。

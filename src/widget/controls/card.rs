@@ -6,7 +6,7 @@ use super::util::font_spec;
 use crate::dom::{Element, FlexDirection, NodeData};
 use crate::geom::{Corners, Edges, Size};
 use crate::widget::ctx::{Ctx, Widget};
-use crate::widget::theme::{BgToken, BorderToken, FontToken, RadiusToken, SizeToken};
+use crate::widget::theme::{BgToken, BorderToken, FontToken, RadiusToken, ShadowToken, SizeToken};
 
 /// 卡片句柄；宿主往 `body` 里建自己的子树。
 #[derive(Debug, Clone, Copy)]
@@ -74,6 +74,7 @@ impl CardWidget {
             visual.background = background;
             visual.border_color = border;
             visual.corner_radius = Corners::all(radius);
+            visual.shadow = Some(theme.shadow(ShadowToken::One));
         });
         cx.edit_layout(self.body, |layout| layout.flex_grow = 1.0);
     }

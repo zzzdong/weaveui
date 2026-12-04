@@ -724,6 +724,12 @@ impl Runtime {
         // 1c. tooltip：延时到点后建一层独立浮层（不进组件实例表）。
         self.tooltip.sync_overlay(&mut self.store, self.ui.theme());
 
+        // 1d. 活跃的视觉过渡动画：拦截层在 set_visual 里登记，这里每帧插值推进。
+        // run_transitions 内部会登记 damage（record_write_damage），下一行统一 drain。
+        if self.store.run_transitions(dt) {
+            self.wake = self.wake.merge(Wake::Now);
+        }
+
         // 2. Widget 的写入直接落在 DOM 上：帧内统一 drain 一次。
         let mut inv = self.store.take_invalidations();
         // 结构删除由 `Dom` 直接报告：焦点 / 悬停 / 捕获 / 拖放不能停在死节点上。

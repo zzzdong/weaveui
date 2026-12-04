@@ -21,6 +21,7 @@ pub(crate) struct SwitchWidget {
     root: Element,
     thumb: Element,
     hovered: bool,
+    prev_hover: bool,
 }
 
 impl Switch {
@@ -31,16 +32,16 @@ impl Switch {
             let children = cx.node(handle.root).expect("开关根节点存在").child_nodes();
             children[0]
         };
-        SwitchWidget::write_on(cx, handle.root, thumb, on, false);
+        SwitchWidget::write_on_static(cx, handle.root, thumb, on, false);
         Self {
             root: handle.root,
             thumb,
         }
     }
 
-    /// 写入打开态：挪拇指 + 换轨道色。
+    /// 写入打开态：挪拇指 + 换轨道色（外部强制切换，不走 transition）。
     pub fn set_on(&self, cx: &mut Ctx<'_>, on: bool) {
-        SwitchWidget::write_on(cx, self.root, self.thumb, on, false);
+        SwitchWidget::write_on_static(cx, self.root, self.thumb, on, false);
     }
 }
 
@@ -50,6 +51,7 @@ impl SwitchWidget {
             root: Element::default(),
             thumb: Element::default(),
             hovered: false,
+            prev_hover: false,
         }
     }
 
@@ -63,7 +65,53 @@ impl SwitchWidget {
         cx.node(thumb).is_some_and(|node| node.layout_style().inset.left > 2.0)
     }
 
-    fn write_on(cx: &mut Ctx<'_>, root: Element, thumb: Element, on: bool, hovered: bool) {
+    /// 开关视觉写入。
+    /// track background：hover 切换时过渡（prev_hover 追踪）；on 切换瞬时（用户期望即时反馈）
+    /// thumb：transition=0.0（位置/颜色都该瞬时）
+    fn write_on(&mut self, cx: &mut Ctx<'_>, root: Element, thumb: Element, on: bool, hovered: bool) {
+        let theme = cx.theme_shared();
+        let (width, handle) = Self::metrics(cx);
+        let height = handle + 4.0;
+        let track = match (on, hovered) {
+            (true, true) => theme.brand(Shade::Hover),
+            (true, false) => theme.brand(Shade::Base),
+            (false, true) => theme.gray(5),
+            (false, false) => theme.bg(BgToken::SecondaryComponent),
+        };
+        let knob = theme.text(TextToken::Anti);
+        // track background 过渡：hover enter 0.2s 淡入；hover leave 瞬时 0.0（立即恢复）；on 切换瞬时
+        let track_transition = match (self.prev_hover, hovered) {
+            (false, true) => 0.2, // enter 淡入
+            _ => 0.0,             // leave / 不变 / on 切换都瞬时
+        };
+        cx.edit_layout(root, |layout| {
+            layout.width = Length::px(width);
+            layout.height = Length::px(height);
+        });
+        cx.edit_visual(root, |visual| {
+            visual.corner_radius = Corners::all(height / 2.0);
+            visual.cursor = Cursor::Pointer;
+            visual.background = track;
+            visual.transition_duration = track_transition;
+        });
+        cx.edit_layout(thumb, |layout| {
+            layout.position = crate::dom::PositionType::Absolute;
+            layout.inset.top = 2.0;
+            layout.inset.left = if on { width - handle - 2.0 } else { 2.0 };
+            layout.width = Length::px(handle);
+            layout.height = Length::px(handle);
+        });
+        cx.edit_visual(thumb, |visual| {
+            visual.corner_radius = Corners::all(handle / 2.0);
+            visual.background = knob;
+            visual.pointer_events = PointerEvents::None;
+            visual.transition_duration = 0.0;
+        });
+        self.prev_hover = hovered;
+    }
+
+    /// 外部强制切换（不走 transition）。
+    fn write_on_static(cx: &mut Ctx<'_>, root: Element, thumb: Element, on: bool, hovered: bool) {
         let theme = cx.theme_shared();
         let (width, handle) = Self::metrics(cx);
         let height = handle + 4.0;
@@ -82,6 +130,7 @@ impl SwitchWidget {
             visual.corner_radius = Corners::all(height / 2.0);
             visual.cursor = Cursor::Pointer;
             visual.background = track;
+            visual.transition_duration = 0.0;
         });
         cx.edit_layout(thumb, |layout| {
             layout.position = crate::dom::PositionType::Absolute;
@@ -94,6 +143,7 @@ impl SwitchWidget {
             visual.corner_radius = Corners::all(handle / 2.0);
             visual.background = knob;
             visual.pointer_events = PointerEvents::None;
+            visual.transition_duration = 0.0;
         });
     }
 }
@@ -104,7 +154,7 @@ impl Widget for SwitchWidget {
         let thumb = cx.create_child(root, NodeData::Div);
         self.root = root;
         self.thumb = thumb;
-        Self::write_on(cx, root, thumb, false, false);
+        self.write_on(cx, root, thumb, false, false);
         root
     }
 
@@ -118,12 +168,12 @@ impl Widget for SwitchWidget {
             _ => return EventFlow::Pass,
         }
         let on = Self::is_on(cx, self.thumb);
-        Self::write_on(cx, self.root, self.thumb, on, self.hovered);
+        self.write_on(cx, self.root, self.thumb, on, self.hovered);
         EventFlow::Pass
     }
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
         let on = Self::is_on(cx, self.thumb);
-        Self::write_on(cx, self.root, self.thumb, on, self.hovered);
+        self.write_on(cx, self.root, self.thumb, on, self.hovered);
     }
 }

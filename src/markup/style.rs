@@ -11,7 +11,8 @@
 
 use crate::dom::{
     AlignContent, AlignItems, AlignSelf, Cursor, Display, Element, FlexDirection, FlexWrap, GridTrackSize, GridTracks,
-    JustifyContent, LayoutStyle, Length, PointerEvents, PositionType, TextAlign, TextVerticalAnchor, VisualStyle,
+    JustifyContent, LayoutStyle, Length, PointerEvents, PositionType, TextAlign, TextVerticalAnchor, TransitionEasing,
+    VisualStyle,
 };
 use crate::geom::{Color, Corners, Edges, Size};
 use crate::widget::{Ctx, TokenValue, UiTheme};
@@ -37,6 +38,10 @@ pub(crate) fn apply(cx: &mut Ctx<'_>, node: Element, attrs: &[(String, String)])
         }
     }
     if touched {
+        // 不再强制 transition_duration = 0.0。
+        // store::set_visual 的 should_transition 三重条件已经兜底：apply 写时 old transition=0，
+        // 即使用户显式写了 transition-duration="0.2"，条件 1 (old > 0) 不满足，不会产生过渡。
+        // 后续控件 sync 写视觉时 old transition 就是用户声明的值，条件满足 → 正确触发过渡。
         cx.set_layout(node, layout);
         cx.set_visual(node, visual);
     }
@@ -176,6 +181,19 @@ fn apply_one(layout: &mut LayoutStyle, visual: &mut VisualStyle, theme: &UiTheme
                 "cap" => TextVerticalAnchor::Cap,
                 _ => panic!("anchor=\"{value}\" 只支持 box / cap"),
             };
+        }
+        "transition-duration" => visual.transition_duration = number(value, name),
+        "transition-easing" => visual.transition_easing = easing(value),
+        // 简写：`transition="0.2 ease-out"` → duration + easing（顺序 dur→easing，easing 可省）
+        "transition" => {
+            let mut parts = value.split_whitespace();
+            let dur = parts
+                .next()
+                .unwrap_or_else(|| panic!("transition=\"{value}\" 需要 duration（如 \"0.2 ease-out\"）"));
+            visual.transition_duration = number(dur, name);
+            if let Some(ease) = parts.next() {
+                visual.transition_easing = easing(ease);
+            }
         }
         _ => return false,
     }
@@ -357,6 +375,16 @@ fn cursor(value: &str) -> Cursor {
         "resize-vertical" => Cursor::ResizeVertical,
         "grab" => Cursor::Grab,
         _ => panic!("cursor=\"{value}\" 非法"),
+    }
+}
+
+fn easing(value: &str) -> TransitionEasing {
+    match value {
+        "linear" => TransitionEasing::Linear,
+        "ease-in" => TransitionEasing::EaseIn,
+        "ease-out" => TransitionEasing::EaseOut,
+        "ease-in-out" => TransitionEasing::EaseInOut,
+        _ => panic!("transition-easing=\"{value}\" 非法，只支持 linear / ease-in / ease-out / ease-in-out"),
     }
 }
 

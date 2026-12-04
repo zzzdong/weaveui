@@ -68,6 +68,8 @@ pub enum Placement {
         /// 逻辑 y。
         y: f64,
     },
+    /// 贴窗口某一侧（Drawer 侧边面板）。
+    WindowSide { side: OverlaySide },
 }
 
 /// 关闭策略：只描述"框架该拦什么"，关不关由 Widget 收到
@@ -167,6 +169,15 @@ impl OverlaySpec {
         }
     }
 
+    /// 贴窗口某一侧（Drawer 侧边面板）。
+    #[must_use]
+    pub fn window_side(side: OverlaySide) -> Self {
+        Self {
+            placement: Placement::WindowSide { side },
+            ..Self::default()
+        }
+    }
+
     /// 改贴附侧（只对 [`Placement::Anchored`] 生效）。
     #[must_use]
     pub fn side(mut self, side: OverlaySide) -> Self {
@@ -254,6 +265,12 @@ impl OverlaySpec {
                 self.margin + offset_y + stack_offset,
             ),
             (Placement::At { x, y }, _) => (x, y),
+            (Placement::WindowSide { side }, _) => match side {
+                OverlaySide::Left => (self.margin, self.margin),
+                OverlaySide::Right => (viewport.width - content.width - self.margin, self.margin),
+                OverlaySide::Top => (self.margin, self.margin),
+                OverlaySide::Bottom => (self.margin, viewport.height - content.height - self.margin),
+            },
             (Placement::Anchored { side, align, .. }, Some(rect)) => {
                 let cross_x = |width: f64| match align {
                     OverlayAlign::Start => rect.min_x(),

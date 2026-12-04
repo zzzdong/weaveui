@@ -29,6 +29,7 @@ pub(crate) struct CheckboxWidget {
     boxed: Element,
     label: Element,
     hovered: bool,
+    prev_hover: bool,
 }
 
 impl Checkbox {
@@ -72,6 +73,7 @@ impl CheckboxWidget {
             boxed: Element::default(),
             label: Element::default(),
             hovered: false,
+            prev_hover: false,
         }
     }
 
@@ -80,7 +82,10 @@ impl CheckboxWidget {
         cx.node(boxed).is_some_and(|node| !node.child_nodes().is_empty())
     }
 
-    fn apply_box(cx: &mut Ctx<'_>, boxed: Element, checked: bool, hovered: bool) {
+    /// 方框视觉写入。transition 自动判断：
+    /// - hovered 切换（prev≠cur）→ 0.2s
+    /// - 其他（mount / checked 切换 / sync）→ 0.0
+    fn apply_box(&mut self, cx: &mut Ctx<'_>, boxed: Element, checked: bool, hovered: bool) {
         let theme = cx.theme_shared();
         let icon = theme.px(SizeToken::Icon);
         let radius = theme.radius(RadiusToken::Default);
@@ -94,6 +99,11 @@ impl CheckboxWidget {
         } else {
             theme.border(BorderToken::Level2)
         };
+        // transition：hover enter 0.2s 淡入；hover leave 瞬时（立即恢复）；checked 切换瞬时
+        let transition = match (self.prev_hover, hovered) {
+            (false, true) => 0.2,
+            _ => 0.0,
+        };
         cx.edit_layout(boxed, |layout| {
             layout.width = Length::px(icon);
             layout.height = Length::px(icon);
@@ -105,9 +115,12 @@ impl CheckboxWidget {
             visual.corner_radius = Corners::all(radius);
             visual.background = background;
             visual.border_color = border;
+            visual.transition_duration = transition;
         });
+        self.prev_hover = hovered;
     }
 
+    /// 外部强制写 checked（不走 transition）。
     fn write_checked(cx: &mut Ctx<'_>, boxed: Element, checked: bool) {
         let existing = cx.node(boxed).and_then(|node| node.child_nodes().first().copied());
         match (checked, existing) {
@@ -127,8 +140,34 @@ impl CheckboxWidget {
             (false, Some(marker)) => cx.remove(marker),
             _ => {}
         }
+        // 外部强制同步：transition=0.0
         let hovered = false;
-        Self::apply_box(cx, boxed, checked, hovered);
+        let theme = cx.theme_shared();
+        let icon = theme.px(SizeToken::Icon);
+        let radius = theme.radius(RadiusToken::Default);
+        let background = if checked {
+            theme.brand(Shade::Base)
+        } else {
+            theme.bg(BgToken::Container)
+        };
+        let border = if hovered {
+            theme.brand(Shade::Base)
+        } else {
+            theme.border(BorderToken::Level2)
+        };
+        cx.edit_layout(boxed, |layout| {
+            layout.width = Length::px(icon);
+            layout.height = Length::px(icon);
+            layout.justify_content = JustifyContent::Center;
+            layout.align_items = AlignItems::Center;
+            layout.border = Edges::all(1.0);
+        });
+        cx.edit_visual(boxed, |visual| {
+            visual.corner_radius = Corners::all(radius);
+            visual.background = background;
+            visual.border_color = border;
+            visual.transition_duration = 0.0;
+        });
     }
 }
 
@@ -166,7 +205,7 @@ impl Widget for CheckboxWidget {
         self.root = root;
         self.boxed = boxed;
         self.label = label;
-        Self::apply_box(cx, boxed, false, false);
+        self.apply_box(cx, boxed, false, false);
         root
     }
 
@@ -180,12 +219,12 @@ impl Widget for CheckboxWidget {
             _ => return EventFlow::Pass,
         }
         let checked = Self::is_checked(cx, self.boxed);
-        Self::apply_box(cx, self.boxed, checked, self.hovered);
+        self.apply_box(cx, self.boxed, checked, self.hovered);
         EventFlow::Pass
     }
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
         let checked = Self::is_checked(cx, self.boxed);
-        Self::apply_box(cx, self.boxed, checked, self.hovered);
+        self.apply_box(cx, self.boxed, checked, self.hovered);
     }
 }

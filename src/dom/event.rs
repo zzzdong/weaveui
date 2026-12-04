@@ -269,6 +269,12 @@ impl RawEventKind {
 pub enum DragPayload {
     /// 文本负载；业务可把它解释为 id、文件名或真实文本。
     Text(Arc<str>),
+    /// URL 负载：拖拽 URL 字符串（浏览器地址、http(s) 链接等）。
+    Url(Arc<str>),
+    /// 内部节点引用：同控件或跨控件的节点 id 拖拽（Tree 移动、重排等）。
+    NodeId(WidgetId),
+    /// 文件路径：平台层接文件拖入时使用；路径字符串由平台层提供。
+    File(Arc<str>),
 }
 
 impl DragPayload {
@@ -276,6 +282,24 @@ impl DragPayload {
     #[must_use]
     pub fn text(value: impl Into<Arc<str>>) -> Self {
         Self::Text(value.into())
+    }
+
+    /// 构造 URL 负载。
+    #[must_use]
+    pub fn url(value: impl Into<Arc<str>>) -> Self {
+        Self::Url(value.into())
+    }
+
+    /// 构造节点 id 负载。
+    #[must_use]
+    pub fn node_id(value: WidgetId) -> Self {
+        Self::NodeId(value)
+    }
+
+    /// 构造文件路径负载。
+    #[must_use]
+    pub fn file(value: impl Into<Arc<str>>) -> Self {
+        Self::File(value.into())
     }
 }
 

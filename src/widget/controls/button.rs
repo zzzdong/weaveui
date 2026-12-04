@@ -60,6 +60,9 @@ super::util::impl_widget_handle!(Button);
 pub(crate) struct ButtonWidget {
     root: Element,
     state: Rc<Cell<ButtonState>>,
+    /// 上一帧的交互态——用来判断 transition 是否该开。
+    /// 只在 hover ↔ normal 切换期间开 0.2s 过渡；pressed 必须即时。
+    prev: ButtonState,
 }
 
 impl Button {
@@ -98,7 +101,7 @@ impl Button {
         }
         state.variant = variant;
         self.state.set(state);
-        ButtonWidget::render(cx, self.root, state);
+        ButtonWidget::render_static(cx, self.root, state);
     }
 
     /// 切换按钮的激活态（用于工具栏开关）。
@@ -109,7 +112,7 @@ impl Button {
         }
         state.active = active;
         self.state.set(state);
-        ButtonWidget::render(cx, self.root, state);
+        ButtonWidget::render_static(cx, self.root, state);
     }
 
     /// 禁用（不可命中、换成禁用色）。
@@ -124,7 +127,7 @@ impl Button {
             state.pressed = false;
         }
         self.state.set(state);
-        ButtonWidget::render(cx, self.root, state);
+        ButtonWidget::render_static(cx, self.root, state);
     }
 
     /// 设置悬浮提示。
@@ -164,6 +167,25 @@ impl ButtonWidget {
         Self {
             root: Element::default(),
             state,
+            prev: ButtonState::default(),
+        }
+    }
+
+    /// 根据 prev→cur 状态变化判断本帧该不该开过渡。
+    ///
+    /// 不对称规则：hover enter 淡入 0.2s，hover leave 瞬时恢复。
+    /// pressed / disabled / active 全程关过渡（必须即时反馈）。
+    fn transition_duration(&self, cur: ButtonState) -> f64 {
+        if cur.disabled || cur.active {
+            return 0.0;
+        }
+        let prev = self.prev;
+        if prev.pressed || cur.pressed {
+            return 0.0;
+        }
+        match (prev.hovered, cur.hovered) {
+            (false, true) => 0.2, // enter 淡入
+            _ => 0.0,             // leave / 不变 / 首次 mount
         }
     }
 
@@ -287,8 +309,24 @@ impl ButtonWidget {
     }
 
     /// 只改本控件托管的字段，宿主写入的宽度 / 文案 / tooltip 不会被擦掉。
-    fn render(cx: &mut Ctx<'_>, root: Element, state: ButtonState) {
+    ///
+    /// 实例方法：有 prev 状态追踪，自动判断 transition 开不开。
+    /// 每帧调用：prev 状态用于决定 transition 开不开，之后推进 prev。
+    fn render(&mut self, cx: &mut Ctx<'_>, state: ButtonState) {
+        let duration = self.transition_duration(state);
         let parts = Self::style(cx, state);
+        Self::apply_style(cx, self.root, &parts, Some(duration));
+        self.prev = state;
+    }
+
+    /// 外部强制切换（set_disabled / set_active / set_variant）用的静态版本：
+    /// 不走 transition 计算（外部强制同步本来就不该产生过渡）。
+    fn render_static(cx: &mut Ctx<'_>, root: Element, state: ButtonState) {
+        let parts = Self::style(cx, state);
+        Self::apply_style(cx, root, &parts, Some(0.0));
+    }
+
+    fn apply_style(cx: &mut Ctx<'_>, root: Element, parts: &Style, transition: Option<f64>) {
         cx.edit_layout(root, |layout| {
             layout.direction = parts.layout.direction;
             layout.height = parts.layout.height;
@@ -296,9 +334,6 @@ impl ButtonWidget {
             layout.justify_content = parts.layout.justify_content;
             layout.align_items = parts.layout.align_items;
             layout.border = parts.layout.border;
-            if state.variant == ButtonVariant::Icon {
-                layout.width = parts.layout.width;
-            }
         });
         cx.edit_visual(root, |visual| {
             visual.background = parts.visual.background;
@@ -308,6 +343,9 @@ impl ButtonWidget {
             visual.corner_radius = parts.visual.corner_radius;
             visual.cursor = parts.visual.cursor;
             visual.pointer_events = parts.visual.pointer_events;
+            if let Some(d) = transition {
+                visual.transition_duration = d;
+            }
         });
     }
 }
@@ -329,7 +367,7 @@ impl Widget for ButtonWidget {
         cx.set_layout(label, LayoutStyle::default());
         cx.set_visual(label, label_visual);
         self.root = root;
-        Self::render(cx, root, self.state.get());
+        self.render(cx, self.state.get());
         root
     }
 
@@ -356,12 +394,12 @@ impl Widget for ButtonWidget {
             _ => return EventFlow::Pass,
         }
         self.state.set(state);
-        Self::render(cx, self.root, state);
+        self.render(cx, state);
         // 视觉态不阻止宿主继续观察同一事件；Handled 只表示「到此为止」。
         EventFlow::Pass
     }
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
-        Self::render(cx, self.root, self.state.get());
+        self.render(cx, self.state.get());
     }
 }

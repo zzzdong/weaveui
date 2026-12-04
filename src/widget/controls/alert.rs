@@ -6,7 +6,7 @@ use super::util::font_spec;
 use crate::dom::{AlignItems, Element, FlexDirection, Icon, LayoutStyle, NodeData, PointerEvents};
 use crate::geom::{Corners, Edges, Size};
 use crate::widget::ctx::{Ctx, Widget};
-use crate::widget::theme::{ControlTone, FontToken, RadiusToken, TextToken};
+use crate::widget::theme::{ControlTone, FontToken, RadiusToken, ShadowToken, TextToken};
 
 /// 告警语义。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -89,6 +89,7 @@ impl AlertWidget {
         let icon_size = theme.font(FontToken::BodyMedium).size;
         let radius = theme.radius(RadiusToken::Default);
         let text_color = theme.text(TextToken::Primary);
+        let shadow = cx.theme().shadow(ShadowToken::One);
         cx.edit_layout(self.root, |layout| {
             layout.direction = FlexDirection::Row;
             layout.align_items = AlignItems::Center;
@@ -98,6 +99,7 @@ impl AlertWidget {
         cx.edit_visual(self.root, |visual| {
             visual.background = colors.light;
             visual.corner_radius = Corners::all(radius);
+            visual.shadow = Some(shadow);
         });
         cx.set_data(self.icon, NodeData::Icon { icon, size: icon_size });
         cx.edit_visual(self.icon, |visual| {

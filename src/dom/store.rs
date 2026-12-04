@@ -21,7 +21,7 @@ use super::invalidate;
 use super::layout::Layout;
 use super::overlay::OverlayEntry;
 use super::state::{PrimitiveState, State};
-use super::style::{LayoutStyle, Style, StyleRef, VisualStyle};
+use super::style::{LayoutStyle, Style, StyleRef, Transition, VisualStyle};
 use crate::id::{NodeId, WidgetId};
 
 /// 一个 DOM 节点：数据 + 样式 + 原语状态 + 布局几何 + 树关系 + 归属。
@@ -46,6 +46,8 @@ pub struct Node {
     pub(crate) tooltip: Option<Arc<str>>,
     /// 该节点归属的 Widget 实例（`Ctx` 创建时填写并校验）。
     pub(crate) owner: Option<WidgetId>,
+    /// 当前活跃的视觉过渡动画。
+    pub(crate) active_transition: Option<Transition>,
 }
 
 impl Node {
@@ -172,6 +174,8 @@ pub struct Dom {
     overlays: Vec<OverlayEntry>,
     /// 本帧累积的失效。
     pending: Invalidations,
+    /// 有活跃过渡的节点注册表（避免每帧遍历全量 slotmap）。
+    active_transitions: Vec<Element>,
 }
 
 impl Dom {
@@ -189,12 +193,14 @@ impl Dom {
             children: Vec::new(),
             owner: None,
             tooltip: None,
+            active_transition: None,
         }));
         Self {
             nodes,
             root,
             overlays: Vec::new(),
             pending: Invalidations::default(),
+            active_transitions: Vec::new(),
         }
     }
 
@@ -336,6 +342,7 @@ impl Dom {
             children: Vec::new(),
             owner: Some(owner),
             tooltip: None,
+            active_transition: None,
         }))
     }
 
@@ -515,12 +522,85 @@ impl Dom {
         let Some(node) = self.nodes.get_mut(id.node()) else {
             return;
         };
-        if node.visual == visual {
+        let old = node.visual.clone();
+        if old == visual {
             return;
         }
-        let old = node.damage_rect();
-        node.visual = visual;
-        self.record_write_damage(id, old);
+        let damage = node.damage_rect();
+
+        // --- Transition 拦截 ---
+        // 需要 old 和 new 都声明了 transition_duration > 0 才触发过渡。
+        // 这自动区分了两种写入：
+        // - Widget 交互态变化（连续两帧 transition 都开）→ 产生过渡 ✅
+        // - 主题 sync / XML override（框架内部强制 transition=0 关掉）→ 直接写入 ✅
+        let should_transition =
+            old.transition_duration > 0.0 && visual.transition_duration > 0.0 && old.has_interpolatable_diff(&visual);
+        if should_transition {
+            if let Some(t) = node.active_transition.as_mut() {
+                // 正在进行的过渡被新写入打断：retarget 到新终点
+                t.retarget(visual);
+            } else {
+                // 新过渡：start = 当前 visual, end = 新 visual
+                node.active_transition = Some(Transition {
+                    start: old,
+                    end: visual,
+                    elapsed: 0.0,
+                });
+                self.active_transitions.push(id);
+            }
+            // 起始帧：写入插值 0（即 start 原样），但 damage 已登记
+            // 下一帧 run_transitions 会推进并继续写入
+        } else {
+            // 无过渡声明或无可插值差异 → 直接写入
+            // 同时如果之前有活跃过渡，清掉它
+            if node.active_transition.is_some() {
+                node.active_transition = None;
+            }
+            node.visual = visual;
+        }
+        self.record_write_damage(id, damage);
+    }
+
+    /// 推进所有活跃过渡动画一帧。
+    ///
+    /// 返回 `true` 如果这一帧之后仍有活跃过渡（调用方应请求下一次 wake）。
+    pub fn run_transitions(&mut self, dt: f64) -> bool {
+        let mut still_active = Vec::new();
+        let transitions = std::mem::take(&mut self.active_transitions);
+        for id in transitions {
+            let Some(node) = self.nodes.get_mut(id.node()) else {
+                // 节点已被删除（卸载等），跳过
+                continue;
+            };
+            let Some(mut trans) = node.active_transition.take() else {
+                continue;
+            };
+            match trans.tick(dt) {
+                Some(interpolated) => {
+                    let damage = node.damage_rect();
+                    node.visual = interpolated;
+                    node.active_transition = Some(trans);
+                    self.record_write_damage(id, damage);
+                    still_active.push(id);
+                }
+                None => {
+                    // 过渡结束：直接写入 end 并清除
+                    let damage = node.damage_rect();
+                    let final_visual = trans.end;
+                    node.visual = final_visual;
+                    self.record_write_damage(id, damage);
+                }
+            }
+        }
+        let remaining = !still_active.is_empty();
+        self.active_transitions = still_active;
+        remaining
+    }
+
+    /// 当前是否有活跃过渡。
+    #[must_use]
+    pub fn has_active_transitions(&self) -> bool {
+        !self.active_transitions.is_empty()
     }
 
     /// 写文本内容（非文本节点是 no-op）。
