@@ -16,9 +16,9 @@ use crate::dom::{
 };
 use crate::widget::{
     Alert, AlertTheme, Avatar, Badge, BgToken, BorderToken, Breadcrumb, Button, ButtonVariant, Card, Center, Checkbox,
-    Collapse, Column, ControlTone, Ctx, Divider, Empty, FontToken, Grid, Input, InputNumber, Link, List, Loading,
-    MiscToken, Pagination, Progress, RadioGroup, Row, Select, Slider, Statistic, Steps, Switch, Tabs, TabsTheme, Tag,
-    Text, TextToken, TokenValue, UiTheme,
+    Collapse, Column, ControlTone, Ctx, Divider, Drawer, DrawerSide, Empty, FontToken, Grid, Input, InputNumber, Link,
+    List, Loading, MiscToken, Pagination, Progress, RadioGroup, Row, Select, Slider, Statistic, Steps, Switch, Table,
+    TableColumn, Tabs, TabsTheme, Tag, TagInput, Text, TextToken, TokenValue, TreeSelect, TreeNode, UiTheme,
 };
 
 use super::control::{Baseline, Control, Inner, Structural};
@@ -482,6 +482,46 @@ fn element(
             let items = item_list(&attrs);
             Control::new(Inner::Breadcrumb(Breadcrumb::build(cx, parent, &items)), attrs.clone())
         }
+        "Drawer" => {
+            let side = match attr(&attrs, "side").and_then(plain) {
+                Some("left") => DrawerSide::Left,
+                Some("top") => DrawerSide::Top,
+                Some("bottom") => DrawerSide::Bottom,
+                _ => DrawerSide::Right,
+            };
+            Control::new(Inner::Drawer(Drawer::build(cx, parent, side)), attrs.clone())
+        }
+        "TagInput" => Control::new(Inner::TagInput(TagInput::build(cx, parent)), attrs.clone()),
+        "TreeSelect" => {
+            // MVP：TreeNode 从 `nodes` attr 硬编码，默认两个分支。
+            let default_nodes = vec![
+                TreeNode::branch(1, "项目 A", vec![TreeNode::leaf(2, "任务 1")]),
+                TreeNode::leaf(3, "项目 B"),
+            ];
+            Control::new(Inner::TreeSelect(TreeSelect::build(cx, parent, default_nodes)), attrs.clone())
+        }
+        "Table" => {
+            // MVP：硬编码 Demo 数据，VM 绑定后续扩展。
+            let cols = vec![
+                TableColumn { key: "name".into(), title: "名称".into(), width: 120.0 },
+                TableColumn { key: "value".into(), title: "值".into(), width: 80.0 },
+            ];
+            let rows = vec![
+                {
+                    let mut m = std::collections::HashMap::new();
+                    m.insert("name".to_owned(), "首项".to_owned());
+                    m.insert("value".to_owned(), "1".to_owned());
+                    m
+                },
+                {
+                    let mut m = std::collections::HashMap::new();
+                    m.insert("name".to_owned(), "次项".to_owned());
+                    m.insert("value".to_owned(), "2".to_owned());
+                    m
+                },
+            ];
+            Control::new(Inner::Table(Table::build(cx, parent, cols, rows)), attrs.clone())
+        }
         "if" => {
             let node = cx.create_child(parent, NodeData::Div);
             container_defaults(cx, node, "Div");
@@ -553,7 +593,7 @@ fn is_deferred(tag: &str) -> bool {
 fn is_container(tag: &str) -> bool {
     matches!(
         tag,
-        "Div" | "Column" | "Row" | "Grid" | "Center" | "Scroll" | "Card" | "Collapse" | "if" | "for"
+        "Div" | "Column" | "Row" | "Grid" | "Center" | "Scroll" | "Card" | "Collapse" | "Drawer" | "if" | "for"
     )
 }
 

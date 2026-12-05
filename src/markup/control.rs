@@ -8,8 +8,9 @@
 
 use crate::dom::{Display, Dom, Element, Style};
 use crate::widget::{
-    Alert, Avatar, Badge, Breadcrumb, Button, Card, Checkbox, Collapse, Ctx, Empty, Input, InputNumber, Link, List,
-    Loading, Pagination, Progress, RadioGroup, Select, Slider, Statistic, Steps, Switch, Tabs, Tag, Text,
+    Alert, Avatar, Badge, Breadcrumb, Button, Card, Checkbox, Collapse, Ctx, Drawer, DrawerSide, Empty, Input,
+    InputNumber, Link, List, Loading, Pagination, Progress, RadioGroup, Select, Slider, Statistic, Steps, Switch,
+    Table, Tabs, Tag, TagInput, Text, TreeSelect, TreeNode,
 };
 
 use super::custom::CustomWidget;
@@ -101,6 +102,10 @@ pub(crate) enum Inner {
     Steps(Steps),
     Pagination(Pagination),
     Breadcrumb(Breadcrumb),
+    Drawer(Drawer),
+    TagInput(TagInput),
+    TreeSelect(TreeSelect),
+    Table(Table),
     Custom(Box<dyn CustomWidget>),
 }
 
@@ -188,6 +193,10 @@ impl Control {
             Inner::Steps(s) => s.root,
             Inner::Pagination(p) => p.root,
             Inner::Breadcrumb(b) => b.root,
+            Inner::Drawer(d) => d.root,
+            Inner::TagInput(t) => t.root,
+            Inner::TreeSelect(t) => t.root,
+            Inner::Table(t) => t.root,
             Inner::Custom(c) => c.node(),
         }
     }
@@ -200,6 +209,7 @@ impl Control {
         match &self.inner {
             Inner::Card(card) => card.body,
             Inner::Collapse(collapse) => collapse.content,
+            Inner::Drawer(drawer) => drawer.panel,
             Inner::Custom(custom) => custom.content_parent(),
             _ => self.node(),
         }
@@ -321,8 +331,15 @@ impl Control {
         match &mut self.inner {
             Inner::Switch(switch) => switch.set_on(cx, value),
             Inner::Checkbox(checkbox) => checkbox.set_checked(cx, value),
+            Inner::Drawer(drawer) => {
+                if value {
+                    drawer.open(cx);
+                } else {
+                    drawer.close(cx);
+                }
+            }
             Inner::Custom(custom) => custom.set_bool(cx, value),
-            other => panic!("{} 不支持 on/checked 绑定", kind_of(other)),
+            other => panic!("{} 不支持 on/checked/open 绑定", kind_of(other)),
         }
     }
 
@@ -555,6 +572,10 @@ fn kind_of(inner: &Inner) -> &'static str {
         Inner::Steps(_) => "<Steps>",
         Inner::Pagination(_) => "<Pagination>",
         Inner::Breadcrumb(_) => "<Breadcrumb>",
+        Inner::Drawer(_) => "<Drawer>",
+        Inner::TagInput(_) => "<TagInput>",
+        Inner::TreeSelect(_) => "<TreeSelect>",
+        Inner::Table(_) => "<Table>",
         Inner::Custom(_) => "<自定义>",
     }
 }
