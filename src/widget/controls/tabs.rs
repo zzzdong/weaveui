@@ -239,6 +239,34 @@ impl Widget for TabsWidget {
     }
 }
 
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Tabs {
+    fn kind(&self) -> &'static str {
+        "<Tabs>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_number(&mut self, cx: &mut Ctx<'_>, value: f64) {
+        self.select(cx, value as usize);
+    }
+    fn index_of(&self, node: Element) -> Option<usize> {
+        Tabs::index_of(self, node)
+    }
+    fn row_node(&self, index: usize) -> Option<Element> {
+        self.row_root(index)
+    }
+    fn choose(&mut self, cx: &mut Ctx<'_>, index: Option<usize>) {
+        match index {
+            Some(i) => self.select(cx, i),
+            None => panic!("<Tabs> 没有空选中状态，`choose` 需要具体下标"),
+        }
+    }
+}
+
 fn tab_style(theme: &UiTheme, mode: TabsTheme, active: bool, hovered: bool) -> Style {
     let mut layout = LayoutStyle::default();
     let mut visual = VisualStyle::default();

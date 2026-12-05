@@ -160,3 +160,25 @@ impl Widget for TextWidget {
         Self::render(cx, self.root, self.state.get());
     }
 }
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Text {
+    fn kind(&self) -> &'static str {
+        "<Text>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_text(&mut self, cx: &mut Ctx<'_>, value: &str) {
+        Text::set_text(self, cx, value);
+    }
+    fn set_color(&mut self, cx: &mut Ctx<'_>, token: TextToken) {
+        Text::set_color(self, cx, token);
+    }
+    fn set_color_value(&mut self, cx: &mut Ctx<'_>, color: Color) {
+        Text::set_color_value(self, cx, color);
+    }
+}

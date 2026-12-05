@@ -119,3 +119,19 @@ impl Widget for ProgressWidget {
         self.render(cx);
     }
 }
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Progress {
+    fn kind(&self) -> &'static str {
+        "<Progress>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_number(&mut self, cx: &mut Ctx<'_>, value: f64) {
+        self.set_value(cx, value);
+    }
+}

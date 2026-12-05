@@ -148,3 +148,16 @@ impl Widget for BreadcrumbWidget {
         self.apply(cx);
     }
 }
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Breadcrumb {
+    fn kind(&self) -> &'static str {
+        "<Breadcrumb>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+}

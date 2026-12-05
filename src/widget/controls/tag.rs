@@ -122,3 +122,19 @@ impl Widget for TagWidget {
         self.render(cx);
     }
 }
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Tag {
+    fn kind(&self) -> &'static str {
+        "<Tag>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_text(&mut self, cx: &mut Ctx<'_>, value: &str) {
+        Tag::set_text(self, cx, value);
+    }
+}

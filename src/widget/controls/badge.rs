@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use super::util::font_spec;
 use crate::dom::{AlignItems, Element, FlexDirection, JustifyContent, LayoutStyle, Length, NodeData};
-use crate::widget::controls::util::{Attrs, u32_attr};
 use crate::geom::Corners;
+use crate::widget::controls::util::{Attrs, u32_attr};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{ControlTone, FontToken, RadiusToken};
 
@@ -108,5 +108,26 @@ impl Widget for BadgeWidget {
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
         Self::render(cx, self.root, self.state.get());
+    }
+}
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Badge {
+    fn kind(&self) -> &'static str {
+        "<Badge>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_number(&mut self, cx: &mut Ctx<'_>, value: f64) {
+        let count = if value.is_finite() {
+            Some(value.max(0.0).round() as u32)
+        } else {
+            None
+        };
+        self.set_count(cx, count);
     }
 }

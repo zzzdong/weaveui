@@ -141,3 +141,16 @@ impl Widget for LinkWidget {
         self.render(cx);
     }
 }
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Link {
+    fn kind(&self) -> &'static str {
+        "<Link>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+}

@@ -62,8 +62,7 @@ impl Select {
     pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
         let labels = item_list(attrs);
         let labels_refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
-        let selected = crate::widget::controls::util::attr(attrs, "selected")
-            .and_then(|v| v.parse::<usize>().ok());
+        let selected = crate::widget::controls::util::attr(attrs, "selected").and_then(|v| v.parse::<usize>().ok());
         Self::build(cx, parent, &labels_refs, selected)
     }
 
@@ -441,5 +440,35 @@ impl Widget for SelectWidget {
         let state = self.state.get();
         self.parts.render_trigger(cx, state);
         self.parts.render_options(cx, state);
+    }
+}
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Select {
+    fn kind(&self) -> &'static str {
+        "<Select>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_number(&mut self, cx: &mut Ctx<'_>, value: f64) {
+        if let Some(index) = (value as usize).checked_sub(0) {
+            self.select(cx, index);
+        }
+    }
+    fn index_of(&self, node: Element) -> Option<usize> {
+        self.option_at(node)
+    }
+    fn row_node(&self, index: usize) -> Option<Element> {
+        self.option_root(index)
+    }
+    fn choose(&mut self, cx: &mut Ctx<'_>, index: Option<usize>) {
+        match index {
+            Some(i) => self.select(cx, i),
+            None => panic!("<Select> 没有空选中状态，`choose` 需要具体下标"),
+        }
     }
 }

@@ -164,3 +164,16 @@ impl Widget for TreeSelectWidget {
         true
     }
 }
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for TreeSelect {
+    fn kind(&self) -> &'static str {
+        "<TreeSelect>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+}

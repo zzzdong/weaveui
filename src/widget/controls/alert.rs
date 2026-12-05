@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use super::util::{attr as util_attr, font_spec};
 use crate::dom::{AlignItems, Element, FlexDirection, Icon, LayoutStyle, NodeData, PointerEvents};
-use crate::widget::controls::util::Attrs;
 use crate::geom::{Corners, Edges, Size};
+use crate::widget::controls::util::Attrs;
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{ControlTone, FontToken, RadiusToken, ShadowToken, TextToken};
 
@@ -158,5 +158,21 @@ impl Widget for AlertWidget {
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
         self.render(cx);
+    }
+}
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Alert {
+    fn kind(&self) -> &'static str {
+        "<Alert>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_text(&mut self, cx: &mut Ctx<'_>, value: &str) {
+        Alert::set_text(self, cx, value);
     }
 }

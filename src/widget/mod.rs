@@ -21,7 +21,7 @@
 
 mod arena;
 mod component;
-mod controls;
+pub mod controls;
 mod ctx;
 mod router;
 mod shortcuts;

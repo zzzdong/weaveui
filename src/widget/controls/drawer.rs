@@ -12,9 +12,9 @@ use crate::dom::{
     OverlaySpec, PointerEvents, RawCommand,
 };
 use crate::geom::Corners;
+use crate::widget::controls::util::{Attrs, attr as util_attr};
 use crate::widget::ctx::{Ctx, OverlayHandle, Widget};
 use crate::widget::theme::{BgToken, RadiusToken, ShadowToken};
-use crate::widget::controls::util::{Attrs, attr as util_attr};
 
 /// Drawer 句柄——宿主持有，往里塞子节点或开/关面板。
 ///
@@ -204,6 +204,29 @@ impl Widget for DrawerWidget {
                 false
             }
             _ => true,
+        }
+    }
+}
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Drawer {
+    fn kind(&self) -> &'static str {
+        "<Drawer>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn content_parent(&self) -> Element {
+        self.panel
+    }
+    fn set_bool(&mut self, cx: &mut Ctx<'_>, value: bool) {
+        if value {
+            self.open(cx);
+        } else {
+            self.close(cx);
         }
     }
 }

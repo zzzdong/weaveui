@@ -110,3 +110,19 @@ impl Widget for StatisticWidget {
         self.render(cx);
     }
 }
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Statistic {
+    fn kind(&self) -> &'static str {
+        "<Statistic>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_text(&mut self, cx: &mut Ctx<'_>, value: &str) {
+        self.set_value(cx, value);
+    }
+}

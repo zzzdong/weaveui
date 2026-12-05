@@ -150,3 +150,16 @@ impl Widget for TagInputWidget {
         true
     }
 }
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for TagInput {
+    fn kind(&self) -> &'static str {
+        "<TagInput>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+}

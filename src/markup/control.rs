@@ -7,14 +7,18 @@
 //! （`<if>` 的 `test` 绑定写在这里，不能被 `sync` 抹掉）。
 
 use crate::dom::{Display, Dom, Element, Style};
-use crate::widget::{
-    Alert, Avatar, Badge, Breadcrumb, Button, Card, Checkbox, Collapse, Ctx, Drawer, Empty, Input, InputNumber, Link,
-    List, Loading, Pagination, Progress, RadioGroup, Select, Slider, Statistic, Steps, Switch, Table, TableRowData,
-    Tabs, Tag, TagInput, Text, TreeSelect,
-};
+use crate::widget::controls::util::CustomWidget;
+use crate::widget::{Ctx, TableRowData};
 
-use super::custom::CustomWidget;
 use super::{build, style};
+
+// ============================================================================
+// WidgetHandle / NodeHandle / CustomAdapter —— 已迁到 widget::controls::util
+// ============================================================================
+// 这里 re-export 保持 crate::markup::WidgetHandle 等公开路径不变。
+
+pub use crate::widget::controls::util::WidgetHandle;
+pub(crate) use crate::widget::controls::util::{CustomAdapter, NodeHandle};
 
 /// 结构节点的**主题基线**：`sync` 时按当前主题重算。
 ///
@@ -63,7 +67,7 @@ impl Structural {
 
 /// 一个 XML 元素构造出的控件（或纯结构节点）。
 pub struct Control {
-    inner: Inner,
+    inner: Box<dyn WidgetHandle>,
     /// 原始样式声明（`(属性名, 属性值)`），`sync` 时重放。
     style: Vec<(String, String)>,
     /// 显隐绑定的三态：`None` = XML 没声明（保留 `<Div display="none">` 等声明），
@@ -71,86 +75,41 @@ pub struct Control {
     visible: Option<bool>,
     /// 结构节点的主题基线。
     baseline: Baseline,
-    /// 分页器当前页的视图缓存（帮助 `index_of` / `page_root` 在无 `Ctx` 的上下文里工作）。
-    page: usize,
-}
-
-pub(crate) enum Inner {
-    Node(Element),
-    Text(Text),
-    Button(Button),
-    Tag(Tag),
-    Badge(Badge),
-    Avatar(Avatar),
-    Link(Link),
-    Loading(Loading),
-    Progress(Progress),
-    Statistic(Statistic),
-    Input(Input),
-    InputNumber(InputNumber),
-    Switch(Switch),
-    Checkbox(Checkbox),
-    Slider(Slider),
-    Select(Select),
-    Tabs(Tabs),
-    Alert(Alert),
-    Card(Card),
-    Collapse(Collapse),
-    Empty(Empty),
-    List(List),
-    RadioGroup(RadioGroup),
-    Steps(Steps),
-    Pagination(Pagination),
-    Breadcrumb(Breadcrumb),
-    Drawer(Drawer),
-    TagInput(TagInput),
-    TreeSelect(TreeSelect),
-    Table(Table),
-    Custom(Box<dyn CustomWidget>),
 }
 
 impl Control {
-    pub(crate) fn new(inner: Inner, style: Vec<(String, String)>) -> Self {
+    pub(crate) fn new(inner: Box<dyn WidgetHandle>, style: Vec<(String, String)>) -> Self {
         Self {
             inner,
             style,
             visible: None,
             baseline: Baseline::None,
-            page: 1,
         }
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn with_page(mut self, page: usize) -> Self {
-        self.page = page.max(1);
-        self
     }
 
     /// 结构节点（无控件对象，但有主题基线要重算）。
     pub(crate) fn structural(node: Element, style: Vec<(String, String)>, baseline: Baseline) -> Self {
         Self {
-            inner: Inner::Node(node),
+            inner: Box::new(NodeHandle(node)),
             style,
             visible: None,
             baseline,
-            page: 1,
         }
     }
 
     /// 自定义标签构造出的控件（`markup::register_custom`）。
     pub(crate) fn custom(widget: Box<dyn CustomWidget>, style: Vec<(String, String)>) -> Self {
         Self {
-            inner: Inner::Custom(widget),
+            inner: Box::new(CustomAdapter(widget)),
             style,
             visible: None,
             baseline: Baseline::None,
-            page: 1,
         }
     }
 
     /// 是否自定义标签：样式 / 提示由控件自己在 `build` 里应用。
     pub(crate) fn is_custom(&self) -> bool {
-        matches!(self.inner, Inner::Custom(_))
+        self.inner.kind() == "<自定义>"
     }
 
     /// 附加主题基线（文本等由构造函数产出的节点用）。
@@ -167,39 +126,7 @@ impl Control {
     /// 控件根节点。
     #[must_use]
     pub fn node(&self) -> Element {
-        match &self.inner {
-            Inner::Node(id) => *id,
-            Inner::Text(t) => t.root,
-            Inner::Button(b) => b.root,
-            Inner::Tag(t) => t.root,
-            Inner::Badge(b) => b.root,
-            Inner::Avatar(a) => a.root,
-            Inner::Link(l) => l.root,
-            Inner::Loading(l) => l.root,
-            Inner::Progress(p) => p.root,
-            Inner::Statistic(s) => s.root,
-            Inner::Input(f) => f.root,
-            Inner::InputNumber(n) => n.root,
-            Inner::Switch(s) => s.root,
-            Inner::Checkbox(c) => c.root,
-            Inner::Slider(s) => s.root,
-            Inner::Select(s) => s.root,
-            Inner::Tabs(t) => t.root,
-            Inner::Alert(a) => a.root,
-            Inner::Card(c) => c.root,
-            Inner::Collapse(c) => c.root,
-            Inner::Empty(e) => e.root,
-            Inner::List(l) => l.root,
-            Inner::RadioGroup(r) => r.root,
-            Inner::Steps(s) => s.root,
-            Inner::Pagination(p) => p.root,
-            Inner::Breadcrumb(b) => b.root,
-            Inner::Drawer(d) => d.root,
-            Inner::TagInput(t) => t.root,
-            Inner::TreeSelect(t) => t.root,
-            Inner::Table(t) => t.root,
-            Inner::Custom(c) => c.node(),
-        }
+        self.inner.node()
     }
 
     /// 子节点应该挂到哪个节点：绝大多数是根节点，`Card` 是内容区。
@@ -207,13 +134,7 @@ impl Control {
     /// XML 的作者不需要知道这件事——`<Card>` 里的子元素自动进入 body。
     #[must_use]
     pub fn content_parent(&self) -> Element {
-        match &self.inner {
-            Inner::Card(card) => card.body,
-            Inner::Collapse(collapse) => collapse.content,
-            Inner::Drawer(drawer) => drawer.panel,
-            Inner::Custom(custom) => custom.content_parent(),
-            _ => self.node(),
-        }
+        self.inner.content_parent()
     }
 
     /// `key` 是否是这个控件内部的文本输入节点。
@@ -222,11 +143,7 @@ impl Control {
     /// 不是控件根；绑定层据此把 `TextChanged` 映射回 `on-change`。
     #[must_use]
     pub fn is_text_input(&self, key: Element) -> bool {
-        match &self.inner {
-            Inner::Input(field) => field.root == key,
-            Inner::InputNumber(number) => number.input_root() == key,
-            _ => false,
-        }
+        self.inner.is_text_input(key)
     }
 
     /// 命中步进按钮时执行一次步进，返回新的文本值；不是步进按钮返回 `None`。
@@ -235,59 +152,27 @@ impl Control {
     /// 后续 `on-change` 动作就能像手输文本一样拿到新值。
     #[must_use]
     pub fn step_from_click(&self, cx: &mut Ctx<'_>, key: Element) -> Option<String> {
-        let Inner::InputNumber(number) = &self.inner else {
-            return None;
-        };
-        let delta = if number.is_inc(key) {
-            1.0
-        } else if number.is_dec(key) {
-            -1.0
-        } else {
-            return None;
-        };
-        number.step(cx, delta);
-        Some(number.value(cx).to_string())
+        self.inner.step_from_click(cx, key)
     }
 
     /// 写文本（`text` 绑定）。字符串化由调用方完成。
     pub fn set_text(&mut self, cx: &mut Ctx<'_>, value: &str) {
-        match &mut self.inner {
-            Inner::Text(text) => text.set_text(cx, value),
-            Inner::Button(button) => button.set_label(cx, value),
-            Inner::Tag(tag) => tag.set_text(cx, value),
-            Inner::Avatar(avatar) => avatar.set_text(cx, value),
-            Inner::Loading(loading) => loading.set_message(cx, Some(value)),
-            Inner::Statistic(statistic) => statistic.set_value(cx, value),
-            Inner::Alert(alert) => alert.set_text(cx, value),
-            Inner::Link(_) => panic!("<Link> 不支持 text 绑定（文案只在构造期生效）"),
-            Inner::Custom(custom) => custom.set_text(cx, value),
-            other => panic!("{} 不支持 text 绑定", kind_of(other)),
-        }
+        self.inner.set_text(cx, value);
     }
 
     /// 用主题 token 写文字色（仅 `<Text>` 控件）。
     pub fn set_color(&mut self, cx: &mut Ctx<'_>, token: crate::widget::TextToken) {
-        match &mut self.inner {
-            Inner::Text(text) => text.set_color(cx, token),
-            other => panic!("{} 不支持 color 绑定", kind_of(other)),
-        }
+        self.inner.set_color(cx, token);
     }
 
     /// 用原始颜色值写文字色（仅 `<Text>` 控件）。
     pub fn set_color_value(&mut self, cx: &mut Ctx<'_>, color: crate::geom::Color) {
-        match &mut self.inner {
-            Inner::Text(text) => text.set_color_value(cx, color),
-            other => panic!("{} 不支持 color_value 绑定", kind_of(other)),
-        }
+        self.inner.set_color_value(cx, color);
     }
 
     /// 写输入框文本（`value` 绑定 + 字符串字段）。
     pub fn set_str(&mut self, cx: &mut Ctx<'_>, value: &str) {
-        match &mut self.inner {
-            Inner::Input(field) => field.set_value(cx, value),
-            Inner::Custom(custom) => custom.set_str(cx, value),
-            other => panic!("{} 不支持字符串 value 绑定", kind_of(other)),
-        }
+        self.inner.set_str(cx, value);
     }
 
     /// 写一个"类型未知"的值（重复区行模板的 `value` 绑定）。
@@ -300,66 +185,22 @@ impl Control {
 
     /// 写数值（`value` 绑定 + 数值字段）。
     pub fn set_number(&mut self, cx: &mut Ctx<'_>, value: f64) {
-        match &mut self.inner {
-            Inner::Slider(slider) => slider.set_value(cx, value),
-            Inner::Progress(progress) => progress.set_value(cx, value),
-            Inner::InputNumber(number) => number.set_value(cx, value),
-            Inner::Steps(steps) => steps.set_current(cx, index(value)),
-            Inner::Pagination(pagination) => {
-                self.page = index(value).max(1);
-                pagination.set_page(cx, self.page);
-            }
-            // `selected="{index}"`：把"该选第几个"也走同一条数值写入
-            Inner::Tabs(tabs) => tabs.select(cx, index(value)),
-            Inner::Select(select) => select.select(cx, index(value)),
-            Inner::RadioGroup(group) => group.select(cx, index(value)),
-            Inner::List(list) => list.select(cx, Some(index(value))),
-            Inner::Badge(badge) => {
-                let count = if value.is_finite() {
-                    Some(value.max(0.0).round() as u32)
-                } else {
-                    None
-                };
-                badge.set_count(cx, count);
-            }
-            Inner::Custom(custom) => custom.set_number(cx, value),
-            other => panic!("{} 不支持数值 value 绑定", kind_of(other)),
-        }
+        self.inner.set_number(cx, value);
     }
 
     /// 写布尔（`on` / `checked` 绑定）。
     pub fn set_bool(&mut self, cx: &mut Ctx<'_>, value: bool) {
-        match &mut self.inner {
-            Inner::Switch(switch) => switch.set_on(cx, value),
-            Inner::Checkbox(checkbox) => checkbox.set_checked(cx, value),
-            Inner::Drawer(drawer) => {
-                if value {
-                    drawer.open(cx);
-                } else {
-                    drawer.close(cx);
-                }
-            }
-            Inner::Custom(custom) => custom.set_bool(cx, value),
-            other => panic!("{} 不支持 on/checked/open 绑定", kind_of(other)),
-        }
+        self.inner.set_bool(cx, value);
     }
 
     /// 写启用态（`disabled` 绑定，取反）。
     pub fn set_enabled(&mut self, cx: &mut Ctx<'_>, enabled: bool) {
-        match &mut self.inner {
-            Inner::Button(button) => button.set_disabled(cx, !enabled),
-            Inner::Input(field) => field.set_disabled(cx, !enabled),
-            Inner::Custom(custom) => custom.set_enabled(cx, enabled),
-            other => panic!("{} 不支持 disabled 绑定", kind_of(other)),
-        }
+        self.inner.set_enabled(cx, enabled);
     }
 
     /// 按钮激活态（工具栏开关按钮用）；其它控件 panic。
     pub fn set_active(&mut self, cx: &mut Ctx<'_>, active: bool) {
-        match &self.inner {
-            Inner::Button(button) => button.set_active(cx, active),
-            other => panic!("{} 不支持激活态", kind_of(other)),
-        }
+        self.inner.set_active(cx, active);
     }
 
     /// 写显隐（`<if test>`）。切 `display`，子树保留。
@@ -373,32 +214,23 @@ impl Control {
 
     /// 写 Table 行数据（列定义保持不变）。
     pub fn set_rows(&mut self, cx: &mut Ctx<'_>, rows: Vec<TableRowData>) {
-        match &mut self.inner {
-            Inner::Table(table) => table.set_rows(cx, rows),
-            inner => panic!("{} 不支持 rows 绑定", kind_of(inner)),
-        }
+        self.inner.set_rows(cx, rows);
     }
 
     /// 折叠面板当前是否展开（其它控件返回 `None`）。
     #[must_use]
     pub fn is_expanded(&self, store: &Dom) -> Option<bool> {
-        match &self.inner {
-            Inner::Collapse(collapse) => Some(collapse.is_expanded(store)),
-            _ => None,
-        }
+        self.inner.is_expanded(store)
     }
 
     /// 主题变化：先重建主题基线（结构节点也走这条路），再让控件重写自管样式，
     /// 最后重放 XML 声明与显隐——顺序不能换，否则 XML 覆盖值会被基线冲掉。
     pub fn sync(&mut self, cx: &mut Ctx<'_>) {
-        if let Inner::Custom(widget) = &mut self.inner {
-            widget.sync(cx);
-            // Custom 控件先写 baseline（新主题），再重放 XML style override 覆盖。
-            // 以前只调 widget.sync 不 apply style → 主题 dirty 后 XML override 被吃掉。
-            let node = self.node();
+        let node = self.node();
+        if self.inner.kind() == "<自定义>" {
+            self.inner.sync(cx);
             style::apply(cx, node, self.style.as_slice());
         } else {
-            let node = self.node();
             build::rebase(cx, node, &self.baseline);
             style::apply(cx, node, self.style.as_slice());
         }
@@ -408,70 +240,32 @@ impl Control {
     /// 复合控件的行节点 → 下标（动作载荷）。
     #[must_use]
     pub fn index_of(&self, node: Element) -> Option<usize> {
-        match &self.inner {
-            Inner::Tabs(tabs) => tabs.index_of(node),
-            Inner::Select(select) => select.option_at(node),
-            Inner::List(list) => list.index_of(node),
-            Inner::RadioGroup(group) => group.index_of(node),
-            Inner::Pagination(pagination) => pagination.index_of(node, self.page),
-            _ => None,
-        }
+        self.inner.index_of(node)
     }
 
     /// 复合控件当前选中项（读控件状态；VM 侧的"该选哪个"另说）。
     #[must_use]
     pub fn selected_index(&self) -> Option<usize> {
-        match &self.inner {
-            Inner::Pagination(_) => Some(self.page),
-            _ => None,
-        }
+        self.inner.selected_index()
     }
 
     /// 步骤条第 `index` 个标记节点。
     #[must_use]
     pub fn mark_root(&self, index: usize) -> Option<Element> {
-        match &self.inner {
-            Inner::Steps(steps) => steps.mark_root(index),
-            _ => None,
-        }
+        self.inner.mark_root(index)
     }
 
     /// 复合控件的第 `index` 个行节点（动作反查、锚定浮层、测试用）。
     #[must_use]
     pub fn row_node(&self, index: usize) -> Option<Element> {
-        match &self.inner {
-            Inner::Tabs(tabs) => tabs.row_root(index),
-            Inner::Select(select) => select.option_root(index),
-            Inner::List(list) => list.row_root(index),
-            Inner::RadioGroup(group) => group.row_root(index),
-            Inner::Pagination(pagination) => pagination.page_root(index, self.page),
-            _ => None,
-        }
+        self.inner.row_node(index)
     }
 
     /// 复合控件选中某一项（宿主拿到 `Action::Pick(index)` 后调用）。
     ///
     /// `None` 对 `List` 表示取消选中；其余控件没有"空选中"状态，会 panic。
     pub fn choose(&mut self, cx: &mut Ctx<'_>, index: Option<usize>) {
-        let Some(index) = index else {
-            // 只有 `List` 有"空选中"状态。
-            if let Inner::List(list) = &mut self.inner {
-                list.select(cx, None);
-                return;
-            }
-            panic!("{} 没有空选中状态，`choose` 需要具体下标", kind_of(&self.inner));
-        };
-        match &mut self.inner {
-            Inner::Tabs(tabs) => tabs.select(cx, index),
-            Inner::Select(select) => select.select(cx, index),
-            Inner::RadioGroup(group) => group.select(cx, index),
-            Inner::List(list) => list.select(cx, Some(index)),
-            Inner::Pagination(pagination) => {
-                self.page = index.max(1);
-                pagination.set_page(cx, self.page);
-            }
-            other => panic!("{} 不支持选择", kind_of(other)),
-        }
+        self.inner.choose(cx, index);
     }
 
     fn write_display(&mut self, cx: &mut Ctx<'_>) {
@@ -479,8 +273,8 @@ impl Control {
         let Some(visible) = self.visible else {
             return;
         };
-        if let Inner::Custom(widget) = &mut self.inner {
-            widget.set_visible(cx, visible);
+        if self.inner.kind() == "<自定义>" {
+            self.inner.set_visible(cx, visible);
             return;
         }
         let node = self.node();
@@ -552,48 +346,3 @@ macro_rules! int_values {
 }
 
 int_values!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
-
-fn kind_of(inner: &Inner) -> &'static str {
-    match inner {
-        Inner::Node(_) => "结构节点",
-        Inner::Text(_) => "<Text>",
-        Inner::Button(_) => "<Button>",
-        Inner::Tag(_) => "<Tag>",
-        Inner::Badge(_) => "<Badge>",
-        Inner::Avatar(_) => "<Avatar>",
-        Inner::Link(_) => "<Link>",
-        Inner::Loading(_) => "<Loading>",
-        Inner::Progress(_) => "<Progress>",
-        Inner::Statistic(_) => "<Statistic>",
-        Inner::Input(_) => "<Input>",
-        Inner::InputNumber(_) => "<InputNumber>",
-        Inner::Switch(_) => "<Switch>",
-        Inner::Checkbox(_) => "<Checkbox>",
-        Inner::Slider(_) => "<Slider>",
-        Inner::Select(_) => "<Select>",
-        Inner::Tabs(_) => "<Tabs>",
-        Inner::Alert(_) => "<Alert>",
-        Inner::Card(_) => "<Card>",
-        Inner::Collapse(_) => "<Collapse>",
-        Inner::Empty(_) => "<Empty>",
-        Inner::List(_) => "<List>",
-        Inner::RadioGroup(_) => "<RadioGroup>",
-        Inner::Steps(_) => "<Steps>",
-        Inner::Pagination(_) => "<Pagination>",
-        Inner::Breadcrumb(_) => "<Breadcrumb>",
-        Inner::Drawer(_) => "<Drawer>",
-        Inner::TagInput(_) => "<TagInput>",
-        Inner::TreeSelect(_) => "<TreeSelect>",
-        Inner::Table(_) => "<Table>",
-        Inner::Custom(_) => "<自定义>",
-    }
-}
-
-/// 数值 → 下标（负数与非有限值归零）。
-fn index(value: f64) -> usize {
-    if value.is_finite() {
-        value.max(0.0).round() as usize
-    } else {
-        0
-    }
-}

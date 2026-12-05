@@ -160,3 +160,19 @@ impl Widget for LoadingWidget {
         matches!(command, RawCommand::Timer { tag, .. } if *tag == self.tag())
     }
 }
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Loading {
+    fn kind(&self) -> &'static str {
+        "<Loading>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_text(&mut self, cx: &mut Ctx<'_>, value: &str) {
+        self.set_message(cx, Some(value));
+    }
+}

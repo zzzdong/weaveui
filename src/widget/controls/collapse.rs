@@ -3,12 +3,14 @@
 //! 展开态住在 DOM：内容容器的 `display` 就是唯一真源，收起只隐藏、不删子树。
 
 use super::util::{attr as util_attr, font_spec};
+#[cfg(feature = "markup")]
+use crate::dom::Dom;
 use crate::dom::{
     AlignItems, Display, Element, EventFlow, FlexDirection, Icon, JustifyContent, NodeData, PointerEvents, RawCommand,
     UiEvent, UiEventKind,
 };
-use crate::widget::controls::util::{Attrs, bool_attr};
 use crate::geom::{Corners, Edges};
+use crate::widget::controls::util::{Attrs, bool_attr};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, BorderToken, FontToken, RadiusToken, TextToken};
 
@@ -188,5 +190,24 @@ impl Widget for CollapseWidget {
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
         self.apply_header(cx);
+    }
+}
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Collapse {
+    fn kind(&self) -> &'static str {
+        "<Collapse>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn content_parent(&self) -> Element {
+        self.content
+    }
+    fn is_expanded(&self, store: &Dom) -> Option<bool> {
+        Some(Collapse::is_expanded(self, store))
     }
 }

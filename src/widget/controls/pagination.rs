@@ -312,6 +312,45 @@ impl Widget for PaginationWidget {
     }
 }
 
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Pagination {
+    fn kind(&self) -> &'static str {
+        "<Pagination>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_number(&mut self, cx: &mut Ctx<'_>, value: f64) {
+        let page = if value.is_finite() {
+            value.max(0.0).round() as usize
+        } else {
+            0
+        };
+        self.set_page(cx, page.max(1));
+    }
+    fn index_of(&self, node: Element) -> Option<usize> {
+        let state = self.state.get();
+        Pagination::index_of(self, node, state.page)
+    }
+    fn row_node(&self, index: usize) -> Option<Element> {
+        let state = self.state.get();
+        Pagination::page_root(self, index, state.page)
+    }
+    fn choose(&mut self, cx: &mut Ctx<'_>, index: Option<usize>) {
+        match index {
+            Some(i) => self.set_page(cx, i.max(1)),
+            None => panic!("<Pagination> 没有空选中状态，`choose` 需要具体下标"),
+        }
+    }
+    fn selected_index(&self) -> Option<usize> {
+        let state = self.state.get();
+        Some(state.page)
+    }
+}
+
 fn arrow(cx: &mut Ctx<'_>, parent: Element, icon: Icon) -> Element {
     let root = cx.create_child(parent, NodeData::Div);
     let glyph = cx.create_child(root, NodeData::Icon { icon, size: 16.0 });

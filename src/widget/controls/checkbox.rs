@@ -9,8 +9,8 @@ use crate::dom::{
     AlignItems, Cursor, Element, EventFlow, FlexDirection, Icon, JustifyContent, Length, NodeData, TextVerticalAnchor,
     UiEvent, UiEventKind, VisualStyle,
 };
-use crate::widget::controls::util::{Attrs, bool_attr};
 use crate::geom::{Corners, Edges, Size};
+use crate::widget::controls::util::{Attrs, bool_attr};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, BorderToken, FontToken, PaddingLr, RadiusToken, Shade, SizeToken, TextToken};
 
@@ -234,5 +234,21 @@ impl Widget for CheckboxWidget {
     fn sync(&mut self, cx: &mut Ctx<'_>) {
         let checked = Self::is_checked(cx, self.boxed);
         self.apply_box(cx, self.boxed, checked, self.hovered);
+    }
+}
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Checkbox {
+    fn kind(&self) -> &'static str {
+        "<Checkbox>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_bool(&mut self, cx: &mut Ctx<'_>, value: bool) {
+        self.set_checked(cx, value);
     }
 }

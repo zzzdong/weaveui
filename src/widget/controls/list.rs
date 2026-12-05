@@ -43,8 +43,7 @@ impl List {
     pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
         let items = item_list(attrs);
         let items_refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
-        let selected = crate::widget::controls::util::attr(attrs, "selected")
-            .and_then(|v| v.parse::<usize>().ok());
+        let selected = crate::widget::controls::util::attr(attrs, "selected").and_then(|v| v.parse::<usize>().ok());
         Self::build(cx, parent, &items_refs, selected)
     }
 
@@ -222,5 +221,30 @@ impl Widget for ListWidget {
         for position in 0..self.rows.len() {
             Self::render_row(cx, &self.rows, position, state);
         }
+    }
+}
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for List {
+    fn kind(&self) -> &'static str {
+        "<List>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_number(&mut self, cx: &mut Ctx<'_>, value: f64) {
+        self.select(cx, Some(value as usize));
+    }
+    fn index_of(&self, node: Element) -> Option<usize> {
+        List::index_of(self, node)
+    }
+    fn row_node(&self, index: usize) -> Option<Element> {
+        self.row_root(index)
+    }
+    fn choose(&mut self, cx: &mut Ctx<'_>, index: Option<usize>) {
+        self.select(cx, index);
     }
 }

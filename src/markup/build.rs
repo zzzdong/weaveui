@@ -21,7 +21,7 @@ use crate::widget::{
     TextToken, TokenValue, TreeSelect, UiTheme,
 };
 
-use super::control::{Baseline, Control, Inner, Structural};
+use super::control::{Baseline, Control, NodeHandle, Structural};
 use super::custom;
 use super::style;
 
@@ -306,17 +306,17 @@ fn element(
         }
         "Text" => {
             let font = attr(&attrs, "font").map(str::to_owned);
-            Control::new(Inner::Text(text_control(cx, parent, el, &attrs)), attrs.clone())
+            Control::new(Box::new(text_control(cx, parent, el, &attrs)), attrs.clone())
                 .with_baseline(Baseline::Text { font })
         }
-        "Button" => Control::new(Inner::Button(button_control(cx, parent, el, &attrs)), attrs.clone()),
-        "Tag" => Control::new(Inner::Tag(Tag::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "Badge" => Control::new(Inner::Badge(Badge::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "Avatar" => Control::new(Inner::Avatar(Avatar::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "Link" => Control::new(Inner::Link(Link::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "Loading" => Control::new(Inner::Loading(Loading::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "Progress" => Control::new(Inner::Progress(Progress::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "Statistic" => Control::new(Inner::Statistic(Statistic::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Button" => Control::new(Box::new(button_control(cx, parent, el, &attrs)), attrs.clone()),
+        "Tag" => Control::new(Box::new(Tag::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Badge" => Control::new(Box::new(Badge::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Avatar" => Control::new(Box::new(Avatar::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Link" => Control::new(Box::new(Link::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Loading" => Control::new(Box::new(Loading::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Progress" => Control::new(Box::new(Progress::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Statistic" => Control::new(Box::new(Statistic::from_xml(cx, parent, &attrs)), attrs.clone()),
         "Divider" => {
             let divider = Divider::build(cx, parent);
             Control::structural(divider.root, attrs.clone(), Baseline::Divider)
@@ -326,28 +326,28 @@ fn element(
             let icon = icon_of(name);
             let size = f64_attr(&attrs, "size", icon.default_size());
             let node = cx.create_child(parent, NodeData::Icon { icon, size });
-            Control::new(Inner::Node(node), attrs.clone())
+            Control::new(Box::new(NodeHandle(node)), attrs.clone())
         }
-        "Input" => Control::new(Inner::Input(Input::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "InputNumber" => Control::new(Inner::InputNumber(InputNumber::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "Switch" => Control::new(Inner::Switch(Switch::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "Checkbox" => Control::new(Inner::Checkbox(Checkbox::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "Slider" => Control::new(Inner::Slider(Slider::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "Select" => Control::new(Inner::Select(Select::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "Tabs" => Control::new(Inner::Tabs(Tabs::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "Alert" => Control::new(Inner::Alert(Alert::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "Card" => Control::new(Inner::Card(Card::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "Collapse" => Control::new(Inner::Collapse(Collapse::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "Empty" => Control::new(Inner::Empty(Empty::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "List" => Control::new(Inner::List(List::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "RadioGroup" => Control::new(Inner::RadioGroup(RadioGroup::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "Steps" => Control::new(Inner::Steps(Steps::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "Pagination" => Control::new(Inner::Pagination(Pagination::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "Breadcrumb" => Control::new(Inner::Breadcrumb(Breadcrumb::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "Drawer" => Control::new(Inner::Drawer(Drawer::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "TagInput" => Control::new(Inner::TagInput(TagInput::build(cx, parent)), attrs.clone()),
-        "TreeSelect" => Control::new(Inner::TreeSelect(TreeSelect::from_xml(cx, parent, &attrs)), attrs.clone()),
-        "Table" => Control::new(Inner::Table(Table::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Input" => Control::new(Box::new(Input::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "InputNumber" => Control::new(Box::new(InputNumber::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Switch" => Control::new(Box::new(Switch::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Checkbox" => Control::new(Box::new(Checkbox::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Slider" => Control::new(Box::new(Slider::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Select" => Control::new(Box::new(Select::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Tabs" => Control::new(Box::new(Tabs::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Alert" => Control::new(Box::new(Alert::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Card" => Control::new(Box::new(Card::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Collapse" => Control::new(Box::new(Collapse::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Empty" => Control::new(Box::new(Empty::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "List" => Control::new(Box::new(List::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "RadioGroup" => Control::new(Box::new(RadioGroup::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Steps" => Control::new(Box::new(Steps::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Pagination" => Control::new(Box::new(Pagination::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Breadcrumb" => Control::new(Box::new(Breadcrumb::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Drawer" => Control::new(Box::new(Drawer::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "TagInput" => Control::new(Box::new(TagInput::build(cx, parent)), attrs.clone()),
+        "TreeSelect" => Control::new(Box::new(TreeSelect::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Table" => Control::new(Box::new(Table::from_xml(cx, parent, &attrs)), attrs.clone()),
         "if" => {
             let node = cx.create_child(parent, NodeData::Div);
             container_defaults(cx, node, "Div");

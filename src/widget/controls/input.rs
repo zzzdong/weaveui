@@ -10,8 +10,8 @@ use crate::dom::{
     AlignItems, Cursor, DismissPolicy, EditAction, Element, EventFlow, FlexDirection, JustifyContent, LayoutStyle,
     Length, NodeData, OverlaySpec, PointerEvents, RawCommand, TextVerticalAnchor, UiEvent, UiEventKind,
 };
-use crate::widget::controls::util::{Attrs, bool_attr};
 use crate::geom::{Corners, Edges};
+use crate::widget::controls::util::{Attrs, bool_attr};
 use crate::widget::ctx::{Ctx, OverlayHandle, Widget};
 use crate::widget::theme::{
     BgToken, BorderToken, ColorToken, ControlHeight, FontToken, PaddingLr, RadiusToken, Ramp, Shade, SizeToken,
@@ -378,5 +378,27 @@ impl Widget for InputWidget {
         let disabled = Self::is_disabled(cx, self.root);
         Self::apply(cx, self.root, self.hovered, self.focused, disabled);
         self.render_menu(cx);
+    }
+}
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Input {
+    fn kind(&self) -> &'static str {
+        "<Input>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_str(&mut self, cx: &mut Ctx<'_>, value: &str) {
+        self.set_value(cx, value);
+    }
+    fn set_enabled(&mut self, cx: &mut Ctx<'_>, enabled: bool) {
+        self.set_disabled(cx, !enabled);
+    }
+    fn is_text_input(&self, key: Element) -> bool {
+        self.root == key
     }
 }

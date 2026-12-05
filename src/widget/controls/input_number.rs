@@ -272,3 +272,33 @@ fn stepper(cx: &mut Ctx<'_>, parent: Element, glyph: &str) -> Element {
     cx.set_visual(label, text_visual);
     button
 }
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for InputNumber {
+    fn kind(&self) -> &'static str {
+        "<InputNumber>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_number(&mut self, cx: &mut Ctx<'_>, value: f64) {
+        self.set_value(cx, value);
+    }
+    fn is_text_input(&self, key: Element) -> bool {
+        self.input_root() == key
+    }
+    fn step_from_click(&self, cx: &mut Ctx<'_>, key: Element) -> Option<String> {
+        if self.is_inc(key) {
+            self.step(cx, 1.0);
+            Some(self.value(cx).to_string())
+        } else if self.is_dec(key) {
+            self.step(cx, -1.0);
+            Some(self.value(cx).to_string())
+        } else {
+            None
+        }
+    }
+}

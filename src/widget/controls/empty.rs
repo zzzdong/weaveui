@@ -111,3 +111,19 @@ impl Widget for EmptyWidget {
         self.render(cx);
     }
 }
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Empty {
+    fn kind(&self) -> &'static str {
+        "<Empty>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_text(&mut self, cx: &mut Ctx<'_>, value: &str) {
+        Empty::set_text(self, cx, value);
+    }
+}

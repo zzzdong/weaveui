@@ -3,8 +3,8 @@
 //! 打开状态住在 DOM：拇指的 `left` 是唯一真源。实例只保留 hover。
 
 use crate::dom::{Cursor, Element, EventFlow, Length, NodeData, PointerEvents, UiEvent, UiEventKind};
-use crate::widget::controls::util::{Attrs, bool_attr};
 use crate::geom::Corners;
+use crate::widget::controls::util::{Attrs, bool_attr};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, ControlHeight, Shade, SizeToken, TextToken};
 
@@ -182,5 +182,21 @@ impl Widget for SwitchWidget {
     fn sync(&mut self, cx: &mut Ctx<'_>) {
         let on = Self::is_on(cx, self.thumb);
         self.write_on(cx, self.root, self.thumb, on, self.hovered);
+    }
+}
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Switch {
+    fn kind(&self) -> &'static str {
+        "<Switch>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_bool(&mut self, cx: &mut Ctx<'_>, value: bool) {
+        self.set_on(cx, value);
     }
 }

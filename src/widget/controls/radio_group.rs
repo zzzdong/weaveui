@@ -270,3 +270,31 @@ impl Widget for RadioGroupWidget {
         self.render_all(cx);
     }
 }
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for RadioGroup {
+    fn kind(&self) -> &'static str {
+        "<RadioGroup>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_number(&mut self, cx: &mut Ctx<'_>, value: f64) {
+        self.select(cx, value as usize);
+    }
+    fn index_of(&self, node: Element) -> Option<usize> {
+        RadioGroup::index_of(self, node)
+    }
+    fn row_node(&self, index: usize) -> Option<Element> {
+        self.row_root(index)
+    }
+    fn choose(&mut self, cx: &mut Ctx<'_>, index: Option<usize>) {
+        match index {
+            Some(i) => self.select(cx, i),
+            None => panic!("<RadioGroup> 没有空选中状态，`choose` 需要具体下标"),
+        }
+    }
+}

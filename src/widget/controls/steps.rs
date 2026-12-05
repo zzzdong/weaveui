@@ -197,3 +197,22 @@ impl Widget for StepsWidget {
         Self::render(cx, &self.marks, &self.labels, current);
     }
 }
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Steps {
+    fn kind(&self) -> &'static str {
+        "<Steps>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_number(&mut self, cx: &mut Ctx<'_>, value: f64) {
+        self.set_current(cx, value as usize);
+    }
+    fn mark_root(&self, index: usize) -> Option<Element> {
+        Steps::mark_root(self, index)
+    }
+}

@@ -46,7 +46,7 @@ mod tag_input;
 mod text;
 mod tree;
 mod tree_select;
-mod util;
+pub(crate) mod util;
 mod virtual_list;
 
 pub use alert::{Alert, AlertTheme};
@@ -90,4 +90,6 @@ pub use tag_input::TagInput;
 pub use text::Text;
 pub use tree::{Tree, TreeAction, TreeNode};
 pub use tree_select::TreeSelect;
+#[cfg(feature = "markup")]
+pub use util::CustomWidget;
 pub use virtual_list::{VirtualList, VirtualListAction};

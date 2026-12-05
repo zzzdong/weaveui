@@ -13,40 +13,8 @@ use std::rc::Rc;
 use crate::dom::Element;
 use crate::widget::Ctx;
 
-/// XML 自定义标签构造出的控件句柄。
-///
-/// 只暴露绑定层需要的五种写入；控件自身的 tick / 事件 / 命令由它挂载的
-/// `Component` 承担，不经过这里。
-pub trait CustomWidget: 'static {
-    /// 控件根节点。
-    fn node(&self) -> Element;
-
-    /// 子元素应该挂到哪个节点（默认根节点）。
-    fn content_parent(&self) -> Element {
-        self.node()
-    }
-
-    /// `text` 绑定。
-    fn set_text(&mut self, _cx: &mut Ctx<'_>, _value: &str) {}
-
-    /// 字符串 `value` 绑定。
-    fn set_str(&mut self, _cx: &mut Ctx<'_>, _value: &str) {}
-
-    /// 数值 `value` 绑定。
-    fn set_number(&mut self, _cx: &mut Ctx<'_>, _value: f64) {}
-
-    /// 布尔绑定（`on` / `checked`）。
-    fn set_bool(&mut self, _cx: &mut Ctx<'_>, _value: bool) {}
-
-    /// `disabled` 绑定。
-    fn set_enabled(&mut self, _cx: &mut Ctx<'_>, _enabled: bool) {}
-
-    /// `<if test>` 显隐。
-    fn set_visible(&mut self, _cx: &mut Ctx<'_>, _visible: bool) {}
-
-    /// 主题切换时的幂等重写（挂载了 `Component` 的控件通常不需要）。
-    fn sync(&mut self, _cx: &mut Ctx<'_>) {}
-}
+// CustomWidget trait 已迁到 widget::controls::util，这里 re-export 保持公开 API 路径不变。
+pub use crate::widget::controls::util::CustomWidget;
 
 /// 标签 → 控件工厂。参数：宿主 `Ctx`、父节点、原始属性表。
 pub type CustomFactory = Rc<dyn for<'a, 'b> Fn(&'a mut Ctx<'b>, Element, &[(String, String)]) -> Box<dyn CustomWidget>>;

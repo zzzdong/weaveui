@@ -39,8 +39,16 @@ pub struct Table {
 impl Table {
     pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, _attrs: &Attrs) -> Self {
         let cols = vec![
-            TableColumn { key: "name".into(), title: "名称".into(), width: 120.0 },
-            TableColumn { key: "value".into(), title: "值".into(), width: 120.0 },
+            TableColumn {
+                key: "name".into(),
+                title: "名称".into(),
+                width: 120.0,
+            },
+            TableColumn {
+                key: "value".into(),
+                title: "值".into(),
+                width: 120.0,
+            },
         ];
         let rows: Vec<TableRowData> = vec![HashMap::from([
             ("name".to_string(), "项目".to_string()),
@@ -215,5 +223,21 @@ impl Widget for TableWidget {
         let state = self.state.borrow().clone();
         let TableState { columns, rows } = state;
         self.render_from(cx, &columns, &rows);
+    }
+}
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Table {
+    fn kind(&self) -> &'static str {
+        "<Table>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_rows(&mut self, cx: &mut Ctx<'_>, rows: Vec<TableRowData>) {
+        Table::set_rows(self, cx, rows);
     }
 }

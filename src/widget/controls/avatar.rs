@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use super::util::{attr as util_attr, font_spec};
 use crate::dom::{AlignItems, Element, JustifyContent, LayoutStyle, Length, NodeData};
-use crate::widget::controls::util::{Attrs, f64_attr};
 use crate::geom::Corners;
+use crate::widget::controls::util::{Attrs, f64_attr};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{ColorToken, Family, FontToken, RadiusToken, Shade, TextToken};
 
@@ -106,5 +106,21 @@ impl Widget for AvatarWidget {
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
         self.render(cx);
+    }
+}
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Avatar {
+    fn kind(&self) -> &'static str {
+        "<Avatar>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_text(&mut self, cx: &mut Ctx<'_>, value: &str) {
+        Avatar::set_text(self, cx, value);
     }
 }

@@ -403,3 +403,25 @@ impl Widget for ButtonWidget {
         self.render(cx, self.state.get());
     }
 }
+
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::WidgetHandle;
+
+#[cfg(feature = "markup")]
+impl WidgetHandle for Button {
+    fn kind(&self) -> &'static str {
+        "<Button>"
+    }
+    fn node(&self) -> Element {
+        self.root
+    }
+    fn set_text(&mut self, cx: &mut Ctx<'_>, value: &str) {
+        self.set_label(cx, value);
+    }
+    fn set_enabled(&mut self, cx: &mut Ctx<'_>, enabled: bool) {
+        self.set_disabled(cx, !enabled);
+    }
+    fn set_active(&mut self, cx: &mut Ctx<'_>, active: bool) {
+        Button::set_active(self, cx, active);
+    }
+}
