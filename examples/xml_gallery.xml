@@ -96,6 +96,18 @@
     </for>
     <Button id="add_row" label="+ 添加一行" on-click="AddRow"/>
     <Button id="open_confirm" label="打开 Dialog" variant="outline" on-click="OpenConfirm"/>
+    <Button id="open_drawer" label="打开 Drawer" variant="outline" on-click="OpenDrawer"/>
+
+    <Text font="@font-title-medium" text="选择扩展"/>
+    <Row gap="12" wrap="wrap" align="center">
+      <TreeSelect id="tree_select"/>
+      <TagInput id="tag_input"/>
+    </Row>
+
+    <Text font="@font-title-medium" text="数据展示"/>
+    <Row gap="12" wrap="wrap" align="center">
+      <Table id="table"/>
+    </Row>
   </Scroll>
 
   <Dialog id="confirm" open="{confirm_open}" on-dismiss="CloseConfirm">
@@ -105,4 +117,12 @@
       <Button id="confirm_cancel" label="取消" variant="outline" on-click="CloseConfirm"/>
     </Row>
   </Dialog>
+
+  <Drawer id="drawer" side="right" open="{show_drawer}">
+    <Column gap="12">
+      <Text font="@font-title-medium" text="Drawer 面板内容"/>
+      <Text text="这里是 Drawer 里的正文，由 XML 子节点提供。"/>
+      <Button id="close_drawer" label="关闭 Drawer" on-click="CloseDrawer"/>
+    </Column>
+  </Drawer>
 </Column>

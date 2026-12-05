@@ -2251,7 +2251,7 @@ fn attr_of(name: &str) -> Option<Attr> {
         "text" => Some(Attr::Text),
         // `current`（Steps）/ `page`（Pagination）/ `selected`（复合控件）都是数值写入
         "value" | "current" | "page" | "selected" => Some(Attr::Value),
-        "on" | "checked" => Some(Attr::OnOff),
+        "on" | "checked" | "open" => Some(Attr::OnOff),
         "disabled" => Some(Attr::Disabled),
         "test" => Some(Attr::Test),
         _ => None,
