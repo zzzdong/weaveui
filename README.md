@@ -119,6 +119,15 @@ fn main() {
 markup 尚未接入 `Space` / `VirtualList` / `Tree` / `MenuBar` / `MenuItem` / `Message`，
 这六个只在纯代码 Gallery 中演示；XML 版的对应位置改用 `Row` / `Column` / `<if>` 等标签。
 
+控件列表（41 个，命名对齐 TDesign）：
+
+`Text` / `Button` / `Column` / `Row` / `Grid` / `Center` / `Space` / `Divider` / `Tag` /
+`Progress` / `Checkbox` / `Switch` / `RadioGroup` / `Tabs` / `List` / `VirtualList` /
+`Tree` / `TreeSelect` / `Select` / `Drawer` / `TagInput` / `MenuItem` / `MenuBar` / `Slider` /
+`Scroll` / `Message` / `Loading` / `Alert` / `Avatar` / `Badge` / `Breadcrumb` / `Card` /
+`Collapse` / `Empty` / `Link` / `Pagination` / `Statistic` / `Steps` / `Input` / `InputNumber` /
+`Table`。
+
 ## XML 视图 + ViewModel（feature `markup`）
 
 结构可以用 XML 描述（标签 = 现有控件），**XML 里的每个动作生成命令接口的一个方法**，
@@ -178,8 +187,17 @@ XML 里 `<Window id="settings" open="{show}" vm="SettingsVm" title="设置" widt
   `cx.open_overlay_for(button.handle(cx).id, OverlaySpec::anchored(button.root))`，
   卸载用 `cx.unmount(button.handle(cx))`。
 - **控件自动派发**：全部公开控件（含 `Button` / `Input` / `Tabs` / `Select` / `MenuBar` /
-  `VirtualList` / `Tree` / `Message`，以及 `Card` / `Row` / `Column` / `Grid` / `Scroll` 等容器）
-  都是 `WidgetTree` 实例，事件与主题同步由框架派发；宿主只维护业务状态并调用 setter。
+  `VirtualList` / `Tree` / `Drawer` / `TagInput` / `TreeSelect` / `Table` / `Link` / `Message`，
+  以及 `Card` / `Row` / `Column` / `Grid` / `Scroll` 等容器）都是 `WidgetTree` 实例，
+  事件与主题同步由框架派发；宿主只维护业务状态并调用 setter。
 - **原地改，不重建**：展开/收起、增删行都是 `Ctx` 的结构变更，DOM 在写入点记损伤。
+- **过渡动画（enter-only）**：控件 hover 进入时 0.2s 淡入，离开瞬时恢复；
+  `Button` / `Checkbox` / `Switch` / `Tabs` 都走这套规则。
+  静止帧零开销——没有活跃 `Transition` 时 `run_transitions` 零 damage。
+- **拖放负载**：`DragPayload` 四个变体——`Text`（业务 id 或文本）/ `Url`（URL）/
+  `NodeId`（内部 WidgetId，Tree 重排）/ `File`（文件路径）；运行时只 pass-through，
+  业务控件按需 `match`。
+- **子控件动作通道**：`LinkAction::Clicked` / `TreeAction::Selected` / `TabsAction::Changed` 等
+  统一走 `Ctx::notify_parent` + `Component::on_child_action`，不把载荷塞进 `RawCommand`。
 - **底座职责单一**：`layout`（Taitank flex）、`text` / `editor`（独占 Parley）、
   `render`（场景 IR + vello_cpu 区域渲染）、`scene`（DOM → 场景）、`platform`（窗口与上屏）。

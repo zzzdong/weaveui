@@ -156,6 +156,12 @@ pub trait Component: 'static {
   `Runtime::component_mut::<T>(id)` 取回业务状态。
 - 向上动作：子控件 `Ctx::notify_parent(action)`，父实例
   `on_child_action` 可继续上报；不要编码进 `RawCommand`。
+  典型动作：`LinkAction::Clicked(String)` / `TreeAction::Selected(u64)` /
+  `TabsAction::Changed(usize)` / `DrawerAction::Closed`。
+- `DragPayload` 是纯值 enum，不携带平台对象或 `Any`：
+  `Text(Arc<str>)` 业务 id 或文本、`Url(Arc<str>)` URL 字符串、
+  `NodeId(WidgetId)` 内部节点引用（Tree 重排等）、`File(Arc<str>)` 文件路径。
+  Runtime 只 pass-through，业务控件按需 `match`。
 
 ### 4.2 `Ctx` 写接口
 
@@ -190,13 +196,14 @@ pub trait Component: 'static {
   实例 id 由 `Node.owner` 反查，不存第二份身份。
 - 需要跟主题重算的配置（variant / 选中项）放共享 `Rc<Cell>`，句柄与实例读同一份。
 
-控件列表（37 个，命名对齐 TDesign）：
+控件列表（41 个，命名对齐 TDesign）：
 
 `Text` / `Button` / `Column` / `Row` / `Grid` / `Center` / `Space` / `Divider` / `Tag` /
 `Progress` / `Checkbox` / `Switch` / `RadioGroup` / `Tabs` / `List` / `VirtualList` /
-`Tree` / `Select` / `MenuItem` / `MenuBar` / `Slider` / `Scroll` / `Message` / `Loading` /
-`Alert` / `Avatar` / `Badge` / `Breadcrumb` / `Card` / `Collapse` / `Empty` / `Link` /
-`Pagination` / `Statistic` / `Steps` / `Input` / `InputNumber`。
+`Tree` / `TreeSelect` / `Select` / `Drawer` / `TagInput` / `MenuItem` / `MenuBar` / `Slider` /
+`Scroll` / `Message` / `Loading` / `Alert` / `Avatar` / `Badge` / `Breadcrumb` / `Card` /
+`Collapse` / `Empty` / `Link` / `Pagination` / `Statistic` / `Steps` / `Input` / `InputNumber` /
+`Table`。
 
 另有管理型辅助 `MessageHost`（统一管理多条 `Message` 的堆叠与回收）。
 
@@ -205,6 +212,16 @@ pub trait Component: 'static {
   必须发生在控件自己的 `Ctx` 里，否则 `take_owners` 会把它当成"被删子树里的控件"卸载。
 - 是否有展开箭头由 `TreeNode::expandable` 决定，不由 `children` 是否为空推出：
   懒加载目录用 `TreeNode::lazy` 先给箭头，子项到达后再 `set_nodes` 补上。
+- `Drawer` 同 Dialog 架构：共享 `Rc<Cell<DrawerState>>`，面板在"隐藏根 ↔ overlay 根"之间
+  搬迁；贴窗口四边由 `OverlaySpec::window_side(side)` + `Placement::WindowSide` 实现，
+  Left/Right 宽 400，Top/Bottom 高 500。
+- `TreeSelect` = Select overlay + Tree：trigger 点击开 anchored overlay（同 Select 模式），
+  overlay 内嵌 `Tree::build`；Tree 选中后 `on_child_action` 捕获 `TreeAction::Selected(u64)`，
+  反查 `TreeNode.label` 写入 trigger。
+- `Table` 轻量实现：header row + 偶数行条纹（`BgToken::Container`），不做滚动、不做行选择；
+  数据通过 `Table::set_columns` / `set_rows` 写入，`sync` 时 clear + render。
+- `TagInput`：flex-wrap 容器 + 末尾 TextInput，输入逗号/分号/回车切 Tag（Div + Text + Close 图标）；
+  MVP 不做 delete（Close 图标只是视觉），Tag 顺序从末尾 append。
 
 ### 4.4 浮层
 
@@ -213,6 +230,9 @@ pub trait Component: 'static {
 - `OverlayHandle { key, root, owner }`：`owner` 决定 `OverlayDismiss` 落点与卸载级联。
 - `DismissPolicy`：`None` / `Escape` / `Outside` / `All`；关不关由控件收到
   `OverlayDismiss` 后决定。
+- `OverlaySpec` 定位：`anchored(Element)`（跟随控件）/ `window_side(OverlaySide)`（贴窗口
+  左/右/上/下边）/ `center`（窗口居中）。`Drawer` 用 `window_side`，`Dialog` / `TreeSelect`
+  用 `center` / `anchored`。
 - 顶部居中消息按声明顺序纵向堆叠；Tooltip 是 Runtime 自建的 0.5s 延时浮层。
 
 ### 4.5 定时器
@@ -282,11 +302,33 @@ pub trait Component: 'static {
 ### 6.4 帧流水线
 
 ```text
-事件 → 命令 → tick → 布局 → 渲染
+事件 → 命令 → tick → run_transitions → drain invalidations → 布局 → 渲染
 ```
 
 顺序不可换。`Runtime::run_frame` 只做编排；交互策略在 `runtime/overlay.rs` 与原语行为。
 事件处理集中在 `handle_raw_event`，主循环不再散落策略。
+
+`run_transitions` 在 Widget `tick` 之后、`drain invalidations` 之前推进所有活跃
+过渡。每个 transition 每帧累加 `elapsed += dt`，到期自动移出注册表；任一节点仍活跃时
+merge `Wake::Now` 确保下一帧继续推进。静止帧零开销：`active_transitions` 表空时
+`run_transitions` 零 damage。
+
+#### 过渡系统核心机制
+
+- `VisualStyle.transition_duration`：节点声明的过渡时长（秒）。`0.0` = 无过渡。
+- `Dom::set_visual` **三重条件拦截**：`old.transition > 0` && `new.transition > 0` &&
+  `has_interpolatable_diff`（background / border_color / border_dash / corner_radius /
+  color / opacity 有差异）。三条件都满足时建 `Transition` 进注册表，否则直接写值。
+- `Transition` 结构：`start` / `end` / `elapsed` + `tick(dt)` 插值，到期后 `retarget`
+  可无缝接下一目标值。
+- `TransitionEasing`：Linear / EaseIn / EaseOut / EaseInOut，因子函数 `factor(t)`。
+
+#### 控件 enter-only 不对称规则
+
+所有已迁移控件（`Button` / `Checkbox` / `Switch` / `Tabs`）统一：
+hover 进入 0.2s 淡入（`prev=false, cur=true → 0.2`），hover 离开瞬时恢复（其它情况 → 0.0）。
+这样 Widget 静止时 `transition_duration = 0.0`，不触发过渡拦截。
+pressed / disabled / active 全程关过渡。
 
 ### 6.5 结构删除闭环
 
@@ -541,12 +583,19 @@ setter 不比较、永远置位。
 - `List` 保留全量行（大列表用 `VirtualList`，固定行高）。
 - `VirtualList` 不支持可变行高。
 - `Tree` 展开 / 收起重建可见行。
+- `Drawer` / `Dialog` 面板内部不支持嵌套浮层（overlay root 里不能再 `open_overlay_for`）。
+- `TreeSelect` 只做单选、不支持搜索过滤（需自行在 Tree 上加搜索行）。
+- `Table` MVP：无滚动、无排序、无行选择、无列宽拖拽。
+- `TagInput` MVP：Close 图标纯视觉、不支持 backspace 删除、只从末尾 append。
+- `Link` hover 变色，无下划线；hover 色 = brand hover 色。
 - 损伤是单矩形并集：相距很远的两处同时变化会退化为较大重画。
 - 布局脏边界内整棵子树重建（`FlexNode` 不复用）。
 - `Layout::size_is_stable` 零尺寸启发式的已知取舍。
-- markup 未支持 `MenuBar` / `MenuItem` / `Tree` / `Message` / `Image` 标签。
+- markup 未支持 `MenuBar` / `MenuItem` / `Tree` / `TreeSelect` / `Drawer` / `Table` / `TagInput` / `Message` / `Image` 标签。
 - `<Dialog>` 只能放主视图；面板里不支持 `<for>`。
 - `<Window>` 只能放主视图；子窗口不支持内联内容。
+- 过渡系统目前只有 `Button` / `Checkbox` / `Switch` / `Tabs` 迁移到 enter-only 规则；
+  新控件如 `Drawer` / `TreeSelect` overlay 开合动画尚未接入。
 - `tdesign_icons.rs` 是约 1 MB 生成静态表，影响编译时间；运行时几何已用 `Arc` 共享。
 - `CJK` 文本会触发 parley 缺断行数据警告；做中文前先解决 segmentation 数据。
 
@@ -557,7 +606,7 @@ setter 不比较、永远置位。
 - **单一真源**：结构 / 样式 / 原语状态 / 几何只在 `Dom`；逻辑父子只在 `WidgetTree`。
 - **唯一写入口**：业务经 `Ctx`；写入权 = 自己的逻辑子树。
 - **失效由写者报告**：`Invalidations` / `Effect` 汇入同一 `Damage` / `layout_dirty`。
-- **帧顺序固定**：事件 → 命令 → tick → 布局 → 渲染；静止帧零开销。
+- **帧顺序固定**：事件 → 命令 → tick → run_transitions → drain invalidations → 布局 → 渲染；静止帧零开销。
 - **损伤是单个物理矩形并集**；逻辑矩形先 `to_physical`；`blit` 覆盖不是混合。
 - **几何唯一来源**：`layout.bounds()`；`Layout.subtree` 只用于命中剪枝。
 - **文本单向回流**：测量排版 → `TextState.shape` → 绘制复用；绘制期不重排。
