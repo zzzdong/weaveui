@@ -287,3 +287,226 @@ impl WidgetHandle for CustomAdapter {
         self.0.sync(cx);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn attrs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    // ========================================================================
+    // attr / bool_attr / f64_attr / usize_attr / u32_attr
+    // ========================================================================
+
+    #[test]
+    fn attr_finds_exact_name() {
+        let a = attrs(&[("color", "red"), ("size", "12")]);
+        assert_eq!(attr(&a, "color"), Some("red"));
+        assert_eq!(attr(&a, "size"), Some("12"));
+    }
+
+    #[test]
+    fn attr_returns_none_for_missing() {
+        let a = attrs(&[("color", "red")]);
+        assert_eq!(attr(&a, "nope"), None);
+    }
+
+    #[test]
+    fn bool_attr_true_variants() {
+        for lit in ["true", "TRUE", "True", "on", "ON", "1"] {
+            let a = attrs(&[("checked", lit)]);
+            assert!(bool_attr(&a, "checked", false), "字面量 {lit} 应解析为 true");
+        }
+    }
+
+    #[test]
+    fn bool_attr_false_variants() {
+        for lit in ["false", "FALSE", "off", "OFF", "0"] {
+            let a = attrs(&[("checked", lit)]);
+            assert!(!bool_attr(&a, "checked", true), "字面量 {lit} 应解析为 false");
+        }
+    }
+
+    #[test]
+    fn bool_attr_default_when_missing_or_garbage() {
+        let missing = attrs(&[]);
+        assert!(bool_attr(&missing, "x", true));
+        assert!(!bool_attr(&missing, "x", false));
+        let garbage = attrs(&[("x", "maybe")]);
+        assert!(bool_attr(&garbage, "x", true));
+        assert!(!bool_attr(&garbage, "x", false));
+    }
+
+    #[test]
+    fn f64_attr_parses_and_falls_back() {
+        let good = attrs(&[("v", "2.75")]);
+        assert!((f64_attr(&good, "v", 0.0) - 2.75_f64).abs() < 1e-9);
+        let bad = attrs(&[("v", "abc")]);
+        assert_eq!(f64_attr(&bad, "v", 2.5), 2.5);
+        let missing = attrs(&[]);
+        assert_eq!(f64_attr(&missing, "v", 1.0), 1.0);
+    }
+
+    #[test]
+    fn usize_attr_parses_and_falls_back() {
+        let good = attrs(&[("n", "42")]);
+        assert_eq!(usize_attr(&good, "n", 0), 42);
+        let negative = attrs(&[("n", "-1")]);
+        assert_eq!(usize_attr(&negative, "n", 99), 99);
+        let float_lit = attrs(&[("n", "3.14")]);
+        assert_eq!(usize_attr(&float_lit, "n", 7), 7);
+    }
+
+    #[test]
+    fn u32_attr_parses_and_falls_back() {
+        let good = attrs(&[("n", "100")]);
+        assert_eq!(u32_attr(&good, "n", 0), 100);
+        let overflow = attrs(&[("n", "999999999999999999")]);
+        assert_eq!(u32_attr(&overflow, "n", 3), 3);
+    }
+
+    // ========================================================================
+    // item_list — 多属性名合并 + 去空 + trim
+    // ========================================================================
+
+    #[test]
+    fn item_list_supports_items_alias() {
+        let a = attrs(&[("items", "A, B, C")]);
+        assert_eq!(item_list(&a), vec!["A", "B", "C"]);
+    }
+
+    #[test]
+    fn item_list_supports_options_alias() {
+        let a = attrs(&[("options", "on, off")]);
+        assert_eq!(item_list(&a), vec!["on", "off"]);
+    }
+
+    #[test]
+    fn item_list_supports_tabs_steps_crumbs() {
+        let a = attrs(&[("tabs", "首页,设置")]);
+        assert_eq!(item_list(&a), vec!["首页", "设置"]);
+        let b = attrs(&[("steps", "one, two, three")]);
+        assert_eq!(item_list(&b), vec!["one", "two", "three"]);
+        let c = attrs(&[("crumbs", "a,b")]);
+        assert_eq!(item_list(&c), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn item_list_skips_empty_entries() {
+        let a = attrs(&[("items", ", A, , B,")]);
+        assert_eq!(item_list(&a), vec!["A", "B"]);
+    }
+
+    #[test]
+    fn item_list_first_alias_wins() {
+        // 同时给 items 和 options：items 先试，应该取 items
+        let a = attrs(&[("items", "only_items"), ("options", "only_options")]);
+        assert_eq!(item_list(&a), vec!["only_items"]);
+    }
+
+    #[test]
+    fn item_list_returns_empty_when_no_known_attr() {
+        let a = attrs(&[("color", "red"), ("size", "big")]);
+        assert!(item_list(&a).is_empty());
+    }
+
+    // ========================================================================
+    // clamp_ratio — 内部函数也应该被测试
+    // ========================================================================
+
+    #[test]
+    fn clamp_ratio_clamps_to_zero_one() {
+        assert_eq!(clamp_ratio(-0.5), 0.0);
+        assert_eq!(clamp_ratio(1.5), 1.0);
+        assert_eq!(clamp_ratio(0.5), 0.5);
+    }
+
+    #[test]
+    fn clamp_ratio_non_finite_becomes_zero() {
+        assert_eq!(clamp_ratio(f64::INFINITY), 0.0);
+        assert_eq!(clamp_ratio(f64::NEG_INFINITY), 0.0);
+        assert_eq!(clamp_ratio(f64::NAN), 0.0);
+    }
+}
+
+// ============================================================================
+// WidgetHandle / NodeHandle / CustomAdapter 单元测试（需要 markup feature）
+// ============================================================================
+//
+// WidgetHandle 默认 panic 测试需要真实 `Ctx`（trait 签名要求，即使 panic! 在函数体最
+// 前面就返回）。Runtime 生命周期阻止我们从 crate 内部测试直接构造 Ctx，所以这些测试
+// 挪到 `tests/widget_handle.rs`（集成测试有 Runtime，且 WidgetHandle 公开路径可用）。
+//
+// util.rs 这里只测不依赖 Runtime 的类型：NodeHandle / CustomAdapter。
+
+#[cfg(all(test, feature = "markup"))]
+mod widget_handle_tests {
+    use super::*;
+    use crate::dom::Element;
+
+    // ========================================================================
+    // NodeHandle — 纯 Element 包装
+    // ========================================================================
+
+    #[test]
+    fn node_handle_reports_structure_node() {
+        let node = Element::null();
+        let h = NodeHandle(node);
+        assert_eq!(h.kind(), "结构节点");
+        assert_eq!(h.node(), node);
+        assert_eq!(h.content_parent(), node);
+    }
+
+    // ========================================================================
+    // CustomAdapter — kind / node / content_parent 转发
+    // ========================================================================
+
+    #[derive(Default)]
+    struct StaticSpy;
+    impl CustomWidget for StaticSpy {
+        fn node(&self) -> Element { Element::null() }
+        fn content_parent(&self) -> Element { Element::null() }
+    }
+
+    #[test]
+    fn custom_adapter_reports_custom_kind() {
+        let adapter = CustomAdapter(Box::new(StaticSpy));
+        assert_eq!(adapter.kind(), "<自定义>");
+    }
+
+    #[test]
+    fn custom_adapter_forwards_node_and_content_parent() {
+        let adapter = CustomAdapter(Box::new(StaticSpy));
+        assert_eq!(adapter.node(), Element::null());
+        assert_eq!(adapter.content_parent(), Element::null());
+    }
+
+    // ========================================================================
+    // WidgetHandle 默认布尔 / Option 返回值（不触达 cx）
+    // ========================================================================
+
+    struct DumbWidget;
+    impl WidgetHandle for DumbWidget {
+        fn kind(&self) -> &'static str { "<Dumb>" }
+        fn node(&self) -> Element { Element::null() }
+    }
+
+    #[test]
+    fn default_content_parent_returns_node() {
+        let w = DumbWidget;
+        assert_eq!(w.content_parent(), w.node());
+    }
+
+    #[test]
+    fn default_bool_methods_return_false_or_none() {
+        let w = DumbWidget;
+        assert!(!w.is_text_input(Element::null()));
+        assert!(w.is_expanded(&crate::dom::Dom::new()).is_none());
+        assert!(w.index_of(Element::null()).is_none());
+        assert!(w.selected_index().is_none());
+        assert!(w.mark_root(0).is_none());
+        assert!(w.row_node(0).is_none());
+    }
+}
