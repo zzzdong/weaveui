@@ -8,9 +8,9 @@
 
 use crate::dom::{Display, Dom, Element, Style};
 use crate::widget::{
-    Alert, Avatar, Badge, Breadcrumb, Button, Card, Checkbox, Collapse, Ctx, Drawer, DrawerSide, Empty, Input,
-    InputNumber, Link, List, Loading, Pagination, Progress, RadioGroup, Select, Slider, Statistic, Steps, Switch,
-    Table, Tabs, Tag, TagInput, Text, TreeNode, TreeSelect,
+    Alert, Avatar, Badge, Breadcrumb, Button, Card, Checkbox, Collapse, Ctx, Drawer, Empty, Input, InputNumber, Link,
+    List, Loading, Pagination, Progress, RadioGroup, Select, Slider, Statistic, Steps, Switch, Table, Tabs, Tag,
+    TagInput, Text, TreeSelect,
 };
 
 use super::custom::CustomWidget;
