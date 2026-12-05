@@ -106,7 +106,7 @@
 
     <Text font="@font-title-medium" text="数据展示"/>
     <Row gap="12" wrap="wrap" align="center">
-      <Table id="table"/>
+      <Table id="table" rows="{table_rows}"/>
     </Row>
   </Scroll>
 

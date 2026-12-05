@@ -1,8 +1,10 @@
 //! Table — 基础表格。
 //!
-//! MVP：header row + 数据行 + 偶数行条纹。
+//! MVP：header row + 数据行 + 偶数行条纹。VM 绑定：`rows="{字段}"` / `columns="{字段}"`。
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::dom::{AlignItems, Cursor, Element, FlexDirection, JustifyContent, Length, NodeData, PointerEvents};
 use crate::geom::{Corners, Edges};
@@ -21,32 +23,53 @@ pub struct TableColumn {
 /// 行数据：key → value。
 pub type TableRowData = HashMap<String, String>;
 
+#[derive(Debug, Clone, Default)]
+struct TableState {
+    columns: Vec<TableColumn>,
+    rows: Vec<TableRowData>,
+}
+
+/// 表格句柄。通过共享状态跨帧更新数据。
 #[derive(Debug, Clone)]
 pub struct Table {
     pub root: Element,
+    state: Rc<RefCell<TableState>>,
 }
 
 impl Table {
     pub fn build(cx: &mut Ctx<'_>, parent: Element, columns: Vec<TableColumn>, rows: Vec<TableRowData>) -> Self {
-        let _handle = cx.mount_control(parent, TableWidget::new(columns, rows));
-        Self { root: _handle.root }
+        let state = Rc::new(RefCell::new(TableState { columns, rows }));
+        let _handle = cx.mount_control(parent, TableWidget::new(Rc::clone(&state)));
+        Self {
+            root: _handle.root,
+            state,
+        }
+    }
+
+    /// 换整份数据（columns + rows），重绘所有行。
+    pub fn set_data(&self, cx: &mut Ctx<'_>, columns: Vec<TableColumn>, rows: Vec<TableRowData>) {
+        *self.state.borrow_mut() = TableState { columns, rows };
+        rerender(cx, self.root, &self.state);
+    }
+
+    /// 只换行数据（列定义保持不变）。
+    pub fn set_rows(&self, cx: &mut Ctx<'_>, rows: Vec<TableRowData>) {
+        self.state.borrow_mut().rows = rows;
+        rerender(cx, self.root, &self.state);
     }
 }
 
 pub(crate) struct TableWidget {
     root: Element,
-    columns: Vec<TableColumn>,
-    rows: Vec<TableRowData>,
-    /// 已渲染的所有子节点（header row + data rows）。
+    state: Rc<RefCell<TableState>>,
     rendered: Vec<Element>,
 }
 
 impl TableWidget {
-    fn new(columns: Vec<TableColumn>, rows: Vec<TableRowData>) -> Self {
+    fn new(state: Rc<RefCell<TableState>>) -> Self {
         Self {
             root: Element::default(),
-            columns,
-            rows,
+            state,
             rendered: Vec::new(),
         }
     }
@@ -57,7 +80,7 @@ impl TableWidget {
         }
     }
 
-    fn render(&mut self, cx: &mut Ctx<'_>) {
+    fn render_from(&mut self, cx: &mut Ctx<'_>, columns: &[TableColumn], rows: &[TableRowData]) {
         let theme = cx.theme_shared();
         let header_font = font_spec(theme.font(FontToken::BodyMedium));
         let row_font = font_spec(theme.font(FontToken::BodySmall));
@@ -74,7 +97,7 @@ impl TableWidget {
             visual.background = theme.bg(BgToken::SecondaryContainer);
             visual.border_color = theme.border(BorderToken::Level2);
         });
-        for col in &self.columns {
+        for col in columns {
             let cell = cx.create_child(
                 header_row,
                 NodeData::Text {
@@ -92,7 +115,7 @@ impl TableWidget {
         self.rendered.push(header_row);
 
         // 数据行
-        for (i, row) in self.rows.iter().enumerate() {
+        for (i, row) in rows.iter().enumerate() {
             let row_node = cx.create(NodeData::Div);
             let is_even = i % 2 == 0;
             cx.edit_layout(row_node, |layout| {
@@ -112,7 +135,7 @@ impl TableWidget {
                 visual.pointer_events = PointerEvents::Auto;
             });
 
-            for col in &self.columns {
+            for col in columns {
                 let text = row.get(&col.key).cloned().unwrap_or_default();
                 let cell = cx.create_child(
                     row_node,
@@ -134,6 +157,22 @@ impl TableWidget {
     }
 }
 
+/// 重绘 root：先删所有子节点，再从 state 读 columns/rows 重建。
+fn rerender(cx: &mut Ctx<'_>, root: Element, state: &Rc<RefCell<TableState>>) {
+    // DOM 层面清掉所有子节点。
+    while let Some(child) = cx.node(root).and_then(|n| n.child_nodes().first().copied()) {
+        cx.remove(child);
+    }
+    let state_snapshot = state.borrow().clone();
+    let TableState { columns, rows } = state_snapshot;
+    let mut widget = TableWidget {
+        root,
+        state: Rc::clone(state),
+        rendered: Vec::new(),
+    };
+    widget.render_from(cx, &columns, &rows);
+}
+
 impl Widget for TableWidget {
     fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
         let theme = cx.theme_shared();
@@ -152,13 +191,17 @@ impl Widget for TableWidget {
         });
 
         self.root = root;
-        self.render(cx);
+        let state = self.state.borrow().clone();
+        let TableState { columns, rows } = state;
+        self.render_from(cx, &columns, &rows);
         root
     }
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
         // 主题重建时重绘
         self.clear(cx);
-        self.render(cx);
+        let state = self.state.borrow().clone();
+        let TableState { columns, rows } = state;
+        self.render_from(cx, &columns, &rows);
     }
 }

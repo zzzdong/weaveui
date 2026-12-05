@@ -9,8 +9,8 @@
 use crate::dom::{Display, Dom, Element, Style};
 use crate::widget::{
     Alert, Avatar, Badge, Breadcrumb, Button, Card, Checkbox, Collapse, Ctx, Drawer, Empty, Input, InputNumber, Link,
-    List, Loading, Pagination, Progress, RadioGroup, Select, Slider, Statistic, Steps, Switch, Table, Tabs, Tag,
-    TagInput, Text, TreeSelect,
+    List, Loading, Pagination, Progress, RadioGroup, Select, Slider, Statistic, Steps, Switch, Table, TableRowData,
+    Tabs, Tag, TagInput, Text, TreeSelect,
 };
 
 use super::custom::CustomWidget;
@@ -368,6 +368,14 @@ impl Control {
         }
         self.visible = Some(visible);
         self.write_display(cx);
+    }
+
+    /// 写 Table 行数据（列定义保持不变）。
+    pub fn set_rows(&mut self, cx: &mut Ctx<'_>, rows: Vec<TableRowData>) {
+        match &mut self.inner {
+            Inner::Table(table) => table.set_rows(cx, rows),
+            inner => panic!("{} 不支持 rows 绑定", kind_of(inner)),
+        }
     }
 
     /// 折叠面板当前是否展开（其它控件返回 `None`）。

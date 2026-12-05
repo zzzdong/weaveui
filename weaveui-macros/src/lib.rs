@@ -96,6 +96,7 @@ enum Attr {
     OnOff,
     Disabled,
     Test,
+    TableRows,
 }
 
 /// 解析后的绑定种类（`value` 已按字段类型细分）。
@@ -107,6 +108,7 @@ enum Kind {
     Bool,
     Enabled,
     Visible,
+    TableRows,
 }
 
 struct RawBinding {
@@ -690,6 +692,7 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
                     Attr::OnOff => quote! { row.#control.set_bool(cx, item.#field); },
                     Attr::Disabled => quote! { row.#control.set_enabled(cx, !item.#field); },
                     Attr::Test => quote! { row.#control.set_visible(cx, item.#field); },
+                    Attr::TableRows => panic!("rows 绑定不能用在 <for> 里"),
                 }
             })
             .collect();
@@ -1692,6 +1695,7 @@ fn resolve_binding(binding: &RawBinding, fields: &BTreeMap<String, Type>) -> Res
                 format!("`test` 绑定需要 bool 字段，`{}` 是 {type_name}", binding.field),
             ));
         }
+        Attr::TableRows => Kind::TableRows,
     };
     Ok(Resolved {
         node: binding.node.clone(),
@@ -1726,6 +1730,7 @@ fn apply_to(binding: &Resolved, receiver: &TokenStream2) -> TokenStream2 {
         Kind::Bool => quote! { self.#control.set_bool(cx, #value); },
         Kind::Enabled => quote! { self.#control.set_enabled(cx, !#value); },
         Kind::Visible => quote! { self.#control.set_visible(cx, #value); },
+        Kind::TableRows => quote! { self.#control.set_rows(cx, #value.clone()); },
     }
 }
 
@@ -2254,6 +2259,7 @@ fn attr_of(name: &str) -> Option<Attr> {
         "on" | "checked" | "open" => Some(Attr::OnOff),
         "disabled" => Some(Attr::Disabled),
         "test" => Some(Attr::Test),
+        "rows" => Some(Attr::TableRows),
         _ => None,
     }
 }

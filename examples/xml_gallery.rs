@@ -5,13 +5,14 @@
 //!
 //! 运行：`cargo run --example xml_gallery --features markup`（需要图形环境）。
 
+use std::collections::HashMap;
 use std::error::Error;
 use std::rc::Rc;
 
 use weaveui::dom::{Display, Element, NodeData};
 use weaveui::markup::{CustomWidget, register_custom};
 use weaveui::view_model;
-use weaveui::widget::{Ctx, MessageHost};
+use weaveui::widget::{Ctx, MessageHost, TableRowData};
 use weaveui::window::run_app;
 
 /// `<Toast text="{status}"/>`：状态文案一变就弹一条 Message。
@@ -89,6 +90,7 @@ struct GalleryVm {
     confirm_open: bool,
     show_drawer: bool,
     rows: Vec<GalleryRow>,
+    table_rows: Vec<TableRowData>,
 }
 
 impl GalleryVmCommands for GalleryVm {
@@ -215,6 +217,13 @@ fn initial_vm() -> GalleryVm {
             name: "绑 ViewModel".to_owned(),
         },
     ]);
+    let mut row1 = HashMap::new();
+    row1.insert("name".to_owned(), "首项".to_owned());
+    row1.insert("value".to_owned(), "1".to_owned());
+    let mut row2 = HashMap::new();
+    row2.insert("name".to_owned(), "次项".to_owned());
+    row2.insert("value".to_owned(), "2".to_owned());
+    vm.set_table_rows(vec![row1, row2]);
     vm
 }
 
