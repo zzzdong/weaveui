@@ -13,7 +13,7 @@ use weaveui::dom::{Display, Element, NodeData};
 use weaveui::markup::{CustomWidget, register_custom};
 use weaveui::view_model;
 use weaveui::widget::{
-    Ctx, Drawer, DrawerSide, Link, LinkAction, MessageHost, Table, TableColumn, TagInput, TreeSelect, TreeNode,
+    Ctx, Drawer, DrawerSide, MessageHost, Table, TableColumn, TagInput, TreeSelect, TreeNode,
 };
 use weaveui::window::run_app;
 
