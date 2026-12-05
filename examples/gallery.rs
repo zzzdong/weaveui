@@ -17,9 +17,10 @@ use weaveui::platform::{WindowOptions, run};
 use weaveui::runtime::Runtime;
 use weaveui::widget::{
     Alert, AlertTheme, Avatar, Badge, Breadcrumb, Button, Card, Center, Checkbox, Collapse, Column, Component,
-    ControlTone, Ctx, Dialog, Divider, Empty, Grid, Input, InputNumber, Link, List, Loading, MenuBar, MenuBarAction,
-    MenuItem, MenuItemAction, MessageHost, Pagination, Progress, RadioGroup, Row, Scroll, Select, Slider, Space,
-    Statistic, Steps, Switch, Tabs, TabsTheme, Tag, Text, Tree, TreeAction, TreeNode, VirtualList, VirtualListAction,
+    ControlTone, Ctx, Dialog, Divider, Drawer, DrawerSide, Empty, Grid, Input, InputNumber, Link, LinkAction, List,
+    Loading, MenuBar, MenuBarAction, MenuItem, MenuItemAction, MessageHost, Pagination, Progress, RadioGroup, Row,
+    Scroll, Select, Slider, Space, Statistic, Steps, Switch, Table, TableColumn, Tag, TagInput, Tabs, TabsTheme,
+    Text, Tree, TreeAction, TreeSelect, TreeNode, VirtualList, VirtualListAction,
 };
 
 const ITEMS: [&str; 4] = ["甲", "乙", "丙", "丁"];
@@ -64,6 +65,10 @@ struct Gallery {
     dialog_button: Option<Button>,
     dialog: Option<Dialog>,
     dialog_close: Option<Button>,
+    drawer_button: Option<Button>,
+    drawer: Option<Drawer>,
+    tree_select: Option<TreeSelect>,
+    table: Option<Table>,
 }
 
 impl Gallery {
@@ -225,6 +230,56 @@ impl Component for Gallery {
         self.dialog_close = Some(Button::build(cx, dialog.footer, "关闭"));
         self.dialog = Some(dialog);
 
+        self.drawer_button = Some(Button::build(cx, line, "打开 Drawer（右）"));
+        let drawer = Drawer::build(cx, line, DrawerSide::Right);
+        Text::build(cx, drawer.panel, "这是 Drawer 的内容。", FontSpec::default());
+        self.drawer = Some(drawer);
+
+        // 选择扩展
+        let group = section(cx, content, "选择扩展");
+        let line = row(cx, group);
+        self.tree_select = Some(TreeSelect::build(
+            cx,
+            line,
+            vec![
+                TreeNode::branch(1, "项目 A", vec![TreeNode::leaf(2, "任务 1"), TreeNode::leaf(3, "任务 2")]),
+                TreeNode::leaf(4, "项目 B"),
+            ],
+        ));
+        TagInput::build(cx, line);
+
+        // 数据展示
+        let group = section(cx, content, "数据展示");
+        let line = row(cx, group);
+        self.table = Some(Table::build(
+            cx,
+            line,
+            vec![
+                TableColumn { key: "name".into(), title: "名称".into(), width: 120.0 },
+                TableColumn { key: "value".into(), title: "值".into(), width: 80.0 },
+            ],
+            vec![
+                {
+                    let mut m = std::collections::HashMap::new();
+                    m.insert("name".into(), "首项".into());
+                    m.insert("value".into(), "1".into());
+                    m
+                },
+                {
+                    let mut m = std::collections::HashMap::new();
+                    m.insert("name".into(), "次项".into());
+                    m.insert("value".into(), "2".into());
+                    m
+                },
+                {
+                    let mut m = std::collections::HashMap::new();
+                    m.insert("name".into(), "尾项".into());
+                    m.insert("value".into(), "3".into());
+                    m
+                },
+            ],
+        ));
+
         self.root
     }
 
@@ -256,6 +311,12 @@ impl Component for Gallery {
                 if self.dialog_close.as_ref().is_some_and(|button| *key == button.root) {
                     if let Some(dialog) = &self.dialog {
                         dialog.close(cx);
+                    }
+                    return true;
+                }
+                if self.drawer_button.as_ref().is_some_and(|button| *key == button.root) {
+                    if let Some(drawer) = &self.drawer {
+                        drawer.open(cx);
                     }
                     return true;
                 }
@@ -355,6 +416,10 @@ impl Component for Gallery {
     }
 
     fn on_child_action(&mut self, _from: WidgetId, action: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
+        if let Some(LinkAction::Clicked(text)) = action.downcast_ref::<LinkAction>() {
+            self.notify(cx, format!("Link：{text}"));
+            return true;
+        }
         if let Some(MenuBarAction::Selected { menu, item }) = action.downcast_ref::<MenuBarAction>() {
             self.notify(cx, format!("MenuBar：菜单 {menu} / 项 {item}"));
             return true;
