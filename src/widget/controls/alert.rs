@@ -2,8 +2,9 @@
 
 use std::sync::Arc;
 
-use super::util::font_spec;
+use super::util::{attr as util_attr, font_spec};
 use crate::dom::{AlignItems, Element, FlexDirection, Icon, LayoutStyle, NodeData, PointerEvents};
+use crate::widget::controls::util::Attrs;
 use crate::geom::{Corners, Edges, Size};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{ControlTone, FontToken, RadiusToken, ShadowToken, TextToken};
@@ -20,6 +21,17 @@ pub enum AlertTheme {
     Warning,
     /// 错误 / 危险。
     Error,
+}
+
+impl AlertTheme {
+    pub fn from_xml_attr(value: Option<&str>) -> Self {
+        match value {
+            Some("success") => Self::Success,
+            Some("warning") => Self::Warning,
+            Some("error") => Self::Error,
+            _ => Self::Info,
+        }
+    }
 }
 
 /// 告警条句柄。
@@ -41,6 +53,13 @@ pub(crate) struct AlertWidget {
 }
 
 impl Alert {
+    /// 从 XML 属性创建告警。
+    pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
+        let kind = AlertTheme::from_xml_attr(util_attr(attrs, "kind"));
+        let message = util_attr(attrs, "message").unwrap_or("");
+        Self::build(cx, parent, kind, message)
+    }
+
     /// 在父节点下建一条告警。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, kind: AlertTheme, message: &str) -> Self {
         let handle = cx.mount_control(parent, AlertWidget::new(kind));

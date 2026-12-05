@@ -2,8 +2,9 @@
 
 use std::sync::Arc;
 
-use super::util::font_spec;
+use super::util::{attr as util_attr, font_spec};
 use crate::dom::{AlignItems, Element, JustifyContent, LayoutStyle, Length, NodeData};
+use crate::widget::controls::util::{Attrs, f64_attr};
 use crate::geom::Corners;
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{ColorToken, Family, FontToken, RadiusToken, Shade, TextToken};
@@ -26,6 +27,13 @@ pub(crate) struct AvatarWidget {
 }
 
 impl Avatar {
+    /// 从 XML 属性创建头像。
+    pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
+        let text = util_attr(attrs, "text").unwrap_or("");
+        let size = f64_attr(attrs, "size", 40.0);
+        Self::build(cx, parent, text, size)
+    }
+
     /// 在父节点下建一个头像，取 `text` 首字符。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, text: &str, size: f64) -> Self {
         let handle = cx.mount_control(parent, AvatarWidget::new(size));

@@ -12,6 +12,7 @@ use crate::dom::{
     TextAlign, TextVerticalAnchor, UiEvent, UiEventKind, VisualStyle,
 };
 use crate::geom::{Corners, Edges, Size};
+use crate::widget::controls::util::{Attrs, f64_attr};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, BorderToken, ControlHeight, FontToken, RadiusToken, Shade, SizeToken, TextToken};
 
@@ -39,6 +40,15 @@ pub(crate) struct InputNumberWidget {
 }
 
 impl InputNumber {
+    /// 从 XML 属性创建数字输入。
+    pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
+        let value = f64_attr(attrs, "value", 0.0);
+        let min = f64_attr(attrs, "min", 0.0);
+        let max = f64_attr(attrs, "max", 100.0);
+        let step = f64_attr(attrs, "step", 1.0);
+        Self::build(cx, parent, value, min, max, step)
+    }
+
     /// 在父节点下建一个数字输入（初值与步长都会夹到量程）。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, value: f64, min: f64, max: f64, step: f64) -> Self {
         let (min, max) = if min <= max { (min, max) } else { (max, min) };

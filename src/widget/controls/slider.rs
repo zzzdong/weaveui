@@ -2,6 +2,7 @@
 
 use crate::dom::{Cursor, Element, Length, NodeData, SliderSpec};
 use crate::geom::Corners;
+use crate::widget::controls::util::{Attrs, f64_attr};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, ControlHeight, Shade, SizeToken, TextToken};
 
@@ -25,6 +26,14 @@ pub(crate) struct SliderWidget {
 }
 
 impl Slider {
+    /// 从 XML 属性创建滑块。
+    pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
+        let min = f64_attr(attrs, "min", 0.0);
+        let max = f64_attr(attrs, "max", 100.0);
+        let value = f64_attr(attrs, "value", min);
+        Self::build(cx, parent, min, max, value)
+    }
+
     /// 在父节点下建一个滑块（`value` 夹到量程内）。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, min: f64, max: f64, value: f64) -> Self {
         let handle = cx.mount_control(parent, SliderWidget::new(min, max, value));

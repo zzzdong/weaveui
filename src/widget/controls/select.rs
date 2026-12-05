@@ -14,6 +14,7 @@ use crate::dom::{
     WidgetId,
 };
 use crate::geom::{Corners, Edges};
+use crate::widget::controls::util::{Attrs, item_list};
 use crate::widget::ctx::{Ctx, OverlayHandle, Widget};
 use crate::widget::theme::{
     BgToken, BorderToken, ControlHeight, FontToken, PaddingLr, RadiusToken, Shade, ShadowToken, SizeToken, TextToken,
@@ -57,6 +58,15 @@ pub(crate) struct SelectWidget {
 }
 
 impl Select {
+    /// 从 XML 属性创建选择器。
+    pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
+        let labels = item_list(attrs);
+        let labels_refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
+        let selected = crate::widget::controls::util::attr(attrs, "selected")
+            .and_then(|v| v.parse::<usize>().ok());
+        Self::build(cx, parent, &labels_refs, selected)
+    }
+
     /// 在父节点下建一个选择器（`selected` 越界落到最后一项）。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, items: &[&str], selected: Option<usize>) -> Self {
         let items: Vec<Arc<str>> = items.iter().map(|item| Arc::from(*item)).collect();

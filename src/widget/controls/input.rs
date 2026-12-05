@@ -5,11 +5,12 @@
 
 use std::sync::Arc;
 
-use super::util::font_spec;
+use super::util::{attr as util_attr, font_spec};
 use crate::dom::{
     AlignItems, Cursor, DismissPolicy, EditAction, Element, EventFlow, FlexDirection, JustifyContent, LayoutStyle,
     Length, NodeData, OverlaySpec, PointerEvents, RawCommand, TextVerticalAnchor, UiEvent, UiEventKind,
 };
+use crate::widget::controls::util::{Attrs, bool_attr};
 use crate::geom::{Corners, Edges};
 use crate::widget::ctx::{Ctx, OverlayHandle, Widget};
 use crate::widget::theme::{
@@ -58,6 +59,19 @@ const MENU_ITEMS: [(&str, EditAction); 4] = [
 ];
 
 impl Input {
+    /// 从 XML 属性创建输入框。
+    pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
+        let placeholder = util_attr(attrs, "placeholder").unwrap_or("");
+        let field = Input::build(cx, parent, placeholder);
+        if let Some(v) = util_attr(attrs, "value") {
+            field.set_value(cx, v);
+        }
+        if bool_attr(attrs, "secure", false) {
+            field.set_secure(cx, true);
+        }
+        field
+    }
+
     /// 在父节点下建一个单行输入框。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, placeholder: &str) -> Self {
         let handle = cx.mount_control(parent, InputWidget::new(Arc::from(placeholder)));

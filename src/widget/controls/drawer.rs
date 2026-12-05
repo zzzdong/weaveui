@@ -14,6 +14,7 @@ use crate::dom::{
 use crate::geom::Corners;
 use crate::widget::ctx::{Ctx, OverlayHandle, Widget};
 use crate::widget::theme::{BgToken, RadiusToken, ShadowToken};
+use crate::widget::controls::util::{Attrs, attr as util_attr};
 
 /// Drawer 句柄——宿主持有，往里塞子节点或开/关面板。
 ///
@@ -48,6 +49,18 @@ impl From<DrawerSide> for OverlaySide {
             DrawerSide::Right => OverlaySide::Right,
             DrawerSide::Top => OverlaySide::Top,
             DrawerSide::Bottom => OverlaySide::Bottom,
+        }
+    }
+}
+
+impl DrawerSide {
+    /// 从 XML attr `"left" | "right" | "top" | "bottom"` 解析，非法/缺失默认 Right。
+    pub fn from_xml_attr(value: Option<&str>) -> Self {
+        match value {
+            Some("left") => DrawerSide::Left,
+            Some("top") => DrawerSide::Top,
+            Some("bottom") => DrawerSide::Bottom,
+            _ => DrawerSide::Right,
         }
     }
 }
@@ -98,6 +111,12 @@ impl Drawer {
         let children = cx.node(root).expect("Drawer 根节点存在").child_nodes();
         let panel = children[0];
         Self { root, panel, state }
+    }
+
+    /// markup 构建入口：从 attrs 取 `side`。
+    pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
+        let side = DrawerSide::from_xml_attr(util_attr(attrs, "side"));
+        Self::build(cx, parent, side)
     }
 
     /// 当前是否展开。

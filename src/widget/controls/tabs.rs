@@ -10,6 +10,7 @@ use crate::dom::{
     Style, TextVerticalAnchor, UiEvent, UiEventKind, VisualStyle,
 };
 use crate::geom::{Color, Corners, Edges};
+use crate::widget::controls::util::{Attrs, item_list, usize_attr};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{
     BgToken, BorderToken, ControlHeight, FontToken, PaddingLr, RadiusToken, Shade, SizeToken, TextToken, UiTheme,
@@ -52,6 +53,14 @@ pub(crate) struct TabsWidget {
 }
 
 impl Tabs {
+    /// 从 XML 属性创建选项卡。
+    pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
+        let labels = item_list(attrs);
+        let labels_refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
+        let selected = usize_attr(attrs, "selected", 0);
+        Self::build(cx, parent, &labels_refs, selected, TabsTheme::Normal)
+    }
+
     /// 在父节点下建一行选项卡（`selected` 越界落到最后一项）。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, labels: &[&str], selected: usize, theme: TabsTheme) -> Self {
         let labels: Vec<Arc<str>> = labels.iter().map(|label| Arc::from(*label)).collect();

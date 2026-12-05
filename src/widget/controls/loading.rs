@@ -2,9 +2,10 @@
 //!
 //! 文案是可选节点（`root` 的第二个子节点）；句柄直接增删 / 改写它，实例只负责自转。
 
-use super::util::font_spec;
+use super::util::{attr as util_attr, font_spec};
 use crate::dom::{AlignItems, Element, FlexDirection, Icon, NodeData, RawCommand, TextVerticalAnchor};
 use crate::geom::Size;
+use crate::widget::controls::util::Attrs;
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{FontToken, PaddingLr, Shade, SizeToken, TextToken};
 
@@ -26,6 +27,12 @@ pub(crate) struct LoadingWidget {
 }
 
 impl Loading {
+    /// 从 XML 属性创建加载指示。
+    pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
+        let message = util_attr(attrs, "message").unwrap_or("");
+        Self::build(cx, parent, message)
+    }
+
     /// 在父节点下建一个加载指示（`message` 为空时只有图标）。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, message: &str) -> Self {
         let handle = cx.mount_control(parent, LoadingWidget::new());

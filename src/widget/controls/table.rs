@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use crate::dom::{AlignItems, Cursor, Element, FlexDirection, JustifyContent, Length, NodeData, PointerEvents};
 use crate::geom::{Corners, Edges};
-use crate::widget::controls::util::font_spec;
+use crate::widget::controls::util::{Attrs, font_spec};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, BorderToken, FontToken, RadiusToken, TextToken};
 
@@ -37,6 +37,18 @@ pub struct Table {
 }
 
 impl Table {
+    pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, _attrs: &Attrs) -> Self {
+        let cols = vec![
+            TableColumn { key: "name".into(), title: "名称".into(), width: 120.0 },
+            TableColumn { key: "value".into(), title: "值".into(), width: 120.0 },
+        ];
+        let rows: Vec<TableRowData> = vec![HashMap::from([
+            ("name".to_string(), "项目".to_string()),
+            ("value".to_string(), "001".to_string()),
+        ])];
+        Self::build(cx, parent, cols, rows)
+    }
+
     pub fn build(cx: &mut Ctx<'_>, parent: Element, columns: Vec<TableColumn>, rows: Vec<TableRowData>) -> Self {
         let state = Rc::new(RefCell::new(TableState { columns, rows }));
         let _handle = cx.mount_control(parent, TableWidget::new(Rc::clone(&state)));

@@ -10,6 +10,7 @@ use crate::dom::{
     PointerEvents, Style, TextVerticalAnchor, UiEvent, UiEventKind, VisualStyle,
 };
 use crate::geom::{Corners, Edges, Size};
+use crate::widget::controls::util::{Attrs, item_list, usize_attr};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, BorderToken, FontToken, PaddingLr, Shade, SizeToken, TextToken};
 
@@ -39,6 +40,14 @@ pub(crate) struct RadioGroupWidget {
 }
 
 impl RadioGroup {
+    /// 从 XML 属性创建单选组。
+    pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
+        let options = item_list(attrs);
+        let options_refs: Vec<&str> = options.iter().map(|s| s.as_str()).collect();
+        let selected = usize_attr(attrs, "selected", 0);
+        Self::build(cx, parent, &options_refs, selected)
+    }
+
     /// 在父节点下建一组单选项（`selected` 越界落到第 0 项）。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, options: &[&str], selected: usize) -> Self {
         let labels: Vec<Arc<str>> = options.iter().map(|label| Arc::from(*label)).collect();

@@ -9,6 +9,7 @@ use crate::dom::{
     AlignItems, Cursor, Element, EventFlow, FlexDirection, Length, NodeData, TextVerticalAnchor, UiEvent, UiEventKind,
 };
 use crate::geom::Edges;
+use crate::widget::controls::util::{Attrs, item_list};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, BorderToken, FontToken, MiscToken, PaddingLr, Shade, SizeToken, TextToken};
 
@@ -38,6 +39,15 @@ pub(crate) struct ListWidget {
 }
 
 impl List {
+    /// 从 XML 属性创建列表。
+    pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
+        let items = item_list(attrs);
+        let items_refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
+        let selected = crate::widget::controls::util::attr(attrs, "selected")
+            .and_then(|v| v.parse::<usize>().ok());
+        Self::build(cx, parent, &items_refs, selected)
+    }
+
     /// 在父节点下建一个列表（默认 240×160、行高 32）。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, items: &[&str], selected: Option<usize>) -> Self {
         let items: Vec<Arc<str>> = items.iter().map(|item| Arc::from(*item)).collect();

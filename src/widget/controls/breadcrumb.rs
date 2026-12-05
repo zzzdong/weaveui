@@ -8,6 +8,7 @@ use crate::dom::{
     VisualStyle,
 };
 use crate::geom::Size;
+use crate::widget::controls::util::{Attrs, item_list};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{FontToken, Shade, TextToken};
 
@@ -30,6 +31,13 @@ pub(crate) struct BreadcrumbWidget {
 }
 
 impl Breadcrumb {
+    /// 从 XML 属性创建面包屑。
+    pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
+        let items = item_list(attrs);
+        let items_refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
+        Self::build(cx, parent, &items_refs)
+    }
+
     /// 在父节点下建一条面包屑；最后一级是当前项。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, labels: &[&str]) -> Self {
         let labels: Vec<Arc<str>> = labels.iter().map(|label| Arc::from(*label)).collect();

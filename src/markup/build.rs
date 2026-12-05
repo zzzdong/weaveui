@@ -15,10 +15,10 @@ use crate::dom::{
     RawCommand, ScrollAxis, ScrollbarDecl, ScrollbarVisibility, Style, TextVerticalAnchor,
 };
 use crate::widget::{
-    Alert, AlertTheme, Avatar, Badge, BgToken, BorderToken, Breadcrumb, Button, ButtonVariant, Card, Center, Checkbox,
-    Collapse, Column, ControlTone, Ctx, Divider, Drawer, DrawerSide, Empty, FontToken, Grid, Input, InputNumber, Link,
-    List, Loading, MiscToken, Pagination, Progress, RadioGroup, Row, Select, Slider, Statistic, Steps, Switch, Table,
-    TableColumn, Tabs, TabsTheme, Tag, TagInput, Text, TextToken, TokenValue, TreeNode, TreeSelect, UiTheme,
+    Alert, Avatar, Badge, BgToken, BorderToken, Breadcrumb, Button, ButtonVariant, Card, Center, Checkbox, Collapse,
+    Column, Ctx, Divider, Drawer, Empty, FontToken, Grid, Input, InputNumber, Link, List, Loading, MiscToken,
+    Pagination, Progress, RadioGroup, Row, Select, Slider, Statistic, Steps, Switch, Table, Tabs, Tag, TagInput, Text,
+    TextToken, TokenValue, TreeSelect, UiTheme,
 };
 
 use super::control::{Baseline, Control, Inner, Structural};
@@ -310,44 +310,13 @@ fn element(
                 .with_baseline(Baseline::Text { font })
         }
         "Button" => Control::new(Inner::Button(button_control(cx, parent, el, &attrs)), attrs.clone()),
-        "Tag" => {
-            let text = inline_text(el, &attrs);
-            let tone = attr(&attrs, "tone").map(tone_of).unwrap_or_default();
-            Control::new(Inner::Tag(Tag::build(cx, parent, text.as_str(), tone)), attrs.clone())
-        }
-        "Badge" => {
-            let count = attr(&attrs, "count").and_then(plain).map(|value| {
-                value
-                    .parse::<u32>()
-                    .unwrap_or_else(|_| panic!("count=\"{value}\" 需要整数"))
-            });
-            Control::new(Inner::Badge(Badge::build(cx, parent, count)), attrs.clone())
-        }
-        "Avatar" => {
-            let text = inline_text(el, &attrs);
-            let size = f64_attr(&attrs, "size", 40.0);
-            Control::new(Inner::Avatar(Avatar::build(cx, parent, &text, size)), attrs.clone())
-        }
-        "Link" => {
-            let text = inline_text(el, &attrs);
-            Control::new(Inner::Link(Link::build(cx, parent, &text)), attrs.clone())
-        }
-        "Loading" => {
-            let message = inline_text(el, &attrs);
-            Control::new(Inner::Loading(Loading::build(cx, parent, &message)), attrs.clone())
-        }
-        "Progress" => {
-            let value = f64_attr(&attrs, "value", 0.0);
-            Control::new(Inner::Progress(Progress::build(cx, parent, value)), attrs.clone())
-        }
-        "Statistic" => {
-            let label = attr(&attrs, "label").and_then(plain).unwrap_or("");
-            let value = attr(&attrs, "value").and_then(plain).unwrap_or("0");
-            Control::new(
-                Inner::Statistic(Statistic::build(cx, parent, label, value)),
-                attrs.clone(),
-            )
-        }
+        "Tag" => Control::new(Inner::Tag(Tag::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Badge" => Control::new(Inner::Badge(Badge::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Avatar" => Control::new(Inner::Avatar(Avatar::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Link" => Control::new(Inner::Link(Link::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Loading" => Control::new(Inner::Loading(Loading::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Progress" => Control::new(Inner::Progress(Progress::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Statistic" => Control::new(Inner::Statistic(Statistic::from_xml(cx, parent, &attrs)), attrs.clone()),
         "Divider" => {
             let divider = Divider::build(cx, parent);
             Control::structural(divider.root, attrs.clone(), Baseline::Divider)
@@ -359,180 +328,26 @@ fn element(
             let node = cx.create_child(parent, NodeData::Icon { icon, size });
             Control::new(Inner::Node(node), attrs.clone())
         }
-        "Input" => {
-            let placeholder = attr(&attrs, "placeholder").and_then(plain).unwrap_or("");
-            let field = Input::build(cx, parent, placeholder);
-            // 初值必须走原语写值：`NodeData::TextInput.initial` 只是种子，不产生失效。
-            if let Some(value) = attr(&attrs, "value").and_then(plain) {
-                field.set_value(cx, value);
-            }
-            if bool_attr(&attrs, "secure").unwrap_or(false) {
-                field.set_secure(cx, true);
-            }
-            Control::new(Inner::Input(field), attrs.clone())
-        }
-        "InputNumber" => {
-            let value = f64_attr(&attrs, "value", 0.0);
-            let min = f64_attr(&attrs, "min", 0.0);
-            let max = f64_attr(&attrs, "max", 100.0);
-            let step = f64_attr(&attrs, "step", 1.0);
-            Control::new(
-                Inner::InputNumber(InputNumber::build(cx, parent, value, min, max, step)),
-                attrs.clone(),
-            )
-        }
-        "Switch" => {
-            let on = bool_attr(&attrs, "on").unwrap_or(false);
-            Control::new(Inner::Switch(Switch::build(cx, parent, on)), attrs.clone())
-        }
-        "Checkbox" => {
-            let label = attr(&attrs, "label").and_then(plain).unwrap_or("");
-            let checked = bool_attr(&attrs, "checked").unwrap_or(false);
-            Control::new(
-                Inner::Checkbox(Checkbox::build(cx, parent, label, checked)),
-                attrs.clone(),
-            )
-        }
-        "Slider" => {
-            let min = f64_attr(&attrs, "min", 0.0);
-            let max = f64_attr(&attrs, "max", 100.0);
-            let value = f64_attr(&attrs, "value", min);
-            Control::new(Inner::Slider(Slider::build(cx, parent, min, max, value)), attrs.clone())
-        }
-        "Select" => {
-            let labels = item_list(&attrs);
-            let selected = attr(&attrs, "selected").and_then(plain).map(|value| {
-                value
-                    .parse::<usize>()
-                    .unwrap_or_else(|_| panic!("selected=\"{value}\" 需要下标"))
-            });
-            Control::new(
-                Inner::Select(Select::build(cx, parent, &labels, selected)),
-                attrs.clone(),
-            )
-        }
-        "Tabs" => {
-            let labels = item_list(&attrs);
-            let selected = attr(&attrs, "selected")
-                .and_then(plain)
-                .map(|value| {
-                    value
-                        .parse::<usize>()
-                        .unwrap_or_else(|_| panic!("selected=\"{value}\" 需要下标"))
-                })
-                .unwrap_or(0);
-            Control::new(
-                Inner::Tabs(Tabs::build(cx, parent, &labels, selected, TabsTheme::Normal)),
-                attrs.clone(),
-            )
-        }
-        "Alert" => {
-            let kind = match attr(&attrs, "kind").unwrap_or("info") {
-                "info" => AlertTheme::Info,
-                "success" => AlertTheme::Success,
-                "warning" => AlertTheme::Warning,
-                "error" => AlertTheme::Error,
-                other => panic!("Alert kind=\"{other}\" 非法（info/success/warning/error）"),
-            };
-            let message = inline_text(el, &attrs);
-            Control::new(Inner::Alert(Alert::build(cx, parent, kind, &message)), attrs.clone())
-        }
-        "Card" => {
-            let title = attr(&attrs, "title").and_then(plain).unwrap_or("");
-            Control::new(Inner::Card(Card::build(cx, parent, title)), attrs.clone())
-        }
-        "Collapse" => {
-            let title = attr(&attrs, "title").and_then(plain).unwrap_or("");
-            let expanded = bool_attr(&attrs, "expanded").unwrap_or(false);
-            Control::new(
-                Inner::Collapse(Collapse::build(cx, parent, title, expanded)),
-                attrs.clone(),
-            )
-        }
-        "Empty" => {
-            let text = inline_text(el, &attrs);
-            Control::new(Inner::Empty(Empty::build(cx, parent, &text)), attrs.clone())
-        }
-        "List" => {
-            let items = item_list(&attrs);
-            let selected = usize_attr(&attrs, "selected");
-            Control::new(Inner::List(List::build(cx, parent, &items, selected)), attrs.clone())
-        }
-        "RadioGroup" => {
-            let options = item_list(&attrs);
-            let selected = usize_attr(&attrs, "selected").unwrap_or(0);
-            Control::new(
-                Inner::RadioGroup(RadioGroup::build(cx, parent, &options, selected)),
-                attrs.clone(),
-            )
-        }
-        "Steps" => {
-            let items = item_list(&attrs);
-            let current = usize_attr(&attrs, "current").unwrap_or(0);
-            Control::new(Inner::Steps(Steps::build(cx, parent, &items, current)), attrs.clone())
-        }
-        "Pagination" => {
-            let total = usize_attr(&attrs, "total").unwrap_or(1).max(1);
-            let pagination = Pagination::build(cx, parent, total);
-            let page = usize_attr(&attrs, "page").unwrap_or(1).max(1);
-            pagination.set_page(cx, page);
-            Control::new(Inner::Pagination(pagination), attrs.clone()).with_page(page)
-        }
-        "Breadcrumb" => {
-            let items = item_list(&attrs);
-            Control::new(Inner::Breadcrumb(Breadcrumb::build(cx, parent, &items)), attrs.clone())
-        }
-        "Drawer" => {
-            let side = match attr(&attrs, "side").and_then(plain) {
-                Some("left") => DrawerSide::Left,
-                Some("top") => DrawerSide::Top,
-                Some("bottom") => DrawerSide::Bottom,
-                _ => DrawerSide::Right,
-            };
-            Control::new(Inner::Drawer(Drawer::build(cx, parent, side)), attrs.clone())
-        }
+        "Input" => Control::new(Inner::Input(Input::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "InputNumber" => Control::new(Inner::InputNumber(InputNumber::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Switch" => Control::new(Inner::Switch(Switch::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Checkbox" => Control::new(Inner::Checkbox(Checkbox::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Slider" => Control::new(Inner::Slider(Slider::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Select" => Control::new(Inner::Select(Select::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Tabs" => Control::new(Inner::Tabs(Tabs::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Alert" => Control::new(Inner::Alert(Alert::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Card" => Control::new(Inner::Card(Card::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Collapse" => Control::new(Inner::Collapse(Collapse::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Empty" => Control::new(Inner::Empty(Empty::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "List" => Control::new(Inner::List(List::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "RadioGroup" => Control::new(Inner::RadioGroup(RadioGroup::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Steps" => Control::new(Inner::Steps(Steps::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Pagination" => Control::new(Inner::Pagination(Pagination::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Breadcrumb" => Control::new(Inner::Breadcrumb(Breadcrumb::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Drawer" => Control::new(Inner::Drawer(Drawer::from_xml(cx, parent, &attrs)), attrs.clone()),
         "TagInput" => Control::new(Inner::TagInput(TagInput::build(cx, parent)), attrs.clone()),
-        "TreeSelect" => {
-            // MVP：TreeNode 从 `nodes` attr 硬编码，默认两个分支。
-            let default_nodes = vec![
-                TreeNode::branch(1, "项目 A", vec![TreeNode::leaf(2, "任务 1")]),
-                TreeNode::leaf(3, "项目 B"),
-            ];
-            Control::new(
-                Inner::TreeSelect(TreeSelect::build(cx, parent, default_nodes)),
-                attrs.clone(),
-            )
-        }
-        "Table" => {
-            // MVP：硬编码 Demo 数据，VM 绑定后续扩展。
-            let cols = vec![
-                TableColumn {
-                    key: "name".into(),
-                    title: "名称".into(),
-                    width: 120.0,
-                },
-                TableColumn {
-                    key: "value".into(),
-                    title: "值".into(),
-                    width: 80.0,
-                },
-            ];
-            let rows = vec![
-                {
-                    let mut m = std::collections::HashMap::new();
-                    m.insert("name".to_owned(), "首项".to_owned());
-                    m.insert("value".to_owned(), "1".to_owned());
-                    m
-                },
-                {
-                    let mut m = std::collections::HashMap::new();
-                    m.insert("name".to_owned(), "次项".to_owned());
-                    m.insert("value".to_owned(), "2".to_owned());
-                    m
-                },
-            ];
-            Control::new(Inner::Table(Table::build(cx, parent, cols, rows)), attrs.clone())
-        }
+        "TreeSelect" => Control::new(Inner::TreeSelect(TreeSelect::from_xml(cx, parent, &attrs)), attrs.clone()),
+        "Table" => Control::new(Inner::Table(Table::from_xml(cx, parent, &attrs)), attrs.clone()),
         "if" => {
             let node = cx.create_child(parent, NodeData::Div);
             container_defaults(cx, node, "Div");
@@ -723,45 +538,12 @@ fn f64_attr(attrs: &[(String, String)], name: &str, default: f64) -> f64 {
         .unwrap_or(default)
 }
 
-fn usize_attr(attrs: &[(String, String)], name: &str) -> Option<usize> {
-    attr(attrs, name).and_then(plain).map(|value| {
-        value
-            .parse::<usize>()
-            .unwrap_or_else(|_| panic!("属性 {name}=\"{value}\" 需要非负整数"))
-    })
-}
-
 fn bool_attr(attrs: &[(String, String)], name: &str) -> Option<bool> {
     attr(attrs, name).and_then(plain).map(|value| match value {
         "true" => true,
         "false" => false,
         _ => panic!("属性 {name}=\"{value}\" 只支持 true / false"),
     })
-}
-
-fn item_list(attrs: &[(String, String)]) -> Vec<&str> {
-    // `List` / `Tabs` / `Select` 用 `items`，`RadioGroup` 用 `options`。
-    attr(attrs, "items")
-        .or_else(|| attr(attrs, "options"))
-        .map(|value| {
-            value
-                .split(',')
-                .map(str::trim)
-                .filter(|item| !item.is_empty())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn tone_of(value: &str) -> ControlTone {
-    match value {
-        "default" => ControlTone::Default,
-        "primary" => ControlTone::Primary,
-        "danger" => ControlTone::Danger,
-        "success" => ControlTone::Success,
-        "warning" => ControlTone::Warning,
-        _ => panic!("tone=\"{value}\" 非法"),
-    }
 }
 
 fn button_variant(value: &str) -> ButtonVariant {

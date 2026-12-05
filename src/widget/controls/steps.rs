@@ -7,6 +7,7 @@ use std::sync::Arc;
 use super::util::font_spec;
 use crate::dom::{AlignItems, Element, FlexDirection, LayoutStyle, Length, NodeData, Style};
 use crate::geom::{Corners, Size};
+use crate::widget::controls::util::{Attrs, item_list, usize_attr};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, BorderToken, ControlTone, FontToken, RadiusToken, Shade, TextToken};
 
@@ -31,6 +32,14 @@ pub(crate) struct StepsWidget {
 }
 
 impl Steps {
+    /// 从 XML 属性创建步骤条。
+    pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
+        let items = item_list(attrs);
+        let items_refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
+        let current = usize_attr(attrs, "current", 0);
+        Self::build(cx, parent, &items_refs, current)
+    }
+
     /// 在父节点下建一条步骤条（`current` 从 0 计）。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, labels: &[&str], current: usize) -> Self {
         let labels: Vec<Arc<str>> = labels.iter().map(|label| Arc::from(*label)).collect();

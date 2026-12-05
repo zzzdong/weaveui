@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use super::util::font_spec;
 use crate::dom::{AlignItems, Element, FlexDirection, JustifyContent, LayoutStyle, Length, NodeData};
+use crate::widget::controls::util::{Attrs, u32_attr};
 use crate::geom::Corners;
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{ControlTone, FontToken, RadiusToken};
@@ -28,6 +29,12 @@ pub(crate) struct BadgeWidget {
 }
 
 impl Badge {
+    /// 从 XML 属性创建徽标。
+    pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
+        let count = u32_attr(attrs, "count", 0);
+        Self::build(cx, parent, Some(count))
+    }
+
     /// 在父节点下建一个徽标；`None` 表示红点。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, count: Option<u32>) -> Self {
         let state = Rc::new(Cell::new(count));

@@ -3,6 +3,7 @@
 //! 打开状态住在 DOM：拇指的 `left` 是唯一真源。实例只保留 hover。
 
 use crate::dom::{Cursor, Element, EventFlow, Length, NodeData, PointerEvents, UiEvent, UiEventKind};
+use crate::widget::controls::util::{Attrs, bool_attr};
 use crate::geom::Corners;
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, ControlHeight, Shade, SizeToken, TextToken};
@@ -25,6 +26,12 @@ pub(crate) struct SwitchWidget {
 }
 
 impl Switch {
+    /// 从 XML 属性创建开关。
+    pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
+        let on = bool_attr(attrs, "on", false);
+        Self::build(cx, parent, on)
+    }
+
     /// 在父节点下建一个开关。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, on: bool) -> Self {
         let handle = cx.mount_control(parent, SwitchWidget::new());

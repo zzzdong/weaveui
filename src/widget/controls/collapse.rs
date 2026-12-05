@@ -2,11 +2,12 @@
 //!
 //! 展开态住在 DOM：内容容器的 `display` 就是唯一真源，收起只隐藏、不删子树。
 
-use super::util::font_spec;
+use super::util::{attr as util_attr, font_spec};
 use crate::dom::{
     AlignItems, Display, Element, EventFlow, FlexDirection, Icon, JustifyContent, NodeData, PointerEvents, RawCommand,
     UiEvent, UiEventKind,
 };
+use crate::widget::controls::util::{Attrs, bool_attr};
 use crate::geom::{Corners, Edges};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, BorderToken, FontToken, RadiusToken, TextToken};
@@ -34,6 +35,13 @@ pub(crate) struct CollapseWidget {
 }
 
 impl Collapse {
+    /// 从 XML 属性创建折叠面板。
+    pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
+        let title = util_attr(attrs, "title").unwrap_or("");
+        let expanded = bool_attr(attrs, "expanded", false);
+        Self::build(cx, parent, title, expanded)
+    }
+
     /// 在父节点下建一个折叠面板。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, title: &str, expanded: bool) -> Self {
         let handle = cx.mount_control(parent, CollapseWidget::new(title));

@@ -2,9 +2,10 @@
 
 use std::sync::Arc;
 
-use super::util::font_spec;
+use super::util::{attr as util_attr, font_spec};
 use crate::dom::{AlignItems, Element, FlexDirection, LayoutStyle, Length, NodeData, TextVerticalAnchor};
 use crate::geom::{Corners, Edges};
+use crate::widget::controls::util::Attrs;
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{ControlHeight, ControlTone, FontToken, PaddingLr, RadiusToken, SizeToken};
 
@@ -26,6 +27,13 @@ pub(crate) struct TagWidget {
 }
 
 impl Tag {
+    /// 从 XML 属性创建标签。
+    pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
+        let text = util_attr(attrs, "text").unwrap_or("");
+        let tone = util_attr(attrs, "tone").map(tone_of).unwrap_or_default();
+        Self::build(cx, parent, text, tone)
+    }
+
     /// 在父节点下建一个浅底标签。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, text: impl Into<Arc<str>>, tone: ControlTone) -> Self {
         let handle = cx.mount_control(parent, TagWidget::new(tone));
@@ -47,6 +55,17 @@ fn first_text(cx: &Ctx<'_>, root: Element) -> Element {
     cx.node(root)
         .and_then(|node| node.child_nodes().first().copied())
         .expect("标签必须有文本节点")
+}
+
+fn tone_of(value: &str) -> ControlTone {
+    match value {
+        "default" => ControlTone::Default,
+        "primary" => ControlTone::Primary,
+        "danger" => ControlTone::Danger,
+        "success" => ControlTone::Success,
+        "warning" => ControlTone::Warning,
+        _ => ControlTone::Default,
+    }
 }
 
 impl TagWidget {

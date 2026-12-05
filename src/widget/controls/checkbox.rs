@@ -4,11 +4,12 @@
 
 use std::sync::Arc;
 
-use super::util::font_spec;
+use super::util::{attr as util_attr, font_spec};
 use crate::dom::{
     AlignItems, Cursor, Element, EventFlow, FlexDirection, Icon, JustifyContent, Length, NodeData, TextVerticalAnchor,
     UiEvent, UiEventKind, VisualStyle,
 };
+use crate::widget::controls::util::{Attrs, bool_attr};
 use crate::geom::{Corners, Edges, Size};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, BorderToken, FontToken, PaddingLr, RadiusToken, Shade, SizeToken, TextToken};
@@ -33,6 +34,13 @@ pub(crate) struct CheckboxWidget {
 }
 
 impl Checkbox {
+    /// 从 XML 属性创建复选框。
+    pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
+        let label = util_attr(attrs, "label").unwrap_or("");
+        let checked = bool_attr(attrs, "checked", false);
+        Self::build(cx, parent, label, checked)
+    }
+
     /// 方框节点（样式探针 / 测试用）。
     #[must_use]
     pub fn box_root(&self) -> Element {

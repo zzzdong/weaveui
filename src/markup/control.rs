@@ -120,6 +120,7 @@ impl Control {
         }
     }
 
+    #[allow(dead_code)]
     pub(crate) fn with_page(mut self, page: usize) -> Self {
         self.page = page.max(1);
         self
