@@ -18,7 +18,7 @@ use crate::widget::{
     Alert, AlertTheme, Avatar, Badge, BgToken, BorderToken, Breadcrumb, Button, ButtonVariant, Card, Center, Checkbox,
     Collapse, Column, ControlTone, Ctx, Divider, Drawer, DrawerSide, Empty, FontToken, Grid, Input, InputNumber, Link,
     List, Loading, MiscToken, Pagination, Progress, RadioGroup, Row, Select, Slider, Statistic, Steps, Switch, Table,
-    TableColumn, Tabs, TabsTheme, Tag, TagInput, Text, TextToken, TokenValue, TreeSelect, TreeNode, UiTheme,
+    TableColumn, Tabs, TabsTheme, Tag, TagInput, Text, TextToken, TokenValue, TreeNode, TreeSelect, UiTheme,
 };
 
 use super::control::{Baseline, Control, Inner, Structural};
@@ -498,13 +498,24 @@ fn element(
                 TreeNode::branch(1, "项目 A", vec![TreeNode::leaf(2, "任务 1")]),
                 TreeNode::leaf(3, "项目 B"),
             ];
-            Control::new(Inner::TreeSelect(TreeSelect::build(cx, parent, default_nodes)), attrs.clone())
+            Control::new(
+                Inner::TreeSelect(TreeSelect::build(cx, parent, default_nodes)),
+                attrs.clone(),
+            )
         }
         "Table" => {
             // MVP：硬编码 Demo 数据，VM 绑定后续扩展。
             let cols = vec![
-                TableColumn { key: "name".into(), title: "名称".into(), width: 120.0 },
-                TableColumn { key: "value".into(), title: "值".into(), width: 80.0 },
+                TableColumn {
+                    key: "name".into(),
+                    title: "名称".into(),
+                    width: 120.0,
+                },
+                TableColumn {
+                    key: "value".into(),
+                    title: "值".into(),
+                    width: 80.0,
+                },
             ];
             let rows = vec![
                 {

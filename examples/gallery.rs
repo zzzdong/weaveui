@@ -19,8 +19,8 @@ use weaveui::widget::{
     Alert, AlertTheme, Avatar, Badge, Breadcrumb, Button, Card, Center, Checkbox, Collapse, Column, Component,
     ControlTone, Ctx, Dialog, Divider, Drawer, DrawerSide, Empty, Grid, Input, InputNumber, Link, LinkAction, List,
     Loading, MenuBar, MenuBarAction, MenuItem, MenuItemAction, MessageHost, Pagination, Progress, RadioGroup, Row,
-    Scroll, Select, Slider, Space, Statistic, Steps, Switch, Table, TableColumn, Tag, TagInput, Tabs, TabsTheme,
-    Text, Tree, TreeAction, TreeSelect, TreeNode, VirtualList, VirtualListAction,
+    Scroll, Select, Slider, Space, Statistic, Steps, Switch, Table, TableColumn, Tabs, TabsTheme, Tag, TagInput, Text,
+    Tree, TreeAction, TreeNode, TreeSelect, VirtualList, VirtualListAction,
 };
 
 const ITEMS: [&str; 4] = ["甲", "乙", "丙", "丁"];
@@ -242,7 +242,11 @@ impl Component for Gallery {
             cx,
             line,
             vec![
-                TreeNode::branch(1, "项目 A", vec![TreeNode::leaf(2, "任务 1"), TreeNode::leaf(3, "任务 2")]),
+                TreeNode::branch(
+                    1,
+                    "项目 A",
+                    vec![TreeNode::leaf(2, "任务 1"), TreeNode::leaf(3, "任务 2")],
+                ),
                 TreeNode::leaf(4, "项目 B"),
             ],
         ));
@@ -255,8 +259,16 @@ impl Component for Gallery {
             cx,
             line,
             vec![
-                TableColumn { key: "name".into(), title: "名称".into(), width: 120.0 },
-                TableColumn { key: "value".into(), title: "值".into(), width: 80.0 },
+                TableColumn {
+                    key: "name".into(),
+                    title: "名称".into(),
+                    width: 120.0,
+                },
+                TableColumn {
+                    key: "value".into(),
+                    title: "值".into(),
+                    width: 80.0,
+                },
             ],
             vec![
                 {
