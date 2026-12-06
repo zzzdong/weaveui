@@ -1315,8 +1315,8 @@ fn tree_row_click_toggles_expand_when_policy_enabled() {
     );
     assert_eq!(
         runtime.component_mut::<Explorer>(id).unwrap().selected,
-        None,
-        "分支行不再上报 Selected"
+        Some(1),
+        "行主体仍然选中"
     );
     assert!(tree.row_of(2).is_some(), "展开后子行进池");
 

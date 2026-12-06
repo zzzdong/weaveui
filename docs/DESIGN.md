@@ -210,10 +210,10 @@ pub trait Component: 'static {
 - `Tree::set_nodes` 换整份节点集：句柄只登记脏位，行池由控件自己的 `tick` 对齐
   （按 id 复用 / 补建 / 删除），展开与选中按 id 保留。行是控件私有结构，结构增删
   必须发生在控件自己的 `Ctx` 里，否则 `take_owners` 会把它当成"被删子树里的控件"卸载。
-- `Tree` 的展开 / 选中上报是**单一路径**：箭头点击永远翻 `expanded` 并报
-  `TreeAction::Toggled(id)`；行主体点击默认只选中并报 `TreeAction::Selected { id, clicks }`，
-  `Tree::set_toggle_on_row_click(true)` 打开后**可展开节点的行主体**也翻 `expanded`、
-  改报 `Toggled`（语义变成"整行就是展开开关"）。
+- `Tree` 的展开 / 选中上报是**单一路径**：箭头点击只翻 `expanded` 并报
+  `TreeAction::Toggled(id)`；行主体点击一律选中并报 `TreeAction::Selected { id, clicks }`，
+  `Tree::set_toggle_on_row_click(true)` 打开后**可展开节点的行主体**在选中之外再翻
+  `expanded`、追加一条 `Toggled`（语义变成"整行就是展开开关"）。
   宿主不得再在 `PointerDown` 里重做行命中判定或自行计时连击：行身份与连击次数都由
   Tree 上报，`clicks` 来自 `RawCommand::Click.clicks`（1 = 单击，上限 3）。
 - 展开态查询走 `Tree::is_expanded(id)`：宿主不再自建第三份展开集合。

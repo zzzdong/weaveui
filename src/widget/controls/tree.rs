@@ -277,9 +277,9 @@ impl Tree {
 
     /// 行主体单击是否等价于展开开关。
     ///
-    /// 默认 `false`（TDesign 语义：箭头展开、行主体只选中）。打开后**可展开节点的
-    /// 行主体**也翻 `expanded` 并上报 [`TreeAction::Toggled`]，不再上报
-    /// [`TreeAction::Selected`]；叶子节点行为不变。
+    /// 默认 `false`（TDesign 语义：箭头展开、行主体只选中）。打开后行主体仍然选中并上报
+    /// [`TreeAction::Selected`]，**可展开节点**再额外翻 `expanded`、追加一条
+    /// [`TreeAction::Toggled`]；叶子节点行为不变。
     ///
     /// 需要"整行点一下就开合"的场景（目录树、文件浏览器）打开它，而不是在宿主的
     /// `PointerDown` 里重做行命中判定 + 二次 `toggle`。
@@ -814,9 +814,9 @@ impl Widget for TreeWidget {
             return false;
         };
         let row = data.rows[index];
-        // 箭头永远翻展开态；行主体只在策略打开且该行可展开时同样翻。
+        // 箭头只翻展开态；行主体一律先选中（选中是行的事实），策略打开时可展开行再翻一次。
         let on_arrow = row.arrow_glyph == Some(*key) || row.arrow == Some(*key);
-        if on_arrow || (data.toggle_on_row_click && row.arrow.is_some()) {
+        if on_arrow {
             if !data.expanded.remove(&row.id) {
                 data.expanded.insert(row.id);
             }
@@ -830,6 +830,13 @@ impl Widget for TreeWidget {
             id: row.id,
             clicks: *clicks,
         });
+        if data.toggle_on_row_click && row.arrow.is_some() {
+            if !data.expanded.remove(&row.id) {
+                data.expanded.insert(row.id);
+            }
+            rebuild(cx, self.root, &mut data, true);
+            cx.notify_parent(TreeAction::Toggled(row.id));
+        }
         true
     }
 
