@@ -244,6 +244,10 @@ struct Explorer {
     tree: Option<Tree>,
     expanded: std::collections::HashSet<u64>,
     selected: Option<u64>,
+    /// 最近一次 `Selected` 携带的连击次数。
+    selected_clicks: u8,
+    /// 行主体单击是否等价于展开开关。
+    toggle_on_row_click: bool,
     /// 待写入树的整份数据：测试用 `tick` 模拟宿主推送。
     pending: Option<Vec<TreeNode>>,
 }
@@ -257,14 +261,16 @@ impl Component for Explorer {
         layout.padding = weaveui::geom::Edges::all(10.0);
         cx.set_layout(root, layout);
         cx.set_visual(root, visual);
-        self.tree = Some(Tree::build(
+        let tree = Tree::build(
             cx,
             root,
             vec![
                 TreeNode::branch(1, "A", vec![TreeNode::leaf(2, "A1"), TreeNode::leaf(3, "A2")]),
                 TreeNode::leaf(4, "B"),
             ],
-        ));
+        );
+        tree.set_toggle_on_row_click(self.toggle_on_row_click);
+        self.tree = Some(tree);
         root
     }
 
@@ -281,8 +287,9 @@ impl Component for Explorer {
                 }
                 true
             }
-            Some(weaveui::widget::TreeAction::Selected(id)) => {
+            Some(weaveui::widget::TreeAction::Selected { id, clicks }) => {
                 self.selected = Some(*id);
+                self.selected_clicks = *clicks;
                 true
             }
             Some(weaveui::widget::TreeAction::Dropped { .. }) => true,
@@ -1275,6 +1282,85 @@ fn tree_expands_collapses_and_selects() {
     runtime.pointer_up(center.x, center.y);
     runtime.run_frame(&mut host, 0.016);
     assert_eq!(visible(&runtime), 2);
+}
+
+/// 打开「行主体即展开开关」后：分支行整行开合，且只上报 `Toggled`。
+#[test]
+fn tree_row_click_toggles_expand_when_policy_enabled() {
+    let mut runtime = Runtime::new(300, 300);
+    let explorer = Explorer {
+        toggle_on_row_click: true,
+        ..Explorer::default()
+    };
+    let id = runtime.mount(explorer).id;
+    let mut host = NoHost::default();
+    runtime.run_frame(&mut host, 0.016);
+
+    let tree = runtime.component_mut::<Explorer>(id).unwrap().tree.clone().unwrap();
+    assert!(!tree.is_expanded(1), "初始收起");
+
+    let click = |runtime: &mut Runtime, host: &mut NoHost, node: Element| {
+        let center = runtime.store().get(node).expect("节点存在").layout().bounds().center();
+        runtime.pointer_down(center.x, center.y);
+        runtime.pointer_up(center.x, center.y);
+        runtime.run_frame(host, 0.016);
+    };
+
+    let row = tree.row_of(1).expect("分支行");
+    click(&mut runtime, &mut host, row);
+    assert!(tree.is_expanded(1), "行主体单击应展开分支");
+    assert!(
+        runtime.component_mut::<Explorer>(id).unwrap().expanded.contains(&1),
+        "宿主收到 Toggled"
+    );
+    assert_eq!(
+        runtime.component_mut::<Explorer>(id).unwrap().selected,
+        None,
+        "分支行不再上报 Selected"
+    );
+    assert!(tree.row_of(2).is_some(), "展开后子行进池");
+
+    // 叶子行行为不变：只选中、不展开。
+    let leaf = tree.row_of(4).expect("叶子行");
+    click(&mut runtime, &mut host, leaf);
+    assert_eq!(runtime.component_mut::<Explorer>(id).unwrap().selected, Some(4));
+    assert!(!tree.is_expanded(4));
+
+    // 再点分支行：收起。
+    let row = tree.row_of(1).expect("分支行");
+    click(&mut runtime, &mut host, row);
+    assert!(!tree.is_expanded(1), "再点一次收起");
+}
+
+/// 连击次数由 Runtime 判定，Tree 原样转进 `Selected`：同实体连点两次 → `clicks == 2`。
+#[test]
+fn tree_reports_click_count_on_selected() {
+    let mut runtime = Runtime::new(300, 300);
+    let id = runtime.mount(Explorer::default()).id;
+    let mut host = NoHost::default();
+    runtime.run_frame(&mut host, 0.016);
+
+    let tree = runtime.component_mut::<Explorer>(id).unwrap().tree.clone().unwrap();
+    let row = tree.row_of(4).expect("叶子行");
+    let center = runtime.store().get(row).expect("行存在").layout().bounds().center();
+    let click = |runtime: &mut Runtime, host: &mut NoHost| {
+        runtime.pointer_down(center.x, center.y);
+        runtime.pointer_up(center.x, center.y);
+        runtime.run_frame(host, 0.016);
+    };
+
+    click(&mut runtime, &mut host);
+    assert_eq!(
+        runtime.component_mut::<Explorer>(id).unwrap().selected_clicks,
+        1,
+        "第一次是单击"
+    );
+    click(&mut runtime, &mut host);
+    assert_eq!(
+        runtime.component_mut::<Explorer>(id).unwrap().selected_clicks,
+        2,
+        "窗口内第二次是双击"
+    );
 }
 
 #[test]

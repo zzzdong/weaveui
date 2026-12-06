@@ -156,7 +156,7 @@ pub trait Component: 'static {
   `Runtime::component_mut::<T>(id)` 取回业务状态。
 - 向上动作：子控件 `Ctx::notify_parent(action)`，父实例
   `on_child_action` 可继续上报；不要编码进 `RawCommand`。
-  典型动作：`LinkAction::Clicked(String)` / `TreeAction::Selected(u64)` /
+  典型动作：`LinkAction::Clicked(String)` / `TreeAction::Selected { id, clicks }` /
   `TabsAction::Changed(usize)` / `DrawerAction::Closed`。
 - `DragPayload` 是纯值 enum，不携带平台对象或 `Any`：
   `Text(Arc<str>)` 业务 id 或文本、`Url(Arc<str>)` URL 字符串、
@@ -210,6 +210,13 @@ pub trait Component: 'static {
 - `Tree::set_nodes` 换整份节点集：句柄只登记脏位，行池由控件自己的 `tick` 对齐
   （按 id 复用 / 补建 / 删除），展开与选中按 id 保留。行是控件私有结构，结构增删
   必须发生在控件自己的 `Ctx` 里，否则 `take_owners` 会把它当成"被删子树里的控件"卸载。
+- `Tree` 的展开 / 选中上报是**单一路径**：箭头点击永远翻 `expanded` 并报
+  `TreeAction::Toggled(id)`；行主体点击默认只选中并报 `TreeAction::Selected { id, clicks }`，
+  `Tree::set_toggle_on_row_click(true)` 打开后**可展开节点的行主体**也翻 `expanded`、
+  改报 `Toggled`（语义变成"整行就是展开开关"）。
+  宿主不得再在 `PointerDown` 里重做行命中判定或自行计时连击：行身份与连击次数都由
+  Tree 上报，`clicks` 来自 `RawCommand::Click.clicks`（1 = 单击，上限 3）。
+- 展开态查询走 `Tree::is_expanded(id)`：宿主不再自建第三份展开集合。
 - 是否有展开箭头由 `TreeNode::expandable` 决定，不由 `children` 是否为空推出：
   懒加载目录用 `TreeNode::lazy` 先给箭头，子项到达后再 `set_nodes` 补上。
 - `Drawer` 同 Dialog 架构：共享 `Rc<Cell<DrawerState>>`，面板在"隐藏根 ↔ overlay 根"之间
@@ -265,6 +272,9 @@ pub trait Component: 'static {
   `MAX_COMMANDS` / `MAX_PENDING`。
 - 命令包括 `Click` / `TextChanged` / `SliderChanged` / `Scroll` / `Timer` /
   `ContextClick` / `AuxClick` / `OverlayDismiss` / 拖放命令等。
+- `RawCommand::Click { target, key, clicks }`：`clicks` 是同一次按下的连击次数
+  （1 = 单击，上限 3，窗口 0.4s，由 Runtime 的 `last_click` 判定）。需要双击语义的控件
+  直接读它，不要自建计时器。
 - `handler_command` / `handle_event` / `sync_one` / `tick` 四处的派发产物必须同步收口
   （commands / timers / mounts / unmounts），否则批末挂载与投递会被静默丢弃。
 

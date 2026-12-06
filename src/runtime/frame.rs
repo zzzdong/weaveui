@@ -1095,9 +1095,15 @@ impl Runtime {
                     && self.pressed == Some(start)
                     && let Some(widget) = self.widget_for(start)
                 {
+                    // 连击次数在按下时已登记；抬起落在同一实体，直接带上。
+                    let clicks = match self.last_click {
+                        Some((last, _)) if last == start => self.clicks,
+                        _ => 1,
+                    };
                     self.commands.push(RawCommand::Click {
                         target: widget,
                         key: Some(start),
+                        clicks,
                     });
                 }
                 // 松开时把 PointerUp 也送进捕获目标，拖动状态才能确定性收尾。

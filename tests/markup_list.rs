@@ -214,6 +214,7 @@ fn row_actions_carry_the_row_index() {
     let click = |key: Element| RawCommand::Click {
         target: handle.id,
         key: Some(key),
+        clicks: 1,
     };
     let app = runtime.component_mut::<App>(handle.id).unwrap();
     assert_eq!(

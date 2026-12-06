@@ -440,7 +440,9 @@ impl Component for Gallery {
             self.notify(cx, format!("MenuItem：第 {index} 项"));
             return true;
         }
-        if let Some(TreeAction::Selected(id)) | Some(TreeAction::Toggled(id)) = action.downcast_ref::<TreeAction>() {
+        if let Some(TreeAction::Selected { id, .. }) | Some(TreeAction::Toggled(id)) =
+            action.downcast_ref::<TreeAction>()
+        {
             self.notify(cx, format!("Tree：节点 {id}"));
             return true;
         }

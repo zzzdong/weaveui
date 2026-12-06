@@ -152,7 +152,7 @@ impl Widget for TreeSelectWidget {
     }
 
     fn on_child_action(&mut self, _from: WidgetId, action: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
-        if let Some(TreeAction::Selected(id)) = action.downcast_ref::<TreeAction>()
+        if let Some(TreeAction::Selected { id, .. }) = action.downcast_ref::<TreeAction>()
             && let Some(label) = self.find_label(*id)
         {
             cx.set_text(self.label, label.as_str());

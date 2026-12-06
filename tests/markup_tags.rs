@@ -149,6 +149,7 @@ fn list_and_radio_report_the_clicked_index() {
     let click = |key: Element| RawCommand::Click {
         target: handle.id,
         key: Some(key),
+        clicks: 1,
     };
     let app = runtime.component_mut::<App>(handle.id).unwrap();
     let view = app.view.as_ref().unwrap();
@@ -225,6 +226,7 @@ fn pagination_click_maps_page_numbers() {
     let click = |key| RawCommand::Click {
         target: handle.id,
         key: Some(key),
+        clicks: 1,
     };
     assert_eq!(
         app.view.as_ref().unwrap().action_of(&click(third)),

@@ -232,10 +232,12 @@ fn action_of_maps_node_ids_to_compiled_variants() {
             view.action_of(&RawCommand::Click {
                 target: handle.id,
                 key: Some(view.inc.node()),
+                clicks: 1,
             }),
             view.action_of(&RawCommand::Click {
                 target: handle.id,
                 key: Some(view.paint.node()),
+                clicks: 1,
             }),
         )
     };
@@ -247,6 +249,7 @@ fn action_of_maps_node_ids_to_compiled_variants() {
     let unknown = app.view().action_of(&RawCommand::Click {
         target: handle.id,
         key: None,
+        clicks: 1,
     });
     assert_eq!(unknown, None);
 }

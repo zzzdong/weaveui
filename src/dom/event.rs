@@ -315,6 +315,11 @@ pub enum RawCommand {
         /// 复合控件（选项组、列表）用它反查是哪一行被点了，不必为每一行单独挂
         /// Widget。`None` 表示调用方不关心具体节点（"整块可点"的场合）。
         key: Option<Element>,
+        /// 连击次数：1 = 单击，上限 3（判定窗口由 Runtime 持有）。
+        ///
+        /// 同一实体在窗口内连续按下才累加，换实体或超时即重置为 1。
+        /// 需要双击语义的控件直接读它，不要自建计时器。
+        clicks: u8,
     },
     /// 次键（右键）点击：按下与抬起落在同一实体才算一次。
     ///
@@ -502,7 +507,11 @@ impl RawCommand {
     #[must_use]
     pub fn with_target(self, id: WidgetId) -> Self {
         match self {
-            Self::Click { key, .. } => Self::Click { target: id, key },
+            Self::Click { key, clicks, .. } => Self::Click {
+                target: id,
+                key,
+                clicks,
+            },
             Self::ContextClick { key, x, y, .. } => Self::ContextClick { target: id, key, x, y },
             Self::AuxClick { key, button, .. } => Self::AuxClick {
                 target: id,

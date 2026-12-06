@@ -466,8 +466,12 @@ mod widget_handle_tests {
     #[derive(Default)]
     struct StaticSpy;
     impl CustomWidget for StaticSpy {
-        fn node(&self) -> Element { Element::null() }
-        fn content_parent(&self) -> Element { Element::null() }
+        fn node(&self) -> Element {
+            Element::null()
+        }
+        fn content_parent(&self) -> Element {
+            Element::null()
+        }
     }
 
     #[test]
@@ -489,8 +493,12 @@ mod widget_handle_tests {
 
     struct DumbWidget;
     impl WidgetHandle for DumbWidget {
-        fn kind(&self) -> &'static str { "<Dumb>" }
-        fn node(&self) -> Element { Element::null() }
+        fn kind(&self) -> &'static str {
+            "<Dumb>"
+        }
+        fn node(&self) -> Element {
+            Element::null()
+        }
     }
 
     #[test]

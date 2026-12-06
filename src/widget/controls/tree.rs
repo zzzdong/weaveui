@@ -154,7 +154,14 @@ pub enum TreeAction {
     /// 展开 / 收起了某节点。
     Toggled(u64),
     /// 选中了某节点。
-    Selected(u64),
+    Selected {
+        /// 选中节点的 id。
+        id: u64,
+        /// 这次点击的连击次数（1 = 单击，上限 3）。
+        ///
+        /// 双击语义（打开会话、重命名……）直接按它判断，不要宿主自己计时。
+        clicks: u8,
+    },
     /// 拖放完成：`source` 被放进了 `target_parent` 下（`None` 表示根级）。
     ///
     /// Tree 内部已经同步好 `nodes` 结构和 DOM 对齐，宿主只需更新自己的持久化数据。
@@ -188,6 +195,8 @@ pub(crate) struct TreeData {
     expanded: HashSet<u64>,
     selected: Option<u64>,
     hovered: Option<u64>,
+    /// 行主体是否等价于展开开关（见 [`Tree::set_toggle_on_row_click`]）。
+    toggle_on_row_click: bool,
     /// 节点集被换过，等控件自己的 `tick` 对齐行池。
     ///
     /// 行是控件私有结构：增删必须用控件自己的 `Ctx`（`take_owners` 才不会把它
@@ -219,6 +228,7 @@ impl Tree {
             expanded: HashSet::new(),
             selected: None,
             hovered: None,
+            toggle_on_row_click: false,
             dirty: false,
         }));
         let handle = cx.mount_control(parent, TreeWidget::new(Rc::clone(&data)));
@@ -255,6 +265,26 @@ impl Tree {
             data.expanded.insert(id);
         }
         rebuild(cx, self.root, &mut data, true);
+    }
+
+    /// 某节点当前是否展开。
+    ///
+    /// 展开集合是 Tree 的私有事实（`set_nodes` 按 id 保留），宿主不必再存一份。
+    #[must_use]
+    pub fn is_expanded(&self, id: u64) -> bool {
+        self.data.borrow().expanded.contains(&id)
+    }
+
+    /// 行主体单击是否等价于展开开关。
+    ///
+    /// 默认 `false`（TDesign 语义：箭头展开、行主体只选中）。打开后**可展开节点的
+    /// 行主体**也翻 `expanded` 并上报 [`TreeAction::Toggled`]，不再上报
+    /// [`TreeAction::Selected`]；叶子节点行为不变。
+    ///
+    /// 需要"整行点一下就开合"的场景（目录树、文件浏览器）打开它，而不是在宿主的
+    /// `PointerDown` 里重做行命中判定 + 二次 `toggle`。
+    pub fn set_toggle_on_row_click(&self, on: bool) {
+        self.data.borrow_mut().toggle_on_row_click = on;
     }
 
     /// 选中某节点。
@@ -773,7 +803,10 @@ impl Widget for TreeWidget {
         }
 
         // --- Click 命令 --------------------------------------------------------
-        let RawCommand::Click { key: Some(key), .. } = command else {
+        let RawCommand::Click {
+            key: Some(key), clicks, ..
+        } = command
+        else {
             return false;
         };
         let mut data = self.data.borrow_mut();
@@ -781,7 +814,9 @@ impl Widget for TreeWidget {
             return false;
         };
         let row = data.rows[index];
-        if row.arrow_glyph == Some(*key) || row.arrow == Some(*key) {
+        // 箭头永远翻展开态；行主体只在策略打开且该行可展开时同样翻。
+        let on_arrow = row.arrow_glyph == Some(*key) || row.arrow == Some(*key);
+        if on_arrow || (data.toggle_on_row_click && row.arrow.is_some()) {
             if !data.expanded.remove(&row.id) {
                 data.expanded.insert(row.id);
             }
@@ -791,7 +826,10 @@ impl Widget for TreeWidget {
         }
         data.selected = Some(row.id);
         apply_selection(cx, &data);
-        cx.notify_parent(TreeAction::Selected(row.id));
+        cx.notify_parent(TreeAction::Selected {
+            id: row.id,
+            clicks: *clicks,
+        });
         true
     }
 
