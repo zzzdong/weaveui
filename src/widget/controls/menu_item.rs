@@ -111,6 +111,35 @@ impl MenuItem {
         Self { root, parts, state }
     }
 
+    /// 建一个程序化上下文菜单：没有可见触发器，也不进布局。
+    ///
+    /// DOM 上只留一个 [`Display::None`](Display::None) 的隐藏根（挂窗口根下，随
+    /// 归属实例卸载级联消失）；菜单行平时收在隐藏 holder，[`MenuItem::open_at`]
+    /// 时搬进浮层。选中动作照常经 `on_child_action(MenuItemAction::Selected)`
+    /// 上报给挂载它的实例——宿主不必再为右键菜单伪造 0×0 隐藏触发器。
+    pub fn build_context(cx: &mut Ctx<'_>, items: &[&str]) -> Self {
+        let items: Vec<Arc<str>> = items.iter().map(|item| Arc::from(*item)).collect();
+        let state = Rc::new(RefCell::new(MenuState::default()));
+        let handle = cx.mount_hidden(MenuItemWidget::new("".into(), items, Rc::clone(&state)));
+        let root = handle.root;
+        let (label, holder) = {
+            let children = cx.node(root).expect("菜单根节点存在").child_nodes();
+            (children[0], children[1])
+        };
+        let rows = cx
+            .node(holder)
+            .map(|node| node.child_nodes().to_vec())
+            .unwrap_or_default();
+        let parts = MenuParts {
+            root,
+            label,
+            holder,
+            rows,
+            width: 160.0,
+        };
+        Self { root, parts, state }
+    }
+
     /// 改触发器基础样式与悬停底色。
     pub fn set_trigger_style(&self, cx: &mut Ctx<'_>, base: Style, hover: Option<Color>) {
         let state = {

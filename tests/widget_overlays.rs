@@ -466,3 +466,83 @@ fn overlay_owner_must_be_in_the_logical_subtree() {
         target: Rc::clone(&slot),
     });
 }
+
+/// 程序化上下文菜单：免触发器、`open_at` 定点开层、选中上报给挂载者。
+#[derive(Default)]
+struct ContextMenuHost {
+    root: Element,
+    menu: Option<MenuItem>,
+    selected: Vec<usize>,
+}
+
+impl Component for ContextMenuHost {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        self.root = cx.create(NodeData::Div);
+        cx.set_layout(
+            self.root,
+            LayoutStyle {
+                width: Length::px(300.0),
+                height: Length::px(200.0),
+                ..LayoutStyle::default()
+            },
+        );
+        self.menu = Some(MenuItem::build_context(cx, &["复制", "粘贴"]));
+        self.root
+    }
+
+    fn command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> bool {
+        if let RawCommand::ContextClick { .. } = command {
+            let Some(menu) = &self.menu else {
+                return false;
+            };
+            menu.open_at(cx, 80.0, 60.0);
+            return true;
+        }
+        false
+    }
+
+    fn on_child_action(
+        &mut self,
+        _from: weaveui::dom::WidgetId,
+        action: &mut dyn std::any::Any,
+        _cx: &mut Ctx<'_>,
+    ) -> bool {
+        if let Some(MenuItemAction::Selected(index)) = action.downcast_ref::<MenuItemAction>() {
+            self.selected.push(*index);
+            return true;
+        }
+        false
+    }
+}
+
+#[test]
+fn context_menu_opens_without_a_trigger_and_reports_selection() {
+    let mut runtime = Runtime::new(320, 200);
+    let id = runtime.mount(ContextMenuHost::default()).id;
+    let mut host = NoHost::default();
+    runtime.run_frame(&mut host, 0.016);
+    assert_eq!(runtime.store().overlays().len(), 0, "隐藏根不产生任何浮层");
+
+    // 右键宿主：open_at 在窗口逻辑坐标开层，不需要任何可见触发器。
+    runtime.secondary_down(10.0, 10.0);
+    runtime.secondary_up(10.0, 10.0);
+    runtime.run_frame(&mut host, 0.016);
+    assert_eq!(runtime.store().overlays().len(), 1, "上下文菜单在指定坐标打开");
+
+    let row = runtime
+        .component_mut::<ContextMenuHost>(id)
+        .expect("宿主存在")
+        .menu
+        .as_ref()
+        .expect("菜单存在")
+        .item_root(0)
+        .expect("第一项存在");
+    let row_center = runtime.store().get(row).expect("行节点存在").layout().bounds().center();
+    runtime.pointer_down(row_center.x, row_center.y);
+    runtime.pointer_up(row_center.x, row_center.y);
+    runtime.run_frame(&mut host, 0.016);
+
+    let state = runtime.component_mut::<ContextMenuHost>(id).expect("宿主存在");
+    assert_eq!(state.selected, vec![0], "选中动作经 on_child_action 上报给挂载者");
+    assert!(runtime.store().overlays().is_empty(), "选中后菜单关闭");
+}
