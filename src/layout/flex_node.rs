@@ -704,7 +704,7 @@ impl FlexNode {
                     // 让"布局不收敛"成为可诊断的问题，而不是"偶尔画得怪"。
                     if cfg!(debug_assertions) {
                         eprintln!(
-                            "[lieui-layout] 冻结循环达到上限（{MAX_FLEX_ITERATIONS} 轮）仍未收敛：\
+                            "[weaveui-layout] 冻结循环达到上限（{MAX_FLEX_ITERATIONS} 轮）仍未收敛：\
                              该行 flex 协商可能因浮点抵消而震荡，接受当前结果"
                         );
                     }
