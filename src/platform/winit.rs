@@ -502,6 +502,11 @@ impl<H: AppHandler> WinitApp<H> {
         let scale = window.scale_factor();
         let mut host = Host::new(window.clone(), scale);
         let mut runtime = Runtime::scaled(options.width, options.height, scale);
+        // 邮箱唤醒：任意线程 send 消息后对该窗口发一次重绘请求，数据当帧到达。
+        let proxy = self.opener.proxy.clone();
+        runtime.set_mailbox_wake(Arc::new(move || {
+            let _ = proxy.send_event(UserEvent::Redraw(id));
+        }));
         {
             let opener = &self.opener;
             let handler = &mut self.handler;

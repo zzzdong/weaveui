@@ -23,6 +23,7 @@ mod arena;
 mod component;
 pub mod controls;
 mod ctx;
+mod mailbox;
 mod router;
 mod shortcuts;
 mod theme;
@@ -32,6 +33,7 @@ mod ui;
 pub use component::Component;
 pub use controls::*;
 pub use ctx::{Ctx, OverlayHandle, WidgetHandle};
+pub use mailbox::Mailbox;
 pub use router::{CommandRouter, RouteReport};
 pub use theme::{
     BgToken, BorderToken, ColorToken, ControlHeight, ControlTone, Family, FontToken, MiscToken, PaddingLr, PaddingTb,

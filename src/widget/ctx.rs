@@ -18,6 +18,7 @@ use crate::dom::{
 
 use super::arena::Reserver;
 use super::component::{Component, ComponentAdapter};
+use super::mailbox::{Mailbox, MailboxHub};
 use super::theme::UiTheme;
 use super::tree::{PendingAction, PendingMount, PendingUnmount, TimerRequest};
 
@@ -39,13 +40,41 @@ pub(crate) type PendingEdits = Rc<RefCell<Vec<PendingEdit>>>;
 /// 只是发起方从原语换成了组件 / 控件。
 pub(crate) type PendingClipboard = Rc<RefCell<Vec<String>>>;
 
-/// 命令、定时器、编辑动作与向上动作的写入通道。
+/// 跨实例共享的副作用通道真源：控件 / 组件写入，`Runtime` 在帧边界统一收口。
+///
+/// [`WidgetTree`](super::tree::WidgetTree) 是唯一持有者，派发期克隆给 `Ctx`。
+/// 新增副作用通道挂进这里，派发产物同步收口四处
+/// （`handle_command` / `handle_event` / `sync_one` / `tick`）。
+#[derive(Clone)]
+pub(crate) struct Channels {
+    /// 程序化编辑动作队列。
+    pub(crate) edits: PendingEdits,
+    /// 写剪贴板请求队列。
+    pub(crate) clipboard: PendingClipboard,
+    /// 跨线程消息枢纽（一窗口一份）。
+    pub(crate) mailbox: Arc<MailboxHub>,
+    /// 本帧请求布局后回调的实例（派发期写入，Runtime 帧末取走）。
+    pub(crate) after_layout: Rc<RefCell<Vec<WidgetId>>>,
+}
+
+impl Channels {
+    pub(crate) fn new() -> Self {
+        Self {
+            edits: PendingEdits::default(),
+            clipboard: PendingClipboard::default(),
+            mailbox: Arc::new(MailboxHub::new()),
+            after_layout: Rc::default(),
+        }
+    }
+}
+
+/// 命令、定时器与向上动作的写入通道（随一次派发临时创建）。
 pub(crate) struct EffectSink<'a> {
     pub(crate) posted: &'a mut Vec<RawCommand>,
     pub(crate) timers: &'a mut Vec<TimerRequest>,
     pub(crate) actions: &'a mut Vec<PendingAction>,
-    pub(crate) edits: PendingEdits,
-    pub(crate) clipboard: PendingClipboard,
+    /// 共享副作用通道（本次派发期间挂进来）。
+    pub(crate) channels: Channels,
 }
 
 /// 挂载 / 卸载请求与 id 发号器。
@@ -75,8 +104,8 @@ pub struct Ctx<'a> {
     posted: &'a mut Vec<RawCommand>,
     timers: &'a mut Vec<TimerRequest>,
     actions: &'a mut Vec<PendingAction>,
-    edits: PendingEdits,
-    clipboard: PendingClipboard,
+    /// 共享副作用通道：编辑 / 剪贴板 / 邮箱 / 布局后回调。
+    channels: Channels,
     mounts: &'a mut Vec<PendingMount>,
     unmounts: &'a mut Vec<PendingUnmount>,
     removed: &'a mut Vec<WidgetId>,
@@ -107,8 +136,7 @@ impl<'a> Ctx<'a> {
             posted: effects.posted,
             timers: effects.timers,
             actions: effects.actions,
-            edits: effects.edits,
-            clipboard: effects.clipboard,
+            channels: effects.channels,
             mounts: mounts.mounts,
             unmounts: mounts.unmounts,
             removed: mounts.removed,
@@ -229,7 +257,7 @@ impl<'a> Ctx<'a> {
     /// 自绘控件（终端画布、代码视图）没有文本编辑器可委托，必须能自己产出
     /// 与原语相同的 `Effect::Clipboard`；真正的系统调用仍由 Runtime 在帧边界执行。
     pub fn set_clipboard(&mut self, text: impl Into<String>) {
-        self.clipboard.borrow_mut().push(text.into());
+        self.channels.clipboard.borrow_mut().push(text.into());
     }
 
     /// 请求对某个输入框执行程序化编辑（右键菜单 / 控件联动）。
@@ -239,7 +267,26 @@ impl<'a> Ctx<'a> {
     /// 与快捷键走同一套实现。目标当前没有焦点时静默忽略。
     pub fn request_text_edit(&mut self, node: Element, action: EditAction) {
         self.assert_write(node);
-        self.edits.borrow_mut().push(PendingEdit { target: node, action });
+        self.channels
+            .edits
+            .borrow_mut()
+            .push(PendingEdit { target: node, action });
+    }
+
+    /// 取本实例的跨线程消息邮箱（可克隆、可跨线程；多次取是同一个队列入口）。
+    ///
+    /// 把克隆交给后台线程；它们 `send` 的消息在本帧事件之后、命令之前直落本实例的
+    /// [`Component::message`](super::component::Component::message)，不冒泡。
+    #[must_use]
+    pub fn mailbox(&self) -> Mailbox {
+        Mailbox::new(Arc::clone(&self.channels.mailbox), self.owner)
+    }
+
+    /// 请求本帧布局完成后回调本实例一次（[`Component::after_layout`]）。
+    ///
+    /// 每帧需要都要重新请求；回调里只读几何、写像素内容，改布局属性要到下一帧生效。
+    pub fn request_after_layout(&mut self) {
+        self.channels.after_layout.borrow_mut().push(self.owner);
     }
 
     /// 程序化写滑块值。
@@ -383,8 +430,7 @@ impl<'a> Ctx<'a> {
                     posted: &mut posted,
                     timers: &mut timers,
                     actions: &mut actions,
-                    edits: Rc::clone(&self.edits),
-                    clipboard: Rc::clone(&self.clipboard),
+                    channels: self.channels.clone(),
                 },
                 MountSink {
                     mounts: &mut mounts,
@@ -516,6 +562,20 @@ pub trait Widget: std::any::Any + 'static {
 
     /// 每帧推进（动画 / 轮询）。
     fn tick(&mut self, _dt: f64, _cx: &mut Ctx<'_>) {}
+
+    /// 收到跨线程消息（[`Ctx::mailbox`] 的投递）；返回是否处理。
+    ///
+    /// 消息在帧内事件之后、命令之前直落归属实例，不冒泡；返回 `false`（未认领）
+    /// 的消息静默丢弃。消息不携带失效语义：这里直写 DOM，失效由写入点上报。
+    fn on_message(&mut self, _msg: &mut dyn Any, _cx: &mut Ctx<'_>) -> bool {
+        false
+    }
+
+    /// 本帧请求的布局后回调（[`Ctx::request_after_layout`]）。
+    ///
+    /// 在 `relayout` 之后、渲染之前执行，此时 `bounds()` 已可用；只读几何、写
+    /// 像素内容，改布局属性要到下一帧生效。
+    fn after_layout(&mut self, _cx: &mut Ctx<'_>) {}
 
     /// 处理直接逻辑子实例上报的动作；返回是否消费。
     fn on_child_action(&mut self, _from: WidgetId, _action: &mut dyn Any, _cx: &mut Ctx<'_>) -> bool {

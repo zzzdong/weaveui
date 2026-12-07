@@ -39,12 +39,16 @@ const MULTI_CLICK_SECONDS: f64 = 0.4;
 pub struct FrameReport {
     /// 处理的原始事件数。
     pub events: usize,
+    /// 被认领并处理的跨线程消息数（未认领 / 落点已卸载的不计）。
+    pub messages: usize,
     /// 交给路由器的命令数。
     pub commands: usize,
     /// 命令路由结果。
     pub routed: RouteReport,
     /// 推进了几个活跃 tick 实体。
     pub ticks: usize,
+    /// 执行的布局后回调数。
+    pub after_layouts: usize,
     /// 实际重画的物理区域。
     pub region: Option<Rect>,
     /// 场景组装耗时（毫秒）；无重画帧为 0。
@@ -54,10 +58,10 @@ pub struct FrameReport {
 }
 
 impl FrameReport {
-    /// 静止帧：没有事件、命令、协调、tick，也没有重画。
+    /// 静止帧：没有事件、消息、命令、协调、tick，也没有重画。
     #[must_use]
     pub fn is_idle(&self) -> bool {
-        self.events == 0 && self.commands == 0 && self.ticks == 0 && self.region.is_none()
+        self.events == 0 && self.messages == 0 && self.commands == 0 && self.ticks == 0 && self.region.is_none()
     }
 }
 
@@ -171,6 +175,14 @@ impl Runtime {
     /// 业务侧挂载 Widget 的入口。
     pub fn ui_mut(&mut self) -> &mut UiRuntime {
         &mut self.ui
+    }
+
+    /// 注册跨线程消息的唤醒回调（平台层接线用）。
+    ///
+    /// `Mailbox::send` 投递后调用它，通常是对该窗口发一次重绘请求；不注册时
+    /// 消息在下一次帧到达（离屏测试不需要注册）。
+    pub fn set_mailbox_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.ui.mailbox_hub().set_wake(wake);
     }
 
     /// 挂载一个**保留式**组件：`build` 只跑一次，之后它在事件里直接改 DOM。
@@ -704,6 +716,13 @@ impl Runtime {
         }
         self.sync_cursor(host);
 
+        // 0.5 跨线程消息 → 归属实例（不冒泡）。固定在事件之后、命令之前：
+        // message 里直写 DOM 的失效并入本帧 drain，产出的命令随后随命令期路由。
+        let messages = self.ui.take_messages();
+        if !messages.is_empty() {
+            report.messages = self.ui.dispatch_messages(&mut self.store, messages);
+        }
+
         // 1. 命令 → Widget（Widget 定时器到期也走同一条冒泡链）
         let mut commands = std::mem::take(&mut self.commands);
         commands.extend(self.ui.take_due_timers(self.clock));
@@ -780,6 +799,20 @@ impl Runtime {
         let dirty = std::mem::take(&mut self.layout_dirty);
         for rect in self.layout.relayout(&mut self.store, &dirty) {
             self.damage.mark_logical(rect, self.scale);
+        }
+
+        // 4b. 布局后回调：本帧请求的实例在最终 bounds 下写像素内容。
+        // 产生的失效补一次 drain，损伤并入本帧渲染；回调里改布局的请求按契约
+        // 留到下一帧生效（脏区已标记）。
+        report.after_layouts = self.ui.dispatch_after_layout(&mut self.store);
+        let inv = self.store.take_invalidations();
+        if let Some(rect) = inv.damage {
+            self.damage.mark_logical(rect, self.scale);
+        }
+        if !inv.layout.is_empty() {
+            for id in crate::layout::dirty::lift(&self.store, &inv.layout) {
+                self.mark_layout_dirty(id);
+            }
         }
 
         // 5. 渲染 + 上屏：损伤钳到帧内并整数对齐，避免 blit 越界。

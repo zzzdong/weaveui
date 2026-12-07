@@ -6,9 +6,10 @@
 use crate::dom::{Dom, Element, EventFlow, RawCommand, UiEvent, WidgetId};
 use std::any::Any;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::arena::{Arena, Reserver};
-use super::ctx::{Ctx, EffectSink, MountSink, PendingClipboard, PendingEdit, PendingEdits};
+use super::ctx::{Channels, Ctx, EffectSink, MountSink, PendingEdit};
 use super::theme::UiTheme;
 
 /// 一次定时请求。
@@ -114,10 +115,8 @@ pub struct WidgetTree {
     theme_dirty: bool,
     /// 主题是**共享只读**的：派发期只做引用计数克隆，不复制 token 表。
     theme: Rc<UiTheme>,
-    /// 程序化编辑动作队列：控件写入，`Runtime` 帧首取走并投递。
-    edits: PendingEdits,
-    /// 写剪贴板队列：控件写入，`Runtime` 帧末交给宿主执行。
-    clipboard: PendingClipboard,
+    /// 共享副作用通道（编辑 / 剪贴板 / 邮箱 / 布局后回调）的真源。
+    channels: Channels,
 }
 
 impl WidgetTree {
@@ -129,33 +128,51 @@ impl WidgetTree {
             roots: Vec::new(),
             theme_dirty: false,
             theme: Rc::new(UiTheme::default()),
-            edits: PendingEdits::default(),
-            clipboard: PendingClipboard::default(),
+            channels: Channels::new(),
         }
     }
 
-    /// 程序化编辑队列的共享句柄（写入端）。
+    /// 共享副作用通道（写入端句柄）。
     #[must_use]
-    pub(crate) fn edits(&self) -> PendingEdits {
-        Rc::clone(&self.edits)
+    pub(crate) fn channels(&self) -> Channels {
+        self.channels.clone()
+    }
+
+    /// 跨线程消息枢纽（Runtime / 平台层注册唤醒用）。
+    #[must_use]
+    pub(crate) fn mailbox_hub(&self) -> Arc<super::mailbox::MailboxHub> {
+        Arc::clone(&self.channels.mailbox)
     }
 
     /// 取走本帧排队的编辑动作。
     #[must_use]
     pub(crate) fn take_edits(&self) -> Vec<PendingEdit> {
-        self.edits.borrow_mut().drain(..).collect()
-    }
-
-    /// 写剪贴板队列的共享句柄（写入端）。
-    #[must_use]
-    pub(crate) fn clipboard(&self) -> PendingClipboard {
-        Rc::clone(&self.clipboard)
+        self.channels.edits.borrow_mut().drain(..).collect()
     }
 
     /// 取走本帧排队的剪贴板文本。
     #[must_use]
     pub(crate) fn take_clipboard(&self) -> Vec<String> {
-        self.clipboard.borrow_mut().drain(..).collect()
+        self.channels.clipboard.borrow_mut().drain(..).collect()
+    }
+
+    /// 取走全部待派发的跨线程消息（帧首调用一次）。
+    #[must_use]
+    pub(crate) fn take_messages(&self) -> Vec<(WidgetId, Box<dyn Any + Send>)> {
+        self.channels.mailbox.take()
+    }
+
+    /// 取走并去重本帧请求布局后回调的实例（保持请求顺序）。
+    #[must_use]
+    pub(crate) fn take_after_layout_requests(&self) -> Vec<WidgetId> {
+        let requests = std::mem::take(&mut *self.channels.after_layout.borrow_mut());
+        let mut seen: Vec<WidgetId> = Vec::new();
+        for id in requests {
+            if !seen.contains(&id) {
+                seen.push(id);
+            }
+        }
+        seen
     }
 
     /// 当前主题（只读借用）。
@@ -274,8 +291,7 @@ impl WidgetTree {
         let reserver = self.widgets.reserver();
         let scope = self.dispatch_scope(parent);
         let grandparent = self.parent_of(parent);
-        let edits = self.edits();
-        let clipboard = self.clipboard();
+        let channels = self.channels();
         let Some(slot) = self.widgets.get_mut(parent) else {
             return;
         };
@@ -297,8 +313,7 @@ impl WidgetTree {
                 posted: &mut posted,
                 timers: &mut timers,
                 actions: &mut new_actions,
-                edits,
-                clipboard,
+                channels,
             },
             MountSink {
                 mounts: &mut new_mounts,
@@ -360,8 +375,7 @@ impl WidgetTree {
         let reserver = self.widgets.reserver();
         let parent = self.parent_of(id);
         let scope = self.dispatch_scope(id);
-        let edits = self.edits();
-        let clipboard = self.clipboard();
+        let channels = self.channels();
         let Some(slot) = self.widgets.get_mut(id) else {
             return;
         };
@@ -384,8 +398,7 @@ impl WidgetTree {
                     posted: &mut posted,
                     timers: &mut timers,
                     actions: &mut actions,
-                    edits,
-                    clipboard,
+                    channels,
                 },
                 MountSink {
                     mounts: &mut mounts,
@@ -542,8 +555,7 @@ impl WidgetTree {
         let reserver = self.widgets.reserver();
         let parent = self.parent_of(id);
         let scope = self.dispatch_scope(id);
-        let edits = self.edits();
-        let clipboard = self.clipboard();
+        let channels = self.channels();
         let slot = self.widgets.get_mut(id)?;
         let root = slot.root;
         let mut posted = Vec::new();
@@ -564,8 +576,7 @@ impl WidgetTree {
                     posted: &mut posted,
                     timers: &mut timers,
                     actions: &mut actions,
-                    edits,
-                    clipboard,
+                    channels,
                 },
                 MountSink {
                     mounts: &mut mounts,
@@ -592,8 +603,7 @@ impl WidgetTree {
         let reserver = self.widgets.reserver();
         let parent = self.parent_of(id);
         let scope = self.dispatch_scope(id);
-        let edits = self.edits();
-        let clipboard = self.clipboard();
+        let channels = self.channels();
         let slot = self.widgets.get_mut(id)?;
         let root = slot.root;
         let mut posted = Vec::new();
@@ -614,8 +624,7 @@ impl WidgetTree {
                     posted: &mut posted,
                     timers: &mut timers,
                     actions: &mut actions,
-                    edits,
-                    clipboard,
+                    channels,
                 },
                 MountSink {
                     mounts: &mut mounts,
@@ -636,6 +645,107 @@ impl WidgetTree {
         })
     }
 
+    /// 把一条跨线程消息直落归属实例（不冒泡）。
+    ///
+    /// 返回 `None` 表示落点已卸载：消息按句柄失效契约静默丢弃。
+    /// `msg` 以 `&mut dyn Any` 交给实例，接收方按类型认领。
+    pub(crate) fn handle_message(&mut self, id: WidgetId, msg: &mut dyn Any, dom: &mut Dom) -> Option<CommandOutcome> {
+        let theme = Rc::clone(&self.theme);
+        let reserver = self.widgets.reserver();
+        let parent = self.parent_of(id);
+        let scope = self.dispatch_scope(id);
+        let channels = self.channels();
+        let slot = self.widgets.get_mut(id)?;
+        let root = slot.root;
+        let mut posted = Vec::new();
+        let mut timers = Vec::new();
+        let mut mounts = Vec::new();
+        let mut unmounts = Vec::new();
+        let mut removed = Vec::new();
+        let mut actions = Vec::new();
+        let consumed = {
+            let mut cx = Ctx::new(
+                dom,
+                id,
+                parent,
+                root,
+                scope,
+                Rc::clone(&theme),
+                EffectSink {
+                    posted: &mut posted,
+                    timers: &mut timers,
+                    actions: &mut actions,
+                    channels,
+                },
+                MountSink {
+                    mounts: &mut mounts,
+                    unmounts: &mut unmounts,
+                    removed: &mut removed,
+                    reserver,
+                },
+            );
+            slot.widget.on_message(msg, &mut cx)
+        };
+        self.flush(dom, mounts, unmounts, removed, actions);
+        Some(CommandOutcome {
+            consumed,
+            commands: posted,
+            timers,
+            mounts: Vec::new(),
+            unmounts: Vec::new(),
+        })
+    }
+
+    /// 执行一个实例的布局后回调（`relayout` 之后、渲染之前）。
+    ///
+    /// 返回 `None` 表示实例已卸载或本帧没有请求。
+    pub(crate) fn handle_after_layout(&mut self, id: WidgetId, dom: &mut Dom) -> Option<CommandOutcome> {
+        let theme = Rc::clone(&self.theme);
+        let reserver = self.widgets.reserver();
+        let parent = self.parent_of(id);
+        let scope = self.dispatch_scope(id);
+        let channels = self.channels();
+        let slot = self.widgets.get_mut(id)?;
+        let root = slot.root;
+        let mut posted = Vec::new();
+        let mut timers = Vec::new();
+        let mut mounts = Vec::new();
+        let mut unmounts = Vec::new();
+        let mut removed = Vec::new();
+        let mut actions = Vec::new();
+        {
+            let mut cx = Ctx::new(
+                dom,
+                id,
+                parent,
+                root,
+                scope,
+                Rc::clone(&theme),
+                EffectSink {
+                    posted: &mut posted,
+                    timers: &mut timers,
+                    actions: &mut actions,
+                    channels,
+                },
+                MountSink {
+                    mounts: &mut mounts,
+                    unmounts: &mut unmounts,
+                    removed: &mut removed,
+                    reserver,
+                },
+            );
+            slot.widget.after_layout(&mut cx);
+        }
+        self.flush(dom, mounts, unmounts, removed, actions);
+        Some(CommandOutcome {
+            consumed: false,
+            commands: posted,
+            timers,
+            mounts: Vec::new(),
+            unmounts: Vec::new(),
+        })
+    }
+
     /// 推进所有实例的帧动画 / 轮询。
     pub(crate) fn tick(&mut self, dt: f64, dom: &mut Dom) -> Vec<(WidgetId, CommandOutcome)> {
         let ids: Vec<WidgetId> = self.widgets.keys().collect();
@@ -645,8 +755,7 @@ impl WidgetTree {
         for id in ids {
             let parent = self.parent_of(id);
             let scope = self.dispatch_scope(id);
-            let edits = self.edits();
-            let clipboard = self.clipboard();
+            let channels = self.channels();
             let Some(slot) = self.widgets.get_mut(id) else {
                 continue;
             };
@@ -669,8 +778,7 @@ impl WidgetTree {
                         posted: &mut posted,
                         timers: &mut timers,
                         actions: &mut actions,
-                        edits,
-                        clipboard,
+                        channels,
                     },
                     MountSink {
                         mounts: &mut mounts,

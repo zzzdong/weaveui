@@ -78,8 +78,7 @@ impl UiRuntime {
                     posted: &mut posted,
                     timers: &mut timers,
                     actions: &mut actions,
-                    edits: self.tree.edits(),
-                    clipboard: self.tree.clipboard(),
+                    channels: self.tree.channels(),
                 },
                 MountSink {
                     mounts: &mut mounts,
@@ -147,6 +146,58 @@ impl UiRuntime {
     #[must_use]
     pub fn take_due_timers(&mut self, now: f64) -> Vec<RawCommand> {
         self.router.take_due(now)
+    }
+
+    /// 取走全部待派发的跨线程消息（帧首调用一次）。
+    #[must_use]
+    pub(crate) fn take_messages(&mut self) -> Vec<(WidgetId, Box<dyn std::any::Any + Send>)> {
+        self.tree.take_messages()
+    }
+
+    /// 把跨线程消息直落归属实例（不冒泡）；返回被认领的消息数。
+    ///
+    /// 实例已卸载的消息静默丢弃；派发期产出的命令 / 定时器进路由器，同一帧内
+    /// 随命令一起处理。
+    pub(crate) fn dispatch_messages(
+        &mut self,
+        dom: &mut Dom,
+        messages: Vec<(WidgetId, Box<dyn std::any::Any + Send>)>,
+    ) -> usize {
+        let mut handled = 0;
+        for (id, mut message) in messages {
+            if !self.tree.contains(id) {
+                continue;
+            }
+            if let Some(outcome) = self.tree.handle_message(id, message.as_mut(), dom) {
+                if outcome.consumed {
+                    handled += 1;
+                }
+                self.router.enqueue(outcome.commands);
+                for timer in outcome.timers {
+                    self.router.wake_in(timer.target, timer.delay, timer.tag);
+                }
+            }
+        }
+        handled
+    }
+
+    /// 执行本帧请求的布局后回调；返回实际执行的次数。
+    pub(crate) fn dispatch_after_layout(&mut self, dom: &mut Dom) -> usize {
+        let requests = self.tree.take_after_layout_requests();
+        let mut ran = 0;
+        for id in requests {
+            if !self.tree.contains(id) {
+                continue;
+            }
+            if let Some(outcome) = self.tree.handle_after_layout(id, dom) {
+                ran += 1;
+                self.router.enqueue(outcome.commands);
+                for timer in outcome.timers {
+                    self.router.wake_in(timer.target, timer.delay, timer.tag);
+                }
+            }
+        }
+        ran
     }
 
     /// 消费帧 tick 的产物（命令 / 定时器），返回新请求的补帧数。

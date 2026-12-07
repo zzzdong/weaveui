@@ -998,3 +998,201 @@ fn clipboard_requests_from_a_component_reach_the_host() {
         "组件请求的剪贴板文本要在帧末交给宿主"
     );
 }
+
+/// 消息接收探针：记录收到的 `u32` 消息，并把消息转成一条命令验证同帧路由。
+#[derive(Default)]
+struct MsgChild {
+    root: Element,
+    mailbox: Option<Mailbox>,
+    hits: Vec<u32>,
+    timer_commands: usize,
+}
+
+impl Component for MsgChild {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        self.root = cx.create(NodeData::Div);
+        cx.set_layout(
+            self.root,
+            LayoutStyle {
+                width: Length::px(40.0),
+                height: Length::px(40.0),
+                ..LayoutStyle::default()
+            },
+        );
+        self.mailbox = Some(cx.mailbox());
+        self.root
+    }
+
+    fn message(&mut self, msg: &mut dyn std::any::Any, cx: &mut Ctx<'_>) -> bool {
+        let Some(value) = msg.downcast_ref::<u32>() else {
+            return false;
+        };
+        self.hits.push(*value);
+        cx.post(RawCommand::Timer {
+            target: cx.widget_id(),
+            tag: 77,
+        });
+        true
+    }
+
+    fn command(&mut self, command: &RawCommand, _cx: &mut Ctx<'_>) -> bool {
+        if matches!(command, RawCommand::Timer { tag: 77, .. }) {
+            self.timer_commands += 1;
+            return true;
+        }
+        false
+    }
+}
+
+/// 父探针：记录是否有任何消息冒泡到它。
+#[derive(Default)]
+struct MsgParent {
+    root: Element,
+    child: Option<WidgetHandle>,
+    bubbled: usize,
+}
+
+impl Component for MsgParent {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        self.root = cx.create(NodeData::Div);
+        cx.set_layout(
+            self.root,
+            LayoutStyle {
+                width: Length::px(100.0),
+                height: Length::px(100.0),
+                ..LayoutStyle::default()
+            },
+        );
+        self.child = Some(cx.mount(self.root, MsgChild::default()));
+        self.root
+    }
+
+    fn message(&mut self, _msg: &mut dyn std::any::Any, _cx: &mut Ctx<'_>) -> bool {
+        self.bubbled += 1;
+        false
+    }
+}
+
+#[test]
+fn mailbox_messages_reach_the_owner_from_any_thread_without_bubbling() {
+    let mut runtime = Runtime::new(240, 120);
+    let host = runtime.mount(MsgParent::default());
+    let mut no_host = NoHost::default();
+    runtime.run_frame(&mut no_host, 0.016);
+
+    let child_id = runtime
+        .component_mut::<MsgParent>(host.id)
+        .expect("宿主存在")
+        .child
+        .expect("子实例存在")
+        .id;
+    let mailbox = runtime
+        .component_mut::<MsgChild>(child_id)
+        .expect("子实例存在")
+        .mailbox
+        .clone()
+        .expect("build 期取过邮箱");
+
+    // 从另一个线程投递：证明句柄可跨线程，数据在下一帧到达。
+    let sender = mailbox.clone();
+    std::thread::spawn(move || sender.send(7_u32))
+        .join()
+        .expect("发送线程不 panic");
+    let report = runtime.run_frame(&mut no_host, 0.016);
+    assert_eq!(report.messages, 1, "本帧派发一条消息");
+
+    let child = runtime.component_mut::<MsgChild>(child_id).expect("子实例存在");
+    assert_eq!(child.hits, vec![7], "消息直落归属实例");
+    assert_eq!(child.timer_commands, 1, "message 里产出的命令在同一帧路由");
+    assert_eq!(
+        runtime.component_mut::<MsgParent>(host.id).expect("宿主存在").bubbled,
+        0,
+        "消息不沿逻辑父链冒泡"
+    );
+
+    // 未认领的类型：静默丢弃，不投给任何实例。
+    mailbox.send("不是 u32".to_string());
+    let report = runtime.run_frame(&mut no_host, 0.016);
+    assert_eq!(report.messages, 0, "未认领的消息不计入派发数");
+    assert_eq!(
+        runtime.component_mut::<MsgChild>(child_id).expect("子实例存在").hits,
+        vec![7]
+    );
+
+    // 卸载后再投递：按句柄失效契约静默丢弃，不 panic。
+    assert!(runtime.unmount(child_id));
+    mailbox.send(9_u32);
+    runtime.run_frame(&mut no_host, 0.016);
+    assert_eq!(
+        runtime.component_mut::<MsgParent>(host.id).expect("宿主存在").bubbled,
+        0,
+        "卸载实例的消息不转投父级"
+    );
+}
+
+/// 布局后回调探针：每帧请求回调，回调里记录 bounds 并改写文本。
+#[derive(Default)]
+struct AfterLayoutProbe {
+    root: Element,
+    label: Element,
+    writes: usize,
+    seen_width: Vec<f64>,
+}
+
+impl Component for AfterLayoutProbe {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        self.root = cx.create(NodeData::Div);
+        cx.set_layout(
+            self.root,
+            LayoutStyle {
+                width: Length::px(120.0),
+                height: Length::px(40.0),
+                ..LayoutStyle::default()
+            },
+        );
+        self.label = Text::build(cx, self.root, "0", FontSpec::default()).root;
+        self.root
+    }
+
+    fn tick(&mut self, _dt: f64, cx: &mut Ctx<'_>) {
+        cx.request_after_layout();
+    }
+
+    fn after_layout(&mut self, cx: &mut Ctx<'_>) {
+        self.writes += 1;
+        if let Some(bounds) = cx.bounds(self.root) {
+            self.seen_width.push(bounds.width());
+        }
+        // 回调里写纯视觉：损伤并入本帧渲染。`set_text` 这类需要重排的写入按契约
+        // 留到下一帧（文本单向回流：测量排版 → shape → 绘制复用，绘制期不重排）。
+        let tone = if self.writes.is_multiple_of(2) {
+            weaveui::geom::Color::BLACK
+        } else {
+            weaveui::geom::Color::WHITE
+        };
+        cx.edit_visual(self.label, |visual| {
+            visual.background = tone;
+        });
+    }
+}
+
+#[test]
+fn after_layout_callback_sees_final_bounds_and_damages_same_frame() {
+    let mut runtime = Runtime::new(240, 120);
+    let id = runtime.mount(AfterLayoutProbe::default()).id;
+    let mut no_host = NoHost::default();
+
+    let report = runtime.run_frame(&mut no_host, 0.016);
+    assert_eq!(report.after_layouts, 1, "每帧请求一次就回调一次");
+    let probe = runtime.component_mut::<AfterLayoutProbe>(id).expect("宿主存在");
+    assert_eq!(probe.seen_width, vec![120.0], "回调拿到的是布局后的最终 bounds");
+
+    // 静止帧之外，回调内的写入要在同一帧产生损伤并渲染。
+    let report = runtime.run_frame(&mut no_host, 0.016);
+    assert_eq!(report.after_layouts, 1);
+    assert!(report.region.is_some(), "回调里的 set_text 损伤并入本帧渲染");
+    assert_eq!(
+        runtime.component_mut::<AfterLayoutProbe>(id).expect("宿主存在").writes,
+        2
+    );
+}

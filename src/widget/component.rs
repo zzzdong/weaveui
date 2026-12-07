@@ -34,6 +34,22 @@ pub trait Component: std::any::Any + 'static {
     /// 每帧推进（动画 / 轮询）。
     fn tick(&mut self, _dt: f64, _cx: &mut Ctx<'_>) {}
 
+    /// 收到跨线程消息（[`Ctx::mailbox`](super::ctx::Ctx::mailbox) 的投递）；
+    /// 返回是否处理。
+    ///
+    /// 消息在帧内事件之后、命令之前直落本实例，不冒泡；返回 `false`（未认领，
+    /// 按类型 `downcast_ref` 不匹配）的消息静默丢弃。消息不携带失效语义：这里
+    /// 直写 DOM，失效由写入点统一上报。
+    fn message(&mut self, _msg: &mut dyn std::any::Any, _cx: &mut Ctx<'_>) -> bool {
+        false
+    }
+
+    /// 本帧请求的布局后回调（[`Ctx::request_after_layout`](super::ctx::Ctx::request_after_layout)）。
+    ///
+    /// 在布局之后、渲染之前执行，此时 `bounds()` 已可用；只读几何、写像素内容，
+    /// 改布局属性要到下一帧生效。每帧需要都要重新请求。
+    fn after_layout(&mut self, _cx: &mut Ctx<'_>) {}
+
     /// 处理直接子控件上报的类型化动作；返回是否消费。
     fn on_child_action(
         &mut self,
@@ -90,6 +106,14 @@ impl<T: Component> Widget for ComponentAdapter<T> {
 
     fn tick(&mut self, dt: f64, cx: &mut Ctx<'_>) {
         self.component.tick(dt, cx);
+    }
+
+    fn on_message(&mut self, msg: &mut dyn std::any::Any, cx: &mut Ctx<'_>) -> bool {
+        self.component.message(msg, cx)
+    }
+
+    fn after_layout(&mut self, cx: &mut Ctx<'_>) {
+        self.component.after_layout(cx);
     }
 
     fn on_child_action(
