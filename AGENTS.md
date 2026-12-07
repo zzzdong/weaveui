@@ -64,16 +64,18 @@ geom / text / render / platform
   业务面统一用不透明 `Element`。
 - 控件都是「值句柄 + 隐藏实例 + 直写 DOM」；持久语义（disabled / checked /
   expanded / selected）住 DOM，实例只保留 hover / pressed / focus。
-- 控件（命名对齐 TDesign，37 个）：`Text` / `Button` / `Column` / `Row` / `Grid` /
+- 控件（命名对齐 TDesign，42 个）：`Text` / `Button` / `Column` / `Row` / `Grid` /
   `Center` / `Space` / `Divider` / `Tag` / `Progress` / `Checkbox` / `Switch` /
-  `RadioGroup` / `Tabs` / `List` / `VirtualList` / `Tree` / `Select` / `MenuItem` /
-  `MenuBar` / `Slider` / `Scroll` / `Message` / `Loading` / `Alert` / `Avatar` /
-  `Badge` / `Breadcrumb` / `Card` / `Collapse` / `Empty` / `Link` / `Pagination` /
-  `Statistic` / `Steps` / `Input` / `InputNumber`；另有 `MessageHost` 统一管理多条消息。
+  `RadioGroup` / `Tabs` / `List` / `VirtualList` / `Tree` / `TreeSelect` / `Select` /
+  `Dialog` / `Drawer` / `TagInput` / `MenuItem` / `MenuBar` / `Slider` / `Scroll` /
+  `Message` / `Loading` / `Alert` / `Avatar` / `Badge` / `Breadcrumb` / `Card` /
+  `Collapse` / `Empty` / `Link` / `Pagination` / `Statistic` / `Steps` / `Input` /
+  `InputNumber` / `Table`；另有 `MessageHost` 统一管理多条消息、`CustomWidget`
+  承接 markup 自定义标签。
 - 模块：`geom`、`id`、`dom`、`layout`、`text`、`editor`、`render`、`scene`、
   `runtime`、`widget`、`markup`（feature）、`window`、`platform`。
 - `widget/` 根是框架（`component` / `ctx` / `shortcuts` / `tree` / `ui` / `router` /
-  `theme` / `arena`）；`widget/controls/` 是具体控件，一个控件一个文件，
+  `theme` / `arena` / `mailbox`）；`widget/controls/` 是具体控件，一个控件一个文件，
   `controls/mod.rs` 统一重导出。
 - 示例：`counter` / `xml_counter`（最小）、`gallery` / `xml_gallery`（全控件）。
 - 测试：`tests/widget_core.rs`、`widget_events.rs`、`widget_layout.rs`、
@@ -122,8 +124,8 @@ cargo run --example xml_gallery --features markup
 
 - **唯一写入口**：业务经 `Ctx`；写入权 = 自己的逻辑子树（自己 + 全部逻辑后代）。
   子写父、兄弟互写 panic；删自己的根被断言拒绝，卸载走 `Ctx::unmount`。
-- **三条数据流**：事件、命令、tick；没有旁路。帧顺序固定为
-  `事件 → 命令 → tick → 布局 → 渲染`。
+- **四条数据流**：事件、命令、消息（跨线程入口）、tick；没有旁路。帧顺序固定为
+  `事件 → 消息 → 命令 → tick → 布局 → 布局后回调 → 渲染`。
 - **失效与损伤**：写入点经 `dom::invalidate` 分类；`Invalidations` / `Effect` 汇入同一
   `Damage` / `layout_dirty`。损伤是单个物理像素并集矩形，逻辑矩形先 `to_physical`。
 - **结构删除闭环**：`Removed { nodes, owners }` + `Invalidations.removed` →
@@ -162,6 +164,8 @@ cargo run --example xml_gallery --features markup
 - 模态浮层打开时焦点陷阱只拦模态外事件；模态内输入框必须能收到按键 / IME。
 - 两条定时通道不要混用：`Ctx::wake_in`（命令路由）与
   `WindowContext::wake_in`（宿主定时帧）。
+- 后台线程给界面喂数据走 `Ctx::mailbox()` 拿 `Mailbox`（可跨线程），帧内
+  「事件之后、命令之前」直落归属实例；不要自建 rev 计数器 + tick 快照 diff。
 
 ### 布局 / 渲染 / 损伤
 

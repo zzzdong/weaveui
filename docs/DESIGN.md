@@ -196,14 +196,14 @@ pub trait Component: 'static {
   实例 id 由 `Node.owner` 反查，不存第二份身份。
 - 需要跟主题重算的配置（variant / 选中项）放共享 `Rc<Cell>`，句柄与实例读同一份。
 
-控件列表（41 个，命名对齐 TDesign）：
+控件列表（42 个，命名对齐 TDesign）：
 
 `Text` / `Button` / `Column` / `Row` / `Grid` / `Center` / `Space` / `Divider` / `Tag` /
 `Progress` / `Checkbox` / `Switch` / `RadioGroup` / `Tabs` / `List` / `VirtualList` /
-`Tree` / `TreeSelect` / `Select` / `Drawer` / `TagInput` / `MenuItem` / `MenuBar` / `Slider` /
-`Scroll` / `Message` / `Loading` / `Alert` / `Avatar` / `Badge` / `Breadcrumb` / `Card` /
-`Collapse` / `Empty` / `Link` / `Pagination` / `Statistic` / `Steps` / `Input` / `InputNumber` /
-`Table`。
+`Tree` / `TreeSelect` / `Select` / `Dialog` / `Drawer` / `TagInput` / `MenuItem` / `MenuBar` /
+`Slider` / `Scroll` / `Message` / `Loading` / `Alert` / `Avatar` / `Badge` / `Breadcrumb` /
+`Card` / `Collapse` / `Empty` / `Link` / `Pagination` / `Statistic` / `Steps` / `Input` /
+`InputNumber` / `Table`。
 
 另有管理型辅助 `MessageHost`（统一管理多条 `Message` 的堆叠与回收）。
 
@@ -229,6 +229,11 @@ pub trait Component: 'static {
   数据通过 `Table::set_columns` / `set_rows` 写入，`sync` 时 clear + render。
 - `TagInput`：flex-wrap 容器 + 末尾 TextInput，输入逗号/分号/回车切 Tag（Div + Text + Close 图标）；
   MVP 不做 delete（Close 图标只是视觉），Tag 顺序从末尾 append。
+- `MenuItem::build_context`：程序化上下文菜单，没有可见触发器也不进布局。DOM 上只留一个
+  `Display::None` 的隐藏根（挂窗口根下，随归属实例卸载级联消失）；菜单行平时收在隐藏
+  holder，`open_at(x, y)` 时搬进浮层。选中动作照常经
+  `on_child_action(MenuItemAction::Selected)` 上报给挂载它的实例；宿主不必再为右键菜单
+  伪造 0×0 隐藏触发器。
 
 ### 4.4 浮层
 
@@ -237,7 +242,8 @@ pub trait Component: 'static {
 - `OverlayHandle { key, root, owner }`：`owner` 决定 `OverlayDismiss` 落点与卸载级联。
 - `DismissPolicy`：`None` / `Escape` / `Outside` / `All`；关不关由控件收到
   `OverlayDismiss` 后决定。
-- `OverlaySpec` 定位：`anchored(Element)`（跟随控件）/ `window_side(OverlaySide)`（贴窗口
+- `OverlaySpec` 定位：`anchored(Element)`（跟随控件）/ `at(x, y)`（窗口逻辑坐标定点，
+  右键菜单）/ `window_side(OverlaySide)`（贴窗口
   左/右/上/下边）/ `center`（窗口居中）。`Drawer` 用 `window_side`，`Dialog` / `TreeSelect`
   用 `center` / `anchored`。
 - 顶部居中消息按声明顺序纵向堆叠；Tooltip 是 Runtime 自建的 0.5s 延时浮层。
@@ -284,6 +290,27 @@ pub trait Component: 'static {
 - Widget 的 `tick` 每帧推进；原语 tick 只处理帧首已活跃的节点。
 - 动画 / 惯性 `Some(0.0)`，插入符 `Some(remaining)`，静止 `None`。
 
+### 5.4 消息（跨线程入口）
+
+后台线程把数据交给界面走 [`Mailbox`](../src/widget/mailbox.rs)，不共享 `Ctx`、不碰 `Dom`：
+
+- `Ctx::mailbox()` 取本实例的邮箱：可克隆、可跨线程；同一实例多次取是同一个队列。
+- `Mailbox::send(msg)`：`impl Any + Send`；入队后触发平台唤醒（winit 下对该窗口
+  发一次重绘请求，无平台时静等下一帧）。
+- 帧内派发点固定：**事件之后、命令之前**。消息直接落给归属实例
+  （`Component::message`），不沿父链冒泡。
+- 消息本体是 `Box<dyn Any + Send>`：接收方按类型 `downcast_ref` 认领，未认领的消息
+  静默丢弃（实例卸载后的消息同样丢弃，与命令的句柄失效契约一致）。
+- 消息不携带失效语义：`message` 里直写 DOM，失效由写入点统一上报。
+- 派发期 `message` 产出的命令 / 定时器 / 挂载与其它通道一样在批末收口。
+
+### 5.5 布局后回调
+
+- `Ctx::request_after_layout()`：请求本帧布局完成后回调本实例一次；每帧需要都要重新请求。
+- `Component::after_layout` 在 `relayout` 之后、渲染之前执行，此时 `bounds()` 已可用。
+- 回调契约：只读几何、写像素内容（`set_data` / `set_visual`）；改布局属性要到下一帧生效。
+- 回调内产生的损伤由 Runtime 在回调后补一次 invalidation drain，并入本帧渲染。
+
 ---
 
 ## 6. 失效、损伤与帧流水线
@@ -312,7 +339,7 @@ pub trait Component: 'static {
 ### 6.4 帧流水线
 
 ```text
-事件 → 命令 → tick → run_transitions → drain invalidations → 布局 → 渲染
+事件 → 消息 → 命令 → tick → run_transitions → drain invalidations → 布局 → 布局后回调 → 渲染
 ```
 
 顺序不可换。`Runtime::run_frame` 只做编排；交互策略在 `runtime/overlay.rs` 与原语行为。
