@@ -1,8 +1,6 @@
 # weaveui
 
-纯 Rust、CPU 渲染优先的轻量 GUI 库，`v0.0.2` 发布准备中。
-
-WeaveUI 从 zzzui 的 XML-MVVM 与 retained widget 分支孵化而来，提供两条用户入口：
+纯 Rust、CPU 渲染优先的轻量 GUI 库。
 
 - **Retained Component API**：业务组件实现 `Component`，通过 `Ctx` 持有并更新不透明的
   `Element` 句柄；`NodeId` / `NodeData` / `Style` 这类 DOM 词汇只在写自定义控件时才出现；
