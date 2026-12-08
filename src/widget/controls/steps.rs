@@ -7,6 +7,7 @@ use std::sync::Arc;
 use super::util::font_spec;
 use crate::dom::{AlignItems, Element, FlexDirection, LayoutStyle, Length, NodeData, Style};
 use crate::geom::{Corners, Size};
+#[cfg(feature = "markup")]
 use crate::widget::controls::util::{Attrs, item_list, usize_attr};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, BorderToken, ControlTone, FontToken, RadiusToken, Shade, TextToken};
@@ -33,6 +34,7 @@ pub(crate) struct StepsWidget {
 
 impl Steps {
     /// 从 XML 属性创建步骤条。
+    #[cfg(feature = "markup")]
     pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
         let items = item_list(attrs);
         let items_refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();

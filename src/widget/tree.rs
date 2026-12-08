@@ -5,6 +5,7 @@
 
 use crate::dom::{Dom, Element, EventFlow, RawCommand, UiEvent, WidgetId};
 use std::any::Any;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -77,6 +78,9 @@ pub struct PendingUnmount {
 }
 
 /// 一次命令 / tick / 主题同步的产物。
+///
+/// 只包含需要「下一轮继续处理」的产物：挂载 / 卸载 / 结构删除 / 向上动作都在派发当场
+/// 收口，不再从这里绕一圈。
 #[derive(Debug, Default)]
 pub struct CommandOutcome {
     /// 是否消费；命令路由里表示「停止冒泡」。
@@ -85,21 +89,26 @@ pub struct CommandOutcome {
     pub commands: Vec<RawCommand>,
     /// 定时请求。
     pub timers: Vec<TimerRequest>,
-    /// 批末挂载请求。
-    pub mounts: Vec<PendingMount>,
-    /// 批末卸载请求。
-    pub unmounts: Vec<PendingUnmount>,
+}
+
+/// 一次派发收集到的全部副作用。
+///
+/// 七个派发点（命令 / 事件 / 消息 / 布局后回调 / tick / 主题 sync / 向上动作）共用
+/// 这一份收集结构：新增副作用通道只需改 [`WidgetTree::with_ctx`] 与 [`WidgetTree::flush`]，
+/// 不必在每个派发点各补一遍。
+#[derive(Default)]
+struct Effects {
+    posted: Vec<RawCommand>,
+    timers: Vec<TimerRequest>,
+    mounts: Vec<PendingMount>,
+    unmounts: Vec<PendingUnmount>,
+    removed: Vec<WidgetId>,
+    actions: Vec<PendingAction>,
 }
 
 struct WidgetSlot {
     widget: Box<dyn super::ctx::Widget>,
     root: Element,
-    /// 逻辑父实例；顶层为 `None`。
-    ///
-    /// 与 `children` 在**同一批唯一写入口**（`flush` 入表 / `remove_instance`）同步维护。
-    /// 缓存父边是为了让 `parent_of` 从 O(n) 反查降到 O(1)：命令冒泡、事件派发与
-    /// 每帧 tick 都在热路径上用它，而不变式由 `parent_of` 的 debug 断言兜底。
-    parent: Option<WidgetId>,
     /// 逻辑子实例，顺序即挂载顺序。
     children: Vec<WidgetId>,
 }
@@ -109,6 +118,15 @@ struct WidgetSlot {
 /// 视觉父子与归属仍由 `Dom` 维护；这里只回答实例身份、生命周期与逻辑组合。
 pub struct WidgetTree {
     widgets: Arena<WidgetSlot>,
+    /// 逻辑父边：`id → 父 id`（顶层实例没有条目）。
+    ///
+    /// 与 `WidgetSlot::children` 是同一批边，但在**发号当场**写入（`Ctx::mount_any_for`），
+    /// 而不是等批末入表：这样 `Ctx` 的写入权检查可以沿父链向上走，既不需要在派发前
+    /// 枚举整棵逻辑子树，也不需要挂载完成后回填授权集合。
+    ///
+    /// 单独存放而不是塞进 `WidgetSlot`，是因为派发期需要同时持有「实例可变借用」
+    /// 与「父边只读借用」——同一个结构体里做不到，分开就能各自借用。
+    parents: HashMap<WidgetId, WidgetId>,
     /// 顶层挂载顺序即绘制与命令顺序。
     roots: Vec<WidgetId>,
     /// 主题已变：下一帧对所有实例做一次幂等 `sync`。
@@ -125,11 +143,17 @@ impl WidgetTree {
     pub fn new() -> Self {
         Self {
             widgets: Arena::new(),
+            parents: HashMap::new(),
             roots: Vec::new(),
             theme_dirty: false,
             theme: Rc::new(UiTheme::default()),
             channels: Channels::new(),
         }
+    }
+
+    /// 逻辑父边表的可变借用（挂载发号时登记边、根挂载时给 `Ctx` 用）。
+    pub(crate) fn parents_mut(&mut self) -> &mut HashMap<WidgetId, WidgetId> {
+        &mut self.parents
     }
 
     /// 共享副作用通道（写入端句柄）。
@@ -215,11 +239,12 @@ impl WidgetTree {
             WidgetSlot {
                 widget,
                 root,
-                parent: None,
                 children: Vec::new(),
             },
         );
         debug_assert!(placed, "预留 id 必须仍有效");
+        // 顶层实例没有逻辑父；清掉同一 id 上可能残留的挂载边。
+        self.parents.remove(&id);
         self.roots.push(id);
     }
 
@@ -249,6 +274,8 @@ impl WidgetTree {
                 // 同批里先 mount 后 remove 父子树的场景：DOM 根已经被删，实例不能再入表，
                 // 否则会留下一个永远收 tick/命令但没有任何节点的悬挂 Widget。
                 if !dom.contains(mount.root) || !self.widgets.contains(mount.parent_widget) {
+                    // 父边是发号当场登记的，挂载被丢弃时要一并摘掉，否则留下无效边。
+                    self.parents.remove(&mount.id);
                     continue;
                 }
                 let placed = self.widgets.insert_reserved(
@@ -256,7 +283,6 @@ impl WidgetTree {
                     WidgetSlot {
                         widget: mount.widget,
                         root: mount.root,
-                        parent: Some(mount.parent_widget),
                         children: Vec::new(),
                     },
                 );
@@ -274,7 +300,7 @@ impl WidgetTree {
         debug_assert!(actions.is_empty(), "向上动作轮数超过上限，可能存在自激");
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// 把一条向上动作交给逻辑父实例；产物并回调用方的收集器（不再触发 `flush`）。
     fn apply_action(
         &mut self,
         dom: &mut Dom,
@@ -287,42 +313,22 @@ impl WidgetTree {
         let Some(parent) = self.parent_of(action.from) else {
             return;
         };
-        let theme = Rc::clone(&self.theme);
-        let reserver = self.widgets.reserver();
-        let scope = self.dispatch_scope(parent);
-        let grandparent = self.parent_of(parent);
-        let channels = self.channels();
-        let Some(slot) = self.widgets.get_mut(parent) else {
+        // 本方法在 `flush` 内部执行：再 flush 会重入，所以只收集、由外层同一批收口。
+        let Some(((), effects)) = self.with_ctx(parent, dom, |widget, cx| {
+            widget.on_child_action(action.from, &mut *action.action, cx);
+        }) else {
             return;
         };
-        let root = slot.root;
-        let mut posted = Vec::new();
-        let mut timers = Vec::new();
-        let mut new_mounts = Vec::new();
-        let mut new_unmounts = Vec::new();
-        let mut new_removed = Vec::new();
-        let mut new_actions = Vec::new();
-        let mut cx = Ctx::new(
-            dom,
-            parent,
-            grandparent,
-            root,
-            scope,
-            theme,
-            EffectSink {
-                posted: &mut posted,
-                timers: &mut timers,
-                actions: &mut new_actions,
-                channels,
-            },
-            MountSink {
-                mounts: &mut new_mounts,
-                unmounts: &mut new_unmounts,
-                removed: &mut new_removed,
-                reserver,
-            },
-        );
-        slot.widget.on_child_action(action.from, &mut *action.action, &mut cx);
+        let Effects {
+            // `on_child_action` 产出的命令 / 定时器目前没有出口（`flush` 不收这两类），
+            // 保持既有行为；要支持「子动作里 post」需要把命令通道也接进 `flush`。
+            posted: _,
+            timers: _,
+            mounts: new_mounts,
+            unmounts: new_unmounts,
+            removed: new_removed,
+            actions: new_actions,
+        } = effects;
         mounts.extend(new_mounts);
         unmounts.extend(new_unmounts);
         removed.extend(new_removed);
@@ -333,7 +339,7 @@ impl WidgetTree {
     ///
     /// 子先父保证宿主 / XML 的样式覆盖在控件基线之后落地：控件 `sync` 只重算自己的
     /// 托管字段，宿主随后重放 XML 声明，最终值以覆盖为准。
-    pub(crate) fn sync_widgets(&mut self, dom: &mut Dom, theme: &Rc<UiTheme>) -> Vec<(WidgetId, CommandOutcome)> {
+    pub(crate) fn sync_widgets(&mut self, dom: &mut Dom) -> Vec<(WidgetId, CommandOutcome)> {
         let mut order = Vec::new();
         for id in self.roots.clone() {
             self.collect_logical_order(id, &mut order);
@@ -348,7 +354,6 @@ impl WidgetTree {
             self.sync_one(
                 id,
                 dom,
-                theme,
                 &mut out,
                 &mut mounts,
                 &mut unmounts,
@@ -365,50 +370,23 @@ impl WidgetTree {
         &mut self,
         id: WidgetId,
         dom: &mut Dom,
-        theme: &Rc<UiTheme>,
         out: &mut Vec<(WidgetId, CommandOutcome)>,
         all_mounts: &mut Vec<PendingMount>,
         all_unmounts: &mut Vec<PendingUnmount>,
         all_removed: &mut Vec<WidgetId>,
         all_actions: &mut Vec<PendingAction>,
     ) {
-        let reserver = self.widgets.reserver();
-        let parent = self.parent_of(id);
-        let scope = self.dispatch_scope(id);
-        let channels = self.channels();
-        let Some(slot) = self.widgets.get_mut(id) else {
+        let Some(((), effects)) = self.with_ctx(id, dom, |widget, cx| widget.sync(cx)) else {
             return;
         };
-        let root = slot.root;
-        let mut posted = Vec::new();
-        let mut timers = Vec::new();
-        let mut mounts = Vec::new();
-        let mut unmounts = Vec::new();
-        let mut removed = Vec::new();
-        let mut actions = Vec::new();
-        {
-            let mut cx = Ctx::new(
-                dom,
-                id,
-                parent,
-                root,
-                scope,
-                Rc::clone(theme),
-                EffectSink {
-                    posted: &mut posted,
-                    timers: &mut timers,
-                    actions: &mut actions,
-                    channels,
-                },
-                MountSink {
-                    mounts: &mut mounts,
-                    unmounts: &mut unmounts,
-                    removed: &mut removed,
-                    reserver,
-                },
-            );
-            slot.widget.sync(&mut cx);
-        }
+        let Effects {
+            posted,
+            timers,
+            mounts,
+            unmounts,
+            removed,
+            actions,
+        } = effects;
         all_mounts.extend(mounts);
         all_unmounts.extend(unmounts);
         all_removed.extend(removed);
@@ -420,8 +398,6 @@ impl WidgetTree {
                     consumed: false,
                     commands: posted,
                     timers,
-                    mounts: Vec::new(),
-                    unmounts: Vec::new(),
                 },
             ));
         }
@@ -429,13 +405,13 @@ impl WidgetTree {
 
     /// 逻辑父实例；顶层返回 `None`。
     ///
-    /// 读缓存的父边（O(1)）；debug 下校验它与 `children` 仍一致，防止两处写入漂移。
+    /// 读父边表（O(1)）；debug 下校验它与 `children` 仍一致，防止两处写入漂移。
     #[must_use]
     pub(crate) fn parent_of(&self, id: WidgetId) -> Option<WidgetId> {
-        let parent = self.widgets.get(id)?.parent;
+        let parent = self.parents.get(&id).copied();
         debug_assert!(
             parent.is_none_or(|parent| self.widgets.get(parent).is_some_and(|slot| slot.children.contains(&id))),
-            "WidgetTree 的 parent 缓存与 children 失同步"
+            "WidgetTree 的父边表与 children 失同步"
         );
         parent
     }
@@ -457,23 +433,8 @@ impl WidgetTree {
         out
     }
 
-    /// 派发期的写入授权作用域。
-    ///
-    /// 只有 `Ctx::assert_write` / `open_overlay_for` 的 debug 断言需要它；release 下
-    /// 写入权检查被编译掉，逐派发枚举整棵逻辑子树纯属浪费。结构操作（卸载 / 浮层级联）
-    /// 仍直接用 [`Self::subtree_ids`]。
-    #[cfg(debug_assertions)]
-    fn dispatch_scope(&self, id: WidgetId) -> Vec<WidgetId> {
-        self.subtree_ids(id)
-    }
-
-    #[cfg(not(debug_assertions))]
-    fn dispatch_scope(&self, _id: WidgetId) -> Vec<WidgetId> {
-        Vec::new()
-    }
-
     fn remove_instance(&mut self, id: WidgetId) {
-        if let Some(parent) = self.widgets.get(id).and_then(|slot| slot.parent)
+        if let Some(parent) = self.parents.remove(&id)
             && let Some(slot) = self.widgets.get_mut(parent)
         {
             slot.children.retain(|child| *child != id);
@@ -485,10 +446,14 @@ impl WidgetTree {
     /// 卸载一个实例：先摘逻辑子树与其浮层，再删 DOM 子树。
     ///
     /// 逻辑父子以 `WidgetTree` 为准；DOM 只负责视觉子树和损伤。
-    pub(crate) fn unmount_recursive(&mut self, dom: &mut Dom, id: WidgetId, root: Element) {
-        self.remove_owner_cascade(dom, id);
+    /// 返回本批被删掉的节点（先序）：调用方据此让运行时收尾焦点 / 悬停 / 捕获等
+    /// 「当前目标」指针，与 `Dom::remove_subtree` 自己报告的 `Invalidations.removed`
+    /// 是同一份事实。
+    pub(crate) fn unmount_recursive(&mut self, dom: &mut Dom, id: WidgetId, root: Element) -> Vec<Element> {
+        let mut removed = self.remove_owner_cascade(dom, id);
         // 实例可能在本批更早的 `removed` 里就已被摘掉（结构先删），给定根仍要兜底移除。
-        dom.remove_subtree(root);
+        removed.extend(dom.remove_subtree(root).nodes);
+        removed
     }
 
     /// 结构已删除的实例：级联关闭它的浮层，移除它的逻辑子树与残留 DOM 根。
@@ -496,28 +461,34 @@ impl WidgetTree {
     /// `Ctx::remove` 只删了 DOM 主树；浮层是独立根、`mount_hidden` 的持有根也挂在
     /// 主树根下，它们都不在被删子树里。这里按**归属**补收，否则会留下关不掉的浮层
     /// （`OverlayDismiss` 回投给已卸载实例）与永不释放的隐藏根。
-    fn remove_owner_cascade(&mut self, dom: &mut Dom, id: WidgetId) {
+    ///
+    /// 返回值是这条级联路径删掉的全部节点；`flush` 那条路径已经在
+    /// `Invalidations.removed` 里报过同一批节点，因此忽略返回值。
+    fn remove_owner_cascade(&mut self, dom: &mut Dom, id: WidgetId) -> Vec<Element> {
         // 同批 `removed` 里通常包含整棵子树的多个 owner；上层先处理过它之后，
         // 后面的 id 已不在表里，直接跳过（避免对同一棵大树反复做 O(n) 展开）。
         if !self.widgets.contains(id) {
-            return;
+            return Vec::new();
         }
         let mut owners = self.subtree_ids(id);
-        self.close_overlays_for(dom, &mut owners);
+        let mut removed = self.close_overlays_for(dom, &mut owners);
         for owner in owners {
             if let Some(root) = self.root_of(owner) {
-                dom.remove_subtree(root);
+                removed.extend(dom.remove_subtree(root).nodes);
             }
             self.remove_instance(owner);
         }
         self.roots.retain(|root_id| *root_id != id);
+        removed
     }
 
     /// 关闭归属于 `owners` 的浮层，并把浮层内容里的其它实例并入 `owners`。
     ///
     /// 嵌套浮层要迭代到不再发现新的 owner：关掉一层可能露出它内容里挂的另一层。
-    fn close_overlays_for(&mut self, dom: &mut Dom, owners: &mut Vec<WidgetId>) {
+    /// 返回被关掉的浮层内容节点，供调用方统一上报结构删除。
+    fn close_overlays_for(&mut self, dom: &mut Dom, owners: &mut Vec<WidgetId>) -> Vec<Element> {
         let mut closed: Vec<Element> = Vec::new();
+        let mut removed = Vec::new();
         loop {
             let roots: Vec<Element> = dom
                 .overlays()
@@ -531,8 +502,9 @@ impl WidgetTree {
             }
             for root in roots {
                 closed.push(root);
-                if let Some(removed) = dom.close_overlay(root) {
-                    for owner in removed.owners {
+                if let Some(dropped) = dom.close_overlay(root) {
+                    removed.extend(dropped.nodes);
+                    for owner in dropped.owners {
                         for descendant in self.subtree_ids(owner) {
                             if !owners.contains(&descendant) {
                                 owners.push(descendant);
@@ -541,6 +513,71 @@ impl WidgetTree {
                     }
                 }
             }
+        }
+        removed
+    }
+
+    /// 在指定实例上构造 `Ctx` 并执行一次派发，返回产物与全部副作用。
+    ///
+    /// **不 flush**：收口时机是这个流程里唯一带语义的部分（命令 / 事件 / 消息 /
+    /// 布局后回调立即 flush，主题 sync 攒批，向上动作在 `flush` 内部执行且不能再 flush），
+    /// 所以这里只做「构造 + 收集」，由调用方决定何时、以何种粒度收口。
+    fn with_ctx<R>(
+        &mut self,
+        id: WidgetId,
+        dom: &mut Dom,
+        f: impl FnOnce(&mut dyn super::ctx::Widget, &mut Ctx<'_>) -> R,
+    ) -> Option<(R, Effects)> {
+        let theme = Rc::clone(&self.theme);
+        let reserver = self.widgets.reserver();
+        let parent = self.parent_of(id);
+        let channels = self.channels();
+        // 实例可变借用与父边可变借用来自不同字段：派发期可以同时持有。
+        let parents = &mut self.parents;
+        let slot = self.widgets.get_mut(id)?;
+        let root = slot.root;
+        let mut effects = Effects::default();
+        let value = {
+            let mut cx = Ctx::new(
+                dom,
+                id,
+                parent,
+                root,
+                parents,
+                theme,
+                EffectSink {
+                    posted: &mut effects.posted,
+                    timers: &mut effects.timers,
+                    actions: &mut effects.actions,
+                    channels,
+                },
+                MountSink {
+                    mounts: &mut effects.mounts,
+                    unmounts: &mut effects.unmounts,
+                    removed: &mut effects.removed,
+                    reserver,
+                },
+            );
+            f(&mut *slot.widget, &mut cx)
+        };
+        Some((value, effects))
+    }
+
+    /// 收口一次派发：立即 flush，并把命令 / 定时器包成 `CommandOutcome`。
+    fn finish(&mut self, dom: &mut Dom, effects: Effects, consumed: bool) -> CommandOutcome {
+        let Effects {
+            posted,
+            timers,
+            mounts,
+            unmounts,
+            removed,
+            actions,
+        } = effects;
+        self.flush(dom, mounts, unmounts, removed, actions);
+        CommandOutcome {
+            consumed,
+            commands: posted,
+            timers,
         }
     }
 
@@ -551,98 +588,14 @@ impl WidgetTree {
         command: &RawCommand,
         dom: &mut Dom,
     ) -> Option<CommandOutcome> {
-        let theme = Rc::clone(&self.theme);
-        let reserver = self.widgets.reserver();
-        let parent = self.parent_of(id);
-        let scope = self.dispatch_scope(id);
-        let channels = self.channels();
-        let slot = self.widgets.get_mut(id)?;
-        let root = slot.root;
-        let mut posted = Vec::new();
-        let mut timers = Vec::new();
-        let mut mounts = Vec::new();
-        let mut unmounts = Vec::new();
-        let mut removed = Vec::new();
-        let mut actions = Vec::new();
-        let consumed = {
-            let mut cx = Ctx::new(
-                dom,
-                id,
-                parent,
-                root,
-                scope,
-                Rc::clone(&theme),
-                EffectSink {
-                    posted: &mut posted,
-                    timers: &mut timers,
-                    actions: &mut actions,
-                    channels,
-                },
-                MountSink {
-                    mounts: &mut mounts,
-                    unmounts: &mut unmounts,
-                    removed: &mut removed,
-                    reserver,
-                },
-            );
-            slot.widget.on_command(command, &mut cx)
-        };
-        self.flush(dom, mounts, unmounts, removed, actions);
-        Some(CommandOutcome {
-            consumed,
-            commands: posted,
-            timers,
-            mounts: Vec::new(),
-            unmounts: Vec::new(),
-        })
+        let (consumed, effects) = self.with_ctx(id, dom, |widget, cx| widget.on_command(command, cx))?;
+        Some(self.finish(dom, effects, consumed))
     }
 
     /// 把一条节点级事件交给指定实例。
     pub(crate) fn handle_event(&mut self, id: WidgetId, event: &UiEvent, dom: &mut Dom) -> Option<CommandOutcome> {
-        let theme = Rc::clone(&self.theme);
-        let reserver = self.widgets.reserver();
-        let parent = self.parent_of(id);
-        let scope = self.dispatch_scope(id);
-        let channels = self.channels();
-        let slot = self.widgets.get_mut(id)?;
-        let root = slot.root;
-        let mut posted = Vec::new();
-        let mut timers = Vec::new();
-        let mut mounts = Vec::new();
-        let mut unmounts = Vec::new();
-        let mut removed = Vec::new();
-        let mut actions = Vec::new();
-        let flow = {
-            let mut cx = Ctx::new(
-                dom,
-                id,
-                parent,
-                root,
-                scope,
-                Rc::clone(&theme),
-                EffectSink {
-                    posted: &mut posted,
-                    timers: &mut timers,
-                    actions: &mut actions,
-                    channels,
-                },
-                MountSink {
-                    mounts: &mut mounts,
-                    unmounts: &mut unmounts,
-                    removed: &mut removed,
-                    reserver,
-                },
-            );
-            slot.widget.on_event(event, &mut cx)
-        };
-        self.flush(dom, mounts, unmounts, removed, actions);
-        Some(CommandOutcome {
-            consumed: flow == EventFlow::Handled,
-            commands: posted,
-            timers,
-            mounts: Vec::new(),
-            unmounts: Vec::new(),
-        })
+        let (flow, effects) = self.with_ctx(id, dom, |widget, cx| widget.on_event(event, cx))?;
+        Some(self.finish(dom, effects, flow == EventFlow::Handled))
     }
 
     /// 把一条跨线程消息直落归属实例（不冒泡）。
@@ -650,145 +603,34 @@ impl WidgetTree {
     /// 返回 `None` 表示落点已卸载：消息按句柄失效契约静默丢弃。
     /// `msg` 以 `&mut dyn Any` 交给实例，接收方按类型认领。
     pub(crate) fn handle_message(&mut self, id: WidgetId, msg: &mut dyn Any, dom: &mut Dom) -> Option<CommandOutcome> {
-        let theme = Rc::clone(&self.theme);
-        let reserver = self.widgets.reserver();
-        let parent = self.parent_of(id);
-        let scope = self.dispatch_scope(id);
-        let channels = self.channels();
-        let slot = self.widgets.get_mut(id)?;
-        let root = slot.root;
-        let mut posted = Vec::new();
-        let mut timers = Vec::new();
-        let mut mounts = Vec::new();
-        let mut unmounts = Vec::new();
-        let mut removed = Vec::new();
-        let mut actions = Vec::new();
-        let consumed = {
-            let mut cx = Ctx::new(
-                dom,
-                id,
-                parent,
-                root,
-                scope,
-                Rc::clone(&theme),
-                EffectSink {
-                    posted: &mut posted,
-                    timers: &mut timers,
-                    actions: &mut actions,
-                    channels,
-                },
-                MountSink {
-                    mounts: &mut mounts,
-                    unmounts: &mut unmounts,
-                    removed: &mut removed,
-                    reserver,
-                },
-            );
-            slot.widget.on_message(msg, &mut cx)
-        };
-        self.flush(dom, mounts, unmounts, removed, actions);
-        Some(CommandOutcome {
-            consumed,
-            commands: posted,
-            timers,
-            mounts: Vec::new(),
-            unmounts: Vec::new(),
-        })
+        let (consumed, effects) = self.with_ctx(id, dom, |widget, cx| widget.on_message(msg, cx))?;
+        Some(self.finish(dom, effects, consumed))
     }
 
     /// 执行一个实例的布局后回调（`relayout` 之后、渲染之前）。
     ///
     /// 返回 `None` 表示实例已卸载或本帧没有请求。
     pub(crate) fn handle_after_layout(&mut self, id: WidgetId, dom: &mut Dom) -> Option<CommandOutcome> {
-        let theme = Rc::clone(&self.theme);
-        let reserver = self.widgets.reserver();
-        let parent = self.parent_of(id);
-        let scope = self.dispatch_scope(id);
-        let channels = self.channels();
-        let slot = self.widgets.get_mut(id)?;
-        let root = slot.root;
-        let mut posted = Vec::new();
-        let mut timers = Vec::new();
-        let mut mounts = Vec::new();
-        let mut unmounts = Vec::new();
-        let mut removed = Vec::new();
-        let mut actions = Vec::new();
-        {
-            let mut cx = Ctx::new(
-                dom,
-                id,
-                parent,
-                root,
-                scope,
-                Rc::clone(&theme),
-                EffectSink {
-                    posted: &mut posted,
-                    timers: &mut timers,
-                    actions: &mut actions,
-                    channels,
-                },
-                MountSink {
-                    mounts: &mut mounts,
-                    unmounts: &mut unmounts,
-                    removed: &mut removed,
-                    reserver,
-                },
-            );
-            slot.widget.after_layout(&mut cx);
-        }
-        self.flush(dom, mounts, unmounts, removed, actions);
-        Some(CommandOutcome {
-            consumed: false,
-            commands: posted,
-            timers,
-            mounts: Vec::new(),
-            unmounts: Vec::new(),
-        })
+        let ((), effects) = self.with_ctx(id, dom, |widget, cx| widget.after_layout(cx))?;
+        Some(self.finish(dom, effects, false))
     }
 
     /// 推进所有实例的帧动画 / 轮询。
     pub(crate) fn tick(&mut self, dt: f64, dom: &mut Dom) -> Vec<(WidgetId, CommandOutcome)> {
         let ids: Vec<WidgetId> = self.widgets.keys().collect();
-        let theme = Rc::clone(&self.theme);
-        let reserver = self.widgets.reserver();
         let mut out = Vec::new();
         for id in ids {
-            let parent = self.parent_of(id);
-            let scope = self.dispatch_scope(id);
-            let channels = self.channels();
-            let Some(slot) = self.widgets.get_mut(id) else {
+            let Some(((), effects)) = self.with_ctx(id, dom, |widget, cx| widget.tick(dt, cx)) else {
                 continue;
             };
-            let root = slot.root;
-            let mut posted = Vec::new();
-            let mut timers = Vec::new();
-            let mut mounts = Vec::new();
-            let mut unmounts = Vec::new();
-            let mut removed = Vec::new();
-            let mut actions = Vec::new();
-            {
-                let mut cx = Ctx::new(
-                    dom,
-                    id,
-                    parent,
-                    root,
-                    scope,
-                    Rc::clone(&theme),
-                    EffectSink {
-                        posted: &mut posted,
-                        timers: &mut timers,
-                        actions: &mut actions,
-                        channels,
-                    },
-                    MountSink {
-                        mounts: &mut mounts,
-                        unmounts: &mut unmounts,
-                        removed: &mut removed,
-                        reserver: reserver.clone(),
-                    },
-                );
-                slot.widget.tick(dt, &mut cx);
-            }
+            let Effects {
+                posted,
+                timers,
+                mounts,
+                unmounts,
+                removed,
+                actions,
+            } = effects;
             self.flush(dom, mounts, unmounts, removed, actions);
             if !posted.is_empty() || !timers.is_empty() {
                 out.push((
@@ -797,8 +639,6 @@ impl WidgetTree {
                         consumed: false,
                         commands: posted,
                         timers,
-                        mounts: Vec::new(),
-                        unmounts: Vec::new(),
                     },
                 ));
             }

@@ -31,9 +31,9 @@ weaveui 是一个纯 Rust、retained（保留式）GUI 工具包：
 
 - **DOM 是唯一真源**：结构、样式、原语状态、几何都在 `dom::Dom`；没有声明树、没有
   reconcile、没有 key、没有每帧 diff。
-- **用户只实现 `Component`**：`build` 建一次 DOM 子树，之后在事件 / 命令 / tick 里经
-  `Ctx` 直写节点。
-- **三条数据流**：事件、命令、tick；没有旁路。
+- **用户只实现 `Component`**：`build` 建一次 DOM 子树，之后在事件 / 消息 / 命令 / tick
+  里经 `Ctx` 直写节点。
+- **四条数据流**：事件、命令、消息（跨线程入口）、tick；没有旁路。
 - **失效与损伤有单一出口**：写状态的一方直接报告，`Invalidations` / `Damage` 汇入同一条
   帧流水线。
 - 单一 parley（`text`）、单一 kurbo（`geom`）、单一 CPU 光栅后端（`render::cpu`）。
@@ -102,13 +102,15 @@ Node = NodeData + LayoutStyle + VisualStyle + State + Layout
 逻辑实例树：
 
 ```text
-WidgetSlot { widget: Box<dyn Widget>, root: Element,
-             parent: Option<WidgetId>, children: Vec<WidgetId> }
+WidgetSlot { widget: Box<dyn Widget>, root: Element, children: Vec<WidgetId> }
+parents: HashMap<WidgetId, WidgetId>   // 逻辑父边，发号当场登记
 roots: Vec<WidgetId>
 ```
 
-- 实例身份、生命周期、逻辑父子只在这里；`children` 是逻辑边唯一来源，`parent` 是同一批
-  写入口（`flush` 入表 / `remove_instance`）同步维护的 O(1) 反查缓存。
+- 实例身份、生命周期、逻辑父子只在这里；`children` 是逻辑边唯一来源，`parents` 是同一批
+  边在 `Ctx::mount_any_for` 发号当场登记的反向索引。
+- 父边单独放在树结构之外而不是塞进 `WidgetSlot`：派发期要同时持有实例可变借用与父边
+  借用，分字段才能各自借用。
 - `WidgetId` 由 `widget::Arena` 发号；槽位复用提升代际，旧 id 永不复用。
 - 视觉父子、绘制顺序、命中、几何只在 `Dom`；`Node.owner` 是视觉节点到逻辑实例的绑定，
   不是第三棵树。
@@ -145,6 +147,8 @@ pub trait Component: 'static {
     fn sync(&mut self, cx: &mut Ctx<'_>);                         // 幂等重写
     fn command(&mut self, cmd: &RawCommand, cx: &mut Ctx<'_>) -> bool;
     fn tick(&mut self, dt: f64, cx: &mut Ctx<'_>);
+    fn message(&mut self, msg: &mut dyn Any, cx: &mut Ctx<'_>) -> bool;   // 跨线程消息
+    fn after_layout(&mut self, cx: &mut Ctx<'_>);                        // 布局后回调
     fn on_child_action(&mut self, from: WidgetId, action: &mut dyn Any, cx: &mut Ctx<'_>) -> bool;
     fn drag_payload(&self, el: Element) -> Option<DragPayload>;
     fn accepts_drop(&self, el: Element, payload: &DragPayload) -> bool;
@@ -182,6 +186,10 @@ pub trait Component: 'static {
 **写入权 = 自己的逻辑子树**（自己 + 全部逻辑后代）：
 
 - 宿主可以写子控件的节点；子写父、兄弟互写仍 panic（debug）。
+- 判定方式：从目标节点的归属实例沿 `parents` 父边向上走，深度有界；不枚举后代、
+  不做派发前的子树快照，debug 与 release 的差别只剩「检不检查」。
+- 父边在 `mount` 发号当场登记，因此同一个 build 里父级写「刚挂上的子控件内部节点」
+  天然合法，不需要挂载完成后回填授权集合。
 - `remove` 只能删本子树节点；删自己的根被断言拒绝，卸载必须走 `unmount`。
 - `insert_before` 同时校验目标容器与子节点归属。
 - `assert_write` 在 release 被编译掉；release 下不设防是性能取舍。
@@ -359,6 +367,8 @@ merge `Wake::Now` 确保下一帧继续推进。静止帧零开销：`active_tra
 - `Transition` 结构：`start` / `end` / `elapsed` + `tick(dt)` 插值，到期后 `retarget`
   可无缝接下一目标值。
 - `TransitionEasing`：Linear / EaseIn / EaseOut / EaseInOut，因子函数 `factor(t)`。
+- 注册表与节点字段是同一份事实：新过渡、取消过渡（`Dom::cancel_transition`）、结构删除
+  三处一起增删；`run_transitions` 遇到失同步只做 debug 断言，不靠空值兜底「自愈」。
 
 #### 控件 enter-only 不对称规则
 
@@ -371,7 +381,8 @@ pressed / disabled / active 全程关过渡。
 
 - `Dom::remove_subtree` 返回 `Removed { nodes, owners }`，并写 `Invalidations.removed`。
 - 批末 `remove_owner_cascade`：按归属级联关闭浮层 → 移除逻辑子树与残留 DOM 根。
-- Runtime 同帧 `reconcile_removed` 清理焦点 / 悬停 / 捕获 / 按下 / 拖放 / 焦点气泡。
+- Runtime 同帧 `reconcile_removed` 清理焦点 / 悬停 / 捕获 / 按下 / 拖放 / 焦点气泡；
+  宿主主动 `Runtime::unmount` 与 `Ctx::remove` 共用这一份收尾，不各自维护一套死指针清理。
 - 组件在 `Ctx` 任意写入点删节点都必须走这条闭环，不允许留下悬挂实例或死指针。
 
 ---
@@ -439,7 +450,8 @@ pressed / disabled / active 全程关过渡。
 
 ## 9. XML 视图与 ViewModel
 
-feature `markup`；未开启时核心库零宏、零 XML 依赖。
+feature `markup`；未开启时核心库零宏、零 XML 依赖：控件的 `from_xml` 构造函数与
+`Attrs` 属性解析组也一并随该 feature 关闭，核心 `widget` 不保留 XML 词汇。
 
 ### 9.1 分层
 
@@ -522,6 +534,9 @@ markup → widget / dom
   `#[view_model(..., ui)]`；关闭是命令，不是反向绑定。
 - 根元素必须自带父节点（`Component::build` 里 `create`），根的 id 由 `view.root` 承载，
   不生成 `Control` 字段，不能挂绑定 / 动作。
+- 容器默认值（方向 / 对齐 / 背景 token / 滚动条声明）只有一个出处 `ContainerKind`：
+  生成的控件与根 / `<Div>` / `<if>` / `<for>` 的结构节点共用它，两条物化路径都不再
+  各写一份默认值。结构节点没有控件实例，主题切换由 `Baseline` 重放同一份基线。
 - 窗口自适应：根写 `fill="viewport"`，内容区 `<Scroll grow="1">`；容器默认
   `align-items: stretch`。
 
@@ -628,7 +643,7 @@ setter 不比较、永远置位。
 - 损伤是单矩形并集：相距很远的两处同时变化会退化为较大重画。
 - 布局脏边界内整棵子树重建（`FlexNode` 不复用）。
 - `Layout::size_is_stable` 零尺寸启发式的已知取舍。
-- markup 未支持 `MenuBar` / `MenuItem` / `Tree` / `TreeSelect` / `Drawer` / `Table` / `TagInput` / `Message` / `Image` 标签。
+- markup 未支持 `Tree` / `MenuBar` / `MenuItem` / `Message` / `Image` / `VirtualList` 标签。
 - `<Dialog>` 只能放主视图；面板里不支持 `<for>`。
 - `<Window>` 只能放主视图；子窗口不支持内联内容。
 - 过渡系统目前只有 `Button` / `Checkbox` / `Switch` / `Tabs` 迁移到 enter-only 规则；
@@ -643,7 +658,8 @@ setter 不比较、永远置位。
 - **单一真源**：结构 / 样式 / 原语状态 / 几何只在 `Dom`；逻辑父子只在 `WidgetTree`。
 - **唯一写入口**：业务经 `Ctx`；写入权 = 自己的逻辑子树。
 - **失效由写者报告**：`Invalidations` / `Effect` 汇入同一 `Damage` / `layout_dirty`。
-- **帧顺序固定**：事件 → 命令 → tick → run_transitions → drain invalidations → 布局 → 渲染；静止帧零开销。
+- **帧顺序固定**：事件 → 消息 → 命令 → tick → run_transitions → drain invalidations →
+  布局 → 布局后回调 → 渲染；静止帧零开销。
 - **损伤是单个物理矩形并集**；逻辑矩形先 `to_physical`；`blit` 覆盖不是混合。
 - **几何唯一来源**：`layout.bounds()`；`Layout.subtree` 只用于命中剪枝。
 - **文本单向回流**：测量排版 → `TextState.shape` → 绘制复用；绘制期不重排。

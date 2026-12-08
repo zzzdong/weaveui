@@ -1,10 +1,9 @@
 //! `grid` 容器：简易 Grid 的 retained 控件封装。
 
-use super::container::{ContainerDelta, ContainerWidget, patch_existing};
-use crate::dom::{AlignItems, Element, GridTrackSize, GridTracks, JustifyContent, LayoutStyle, Length, VisualStyle};
+use super::container::{ContainerDelta, ContainerKind, ContainerWidget, patch_existing};
+use crate::dom::{AlignItems, Element, GridTrackSize, GridTracks, JustifyContent, Length};
 use crate::geom::{Color, Edges, Size};
 use crate::widget::ctx::Ctx;
-use crate::widget::theme::BgToken;
 
 /// Grid 容器句柄。
 #[derive(Debug, Clone, Copy)]
@@ -18,13 +17,8 @@ super::util::impl_widget_handle!(Grid);
 impl Grid {
     /// 在父节点下建一个 Grid 容器。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, columns: &[GridTrackSize]) -> Self {
-        let mut layout = LayoutStyle::default();
-        layout.display = crate::dom::Display::Grid;
-        layout.grid_columns = GridTracks::new(columns);
-        let mut visual = VisualStyle::default();
-        visual.background = cx.theme().bg(BgToken::Container);
-        let handle = ContainerWidget::new(layout, visual)
-            .theme_bg(BgToken::Container)
+        let handle = ContainerWidget::new(ContainerKind::Grid)
+            .with_layout(|layout| layout.grid_columns = GridTracks::new(columns))
             .mount(cx, parent);
         let root = handle.root;
         Self { root }

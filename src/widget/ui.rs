@@ -59,6 +59,8 @@ impl UiRuntime {
         let theme = self.tree.theme_shared();
         let id = self.tree.alloc_widget();
         let reserver = self.tree.reserver();
+        let channels = self.tree.channels();
+        let parents = self.tree.parents_mut();
         let mut widget = widget;
         let mut posted = Vec::new();
         let mut timers = Vec::new();
@@ -72,13 +74,13 @@ impl UiRuntime {
                 id,
                 None,
                 Element::default(),
-                vec![id],
+                parents,
                 theme,
                 EffectSink {
                     posted: &mut posted,
                     timers: &mut timers,
                     actions: &mut actions,
-                    channels: self.tree.channels(),
+                    channels,
                 },
                 MountSink {
                     mounts: &mut mounts,
@@ -100,12 +102,12 @@ impl UiRuntime {
     }
 
     /// 卸载一个组件：先递归删 DOM 子树（产生损伤），再移除实例。
-    pub fn unmount(&mut self, dom: &mut Dom, id: WidgetId) -> bool {
-        let Some(root) = self.tree.root_of(id) else {
-            return false;
-        };
-        self.tree.unmount_recursive(dom, id, root);
-        true
+    ///
+    /// 返回被删掉的节点（`None` 表示实例不存在）。运行时用这批节点收尾焦点 /
+    /// 悬停 / 捕获等「当前目标」指针，与 `Ctx::remove` 触发的结构删除走同一条路径。
+    pub fn unmount(&mut self, dom: &mut Dom, id: WidgetId) -> Option<Vec<Element>> {
+        let root = self.tree.root_of(id)?;
+        Some(self.tree.unmount_recursive(dom, id, root))
     }
 
     /// 处理一批命令（含已到期的 Widget 定时器），返回路由统计。
@@ -218,8 +220,7 @@ impl UiRuntime {
 
     /// 主题变化后让所有实例幂等重写自己的样式；返回的命令与定时器走正常路由。
     pub fn sync_widgets(&mut self, dom: &mut Dom) -> Vec<(WidgetId, CommandOutcome)> {
-        let theme = self.tree.theme_shared();
-        self.tree.sync_widgets(dom, &theme)
+        self.tree.sync_widgets(dom)
     }
 
     /// 推进所有实例的 tick。

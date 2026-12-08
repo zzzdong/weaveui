@@ -8,7 +8,9 @@ use std::rc::Rc;
 
 use crate::dom::{AlignItems, Cursor, Element, FlexDirection, JustifyContent, Length, NodeData, PointerEvents};
 use crate::geom::{Corners, Edges};
-use crate::widget::controls::util::{Attrs, font_spec};
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::Attrs;
+use crate::widget::controls::util::font_spec;
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, BorderToken, FontToken, RadiusToken, TextToken};
 
@@ -37,6 +39,7 @@ pub struct Table {
 }
 
 impl Table {
+    #[cfg(feature = "markup")]
     pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, _attrs: &Attrs) -> Self {
         let cols = vec![
             TableColumn {

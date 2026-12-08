@@ -2,9 +2,12 @@
 
 use std::sync::Arc;
 
-use super::util::{attr as util_attr, font_spec};
+#[cfg(feature = "markup")]
+use super::util::attr as util_attr;
+use super::util::font_spec;
 use crate::dom::{Element, FlexDirection, NodeData};
 use crate::geom::{Corners, Edges, Size};
+#[cfg(feature = "markup")]
 use crate::widget::controls::util::Attrs;
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, BorderToken, FontToken, RadiusToken, ShadowToken, SizeToken};
@@ -30,6 +33,7 @@ pub(crate) struct CardWidget {
 
 impl Card {
     /// 从 XML 属性创建卡片。
+    #[cfg(feature = "markup")]
     pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
         let title = util_attr(attrs, "title").unwrap_or("");
         Self::build(cx, parent, title)

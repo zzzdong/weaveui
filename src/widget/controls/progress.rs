@@ -3,6 +3,7 @@
 use super::util::clamp_ratio;
 use crate::dom::{Element, FlexDirection, Length, NodeData};
 use crate::geom::Corners;
+#[cfg(feature = "markup")]
 use crate::widget::controls::util::{Attrs, f64_attr};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, RadiusToken, Shade};
@@ -26,6 +27,7 @@ pub(crate) struct ProgressWidget {
 
 impl Progress {
     /// 从 XML 属性创建进度条。
+    #[cfg(feature = "markup")]
     pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
         let value = f64_attr(attrs, "value", 0.0);
         Self::build(cx, parent, value)

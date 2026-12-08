@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use super::util::font_spec;
+#[cfg(feature = "markup")]
 use super::util::{Attrs, attr as util_attr};
 use crate::dom::{AlignItems, Element, FlexDirection, Icon, LayoutStyle, NodeData, PointerEvents};
 use crate::geom::{Edges, Size};
@@ -42,6 +43,7 @@ impl Empty {
     }
 
     /// markup 构建入口：从 `text` attr 读。
+    #[cfg(feature = "markup")]
     pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
         let text = util_attr(attrs, "text").unwrap_or("");
         Self::build(cx, parent, text)

@@ -11,14 +11,15 @@ use std::sync::Arc;
 use roxmltree::Node as Xml;
 
 use crate::dom::{
-    AlignItems, DismissPolicy, Display, Element, FlexDirection, FontSpec, Icon, JustifyContent, NodeData, OverlaySpec,
-    RawCommand, ScrollAxis, ScrollbarDecl, ScrollbarVisibility, Style, TextVerticalAnchor,
+    DismissPolicy, Element, FontSpec, Icon, LayoutStyle, NodeData, OverlaySpec, RawCommand, ScrollAxis, Style,
+    TextVerticalAnchor,
 };
+use crate::widget::controls::{ContainerKind, scroll_node};
 use crate::widget::{
-    Alert, Avatar, Badge, BgToken, BorderToken, Breadcrumb, Button, ButtonVariant, Card, Center, Checkbox, Collapse,
-    Column, Ctx, Divider, Drawer, Empty, FontToken, Grid, Input, InputNumber, Link, List, Loading, MiscToken,
-    Pagination, Progress, RadioGroup, Row, Select, Slider, Statistic, Steps, Switch, Table, Tabs, Tag, TagInput, Text,
-    TextToken, TokenValue, TreeSelect, UiTheme,
+    Alert, Avatar, Badge, BorderToken, Breadcrumb, Button, ButtonVariant, Card, Center, Checkbox, Collapse, Column,
+    Ctx, Divider, Drawer, Empty, FontToken, Grid, Input, InputNumber, Link, List, Loading, MiscToken, Pagination,
+    Progress, RadioGroup, Row, Select, Slider, Statistic, Steps, Switch, Table, Tabs, Tag, TagInput, Text, TextToken,
+    TokenValue, TreeSelect, UiTheme,
 };
 
 use super::control::{Baseline, Control, NodeHandle, Structural};
@@ -167,43 +168,26 @@ pub fn build(cx: &mut Ctx<'_>, xml: &str) -> Built {
     let tag = root.tag_name().name();
     let attrs = attrs_of(root);
 
-    // 根与嵌套走同一套基线：两条物化路径各自设默认值曾导致 `<Column>` 作为根时
-    // 缺少 `align-items: stretch`，与嵌套写法的布局结果不一致。
+    // 根元素只 `create` 出结构节点（归属宿主）：基线由 `apply_*_baseline` 写一次，
+    // 之后换主题由 `Built::sync` 重放；默认值本身与嵌套控件共用 `ContainerKind`。
     let root_control = match tag {
         "Div" => {
             let node = cx.create(NodeData::Div);
-            container_defaults(cx, node, "Div");
+            apply_wrapper_baseline(cx, node);
             Control::structural(node, attrs.clone(), Baseline::Div)
         }
-        "Column" => {
-            let node = cx.create(NodeData::Div);
-            container_defaults(cx, node, "Column");
-            Control::structural(node, attrs.clone(), Baseline::Column)
+        _ => {
+            let Some(kind) = container_kind(tag) else {
+                panic!("XML 根元素必须是容器（Div/Column/Row/Grid/Center/Scroll），实际是 <{tag}>")
+            };
+            let node = if kind == ContainerKind::Scroll {
+                cx.create(scroll_node(cx.theme(), ScrollAxis::Vertical))
+            } else {
+                cx.create(NodeData::Div)
+            };
+            apply_container_baseline(cx, node, kind);
+            Control::structural(node, attrs.clone(), Baseline::Container(kind))
         }
-        "Row" => {
-            let node = cx.create(NodeData::Div);
-            container_defaults(cx, node, "Row");
-            Control::structural(node, attrs.clone(), Baseline::Row)
-        }
-        "Grid" => {
-            let node = cx.create(NodeData::Div);
-            container_defaults(cx, node, "Grid");
-            Control::structural(node, attrs.clone(), Baseline::Grid)
-        }
-        "Center" => {
-            let node = cx.create(NodeData::Div);
-            container_defaults(cx, node, "Center");
-            Control::structural(node, attrs.clone(), Baseline::Center)
-        }
-        "Scroll" => {
-            let node = cx.create(NodeData::Scroll {
-                axis: ScrollAxis::Vertical,
-                scrollbar: scrollbar(cx.theme()),
-            });
-            container_defaults(cx, node, "Scroll");
-            Control::structural(node, attrs.clone(), Baseline::Scroll)
-        }
-        other => panic!("XML 根元素必须是容器（Div/Column/Row/Grid/Center/Scroll），实际是 <{other}>"),
     };
 
     let root_id = root_control.node();
@@ -276,33 +260,29 @@ fn element(
     let control = match tag {
         "Div" => {
             let node = cx.create_child(parent, NodeData::Div);
-            container_defaults(cx, node, "Div");
+            apply_wrapper_baseline(cx, node);
             Control::structural(node, attrs.clone(), Baseline::Div)
         }
+        // 容器控件自己按 `ContainerKind` 写基线，markup 不再重复设默认值。
         "Column" => {
             let column = Column::build(cx, parent, 0.0);
-            container_defaults(cx, column.root, "Column");
-            Control::structural(column.root, attrs.clone(), Baseline::Column)
+            Control::structural(column.root, attrs.clone(), Baseline::Container(ContainerKind::Column))
         }
         "Row" => {
             let row = Row::build(cx, parent, 0.0);
-            container_defaults(cx, row.root, "Row");
-            Control::structural(row.root, attrs.clone(), Baseline::Row)
+            Control::structural(row.root, attrs.clone(), Baseline::Container(ContainerKind::Row))
         }
         "Grid" => {
             let grid = Grid::build(cx, parent, &[]);
-            container_defaults(cx, grid.root, "Grid");
-            Control::structural(grid.root, attrs.clone(), Baseline::Grid)
+            Control::structural(grid.root, attrs.clone(), Baseline::Container(ContainerKind::Grid))
         }
         "Center" => {
             let center = Center::build(cx, parent);
-            container_defaults(cx, center.root, "Center");
-            Control::structural(center.root, attrs.clone(), Baseline::Center)
+            Control::structural(center.root, attrs.clone(), Baseline::Container(ContainerKind::Center))
         }
         "Scroll" => {
             let scroll = crate::widget::Scroll::build_auto(cx, parent);
-            container_defaults(cx, scroll.root, "Scroll");
-            Control::structural(scroll.root, attrs.clone(), Baseline::Scroll)
+            Control::structural(scroll.root, attrs.clone(), Baseline::Container(ContainerKind::Scroll))
         }
         "Text" => {
             let font = attr(&attrs, "font").map(str::to_owned);
@@ -350,14 +330,14 @@ fn element(
         "Table" => Control::new(Box::new(Table::from_xml(cx, parent, &attrs)), attrs.clone()),
         "if" => {
             let node = cx.create_child(parent, NodeData::Div);
-            container_defaults(cx, node, "Div");
+            apply_wrapper_baseline(cx, node);
             Control::structural(node, attrs.clone(), Baseline::Div)
         }
         // 重复区：只建包装层。行由生成的绑定代码用 `build_in` 逐行建，
         // 模板子元素在这里**不**物化（否则每行都会多出一份）。
         "for" => {
             let node = cx.create_child(parent, NodeData::Div);
-            container_defaults(cx, node, "Div");
+            apply_wrapper_baseline(cx, node);
             Control::structural(node, attrs.clone(), Baseline::Div)
         }
         other => match custom::build(cx, parent, other, &attrs) {
@@ -452,46 +432,41 @@ fn button_control(cx: &mut Ctx<'_>, parent: Element, el: Xml<'_, '_>, attrs: &[(
     button
 }
 
-pub(crate) fn container_defaults(cx: &mut Ctx<'_>, node: Element, tag: &str) {
-    let Some(current) = cx.node(node).map(|n| Style {
-        layout: *n.layout_style(),
-        visual: n.visual().clone(),
-    }) else {
-        return;
-    };
-    let mut style = current;
-    match tag {
-        // 纵向容器默认 `align-items: stretch`（与 CSS 的 `normal` 一致）：
-        // 窗口拉宽时子项跟着填满，否则每个子节点都停在自身内容宽度上。
-        "Div" | "Column" => {
-            style.layout.direction = FlexDirection::Column;
-            style.layout.align_items = AlignItems::Stretch;
-            if tag == "Column" {
-                style.visual.background = cx.theme().bg(BgToken::Container);
-            }
-        }
-        "Row" => {
-            style.layout.direction = FlexDirection::Row;
-            style.layout.align_items = AlignItems::Center;
-        }
-        "Grid" => {
-            style.layout.display = Display::Grid;
-            style.layout.align_items = AlignItems::Stretch;
-            style.visual.background = cx.theme().bg(BgToken::Container);
-        }
-        "Center" => {
-            style.layout.direction = FlexDirection::Column;
-            style.layout.align_items = AlignItems::Center;
-            style.layout.justify_content = JustifyContent::Center;
-        }
-        "Scroll" => {
-            style.layout.align_items = AlignItems::Stretch;
-            style.visual.background = cx.theme().bg(BgToken::SpecialComponent);
-        }
-        _ => {}
+/// 容器标签 → 基线种类（`Div` 不在其中：它是无背景的包装层）。
+fn container_kind(tag: &str) -> Option<ContainerKind> {
+    Some(match tag {
+        "Column" => ContainerKind::Column,
+        "Row" => ContainerKind::Row,
+        "Grid" => ContainerKind::Grid,
+        "Center" => ContainerKind::Center,
+        "Scroll" => ContainerKind::Scroll,
+        _ => return None,
+    })
+}
+
+/// 容器结构节点的基线：布局字段 + 主题背景，全部来自 [`ContainerKind`]。
+///
+/// 读-改-写合并，只碰基线字段；尺寸 / 内边距 / 列轨道等调用点声明保持原样。
+fn apply_container_baseline(cx: &mut Ctx<'_>, node: Element, kind: ContainerKind) {
+    apply_layout_baseline(cx, node, kind.layout());
+    if let Some(token) = kind.background() {
+        let background = cx.theme().bg(token);
+        cx.edit_visual(node, |visual| visual.background = background);
     }
-    cx.set_layout(node, style.layout);
-    cx.set_visual(node, style.visual);
+}
+
+/// `<Div>` / `<if>` / `<for>` 包装层：与纵向容器同一份布局基线，但没有容器背景。
+fn apply_wrapper_baseline(cx: &mut Ctx<'_>, node: Element) {
+    apply_layout_baseline(cx, node, ContainerKind::Column.layout());
+}
+
+fn apply_layout_baseline(cx: &mut Ctx<'_>, node: Element, baseline: LayoutStyle) {
+    cx.edit_layout(node, |layout| {
+        layout.direction = baseline.direction;
+        layout.display = baseline.display;
+        layout.align_items = baseline.align_items;
+        layout.justify_content = baseline.justify_content;
+    });
 }
 
 // ---- 属性取值 ----
@@ -628,15 +603,6 @@ fn attach_tooltip(cx: &mut Ctx<'_>, node: Element, attrs: &[(String, String)]) {
     }
 }
 
-fn scrollbar(theme: &UiTheme) -> ScrollbarDecl {
-    ScrollbarDecl {
-        width: 8.0,
-        track_color: Some(theme.misc(MiscToken::ScrollTrack)),
-        thumb_color: Some(theme.misc(MiscToken::Scrollbar)),
-        visibility: ScrollbarVisibility::Auto,
-    }
-}
-
 /// 按当前主题重算结构节点的基线（容器布局 / 背景 / 滚动条 / 默认字体）。
 ///
 /// 这是结构节点的「`sync` 基线」：它们没有 `Widget` 对象，主题切换只能由这里重写。
@@ -648,29 +614,16 @@ pub(crate) fn rebase(cx: &mut Ctx<'_>, node: Element, baseline: &Baseline) {
     }
     match baseline {
         Baseline::None => {}
-        Baseline::Div | Baseline::Column | Baseline::Row | Baseline::Grid | Baseline::Center => {
-            let tag = match baseline {
-                Baseline::Column => "Column",
-                Baseline::Row => "Row",
-                Baseline::Grid => "Grid",
-                Baseline::Center => "Center",
-                _ => "Div",
-            };
-            container_defaults(cx, node, tag);
-        }
-        Baseline::Scroll => {
-            container_defaults(cx, node, "Scroll");
-            let theme = cx.theme_shared();
-            let Some((axis, _)) = cx.node(node).and_then(|current| current.data().scroll()) else {
-                return;
-            };
-            cx.set_data(
-                node,
-                NodeData::Scroll {
-                    axis,
-                    scrollbar: scrollbar(&theme),
-                },
-            );
+        Baseline::Div => apply_wrapper_baseline(cx, node),
+        Baseline::Container(kind) => {
+            apply_container_baseline(cx, node, *kind);
+            if *kind == ContainerKind::Scroll {
+                let theme = cx.theme_shared();
+                let Some((axis, _)) = cx.node(node).and_then(|current| current.data().scroll()) else {
+                    return;
+                };
+                cx.set_data(node, scroll_node(&theme, axis));
+            }
         }
         Baseline::Divider => {
             let theme = cx.theme_shared();

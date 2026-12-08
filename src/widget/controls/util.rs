@@ -7,15 +7,23 @@
 
 use crate::dom::FontSpec;
 
+// ============================================================================
+// XML 属性解析：只有 markup 会构造这些 `(name, value)` 对，控件上的 `from_xml`
+// 也只是 XML → 控件构造的适配层，因此整组随 feature 一起编译或消失。
+// ============================================================================
+
 /// XML attrs 通用类型：`(name, value)` 对列表。
+#[cfg(feature = "markup")]
 pub type Attrs = [(String, String)];
 
 /// 从 attrs 取一个属性值（精确匹配 name）。
+#[cfg(feature = "markup")]
 pub fn attr<'a>(attrs: &'a Attrs, name: &str) -> Option<&'a str> {
     attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
 }
 
 /// parse bool（`true/false`/`on/off`/`1/0`，大小写不敏感）。
+#[cfg(feature = "markup")]
 pub fn bool_attr(attrs: &Attrs, name: &str, default: bool) -> bool {
     match attr(attrs, name) {
         Some(s) => match s.to_ascii_lowercase().as_str() {
@@ -28,11 +36,13 @@ pub fn bool_attr(attrs: &Attrs, name: &str, default: bool) -> bool {
 }
 
 /// parse f64（失败 fallback 到 default）。
+#[cfg(feature = "markup")]
 pub fn f64_attr(attrs: &Attrs, name: &str, default: f64) -> f64 {
     attr(attrs, name).and_then(|v| v.parse::<f64>().ok()).unwrap_or(default)
 }
 
 /// parse usize（失败 fallback 到 default）。
+#[cfg(feature = "markup")]
 pub fn usize_attr(attrs: &Attrs, name: &str, default: usize) -> usize {
     attr(attrs, name)
         .and_then(|v| v.parse::<usize>().ok())
@@ -40,6 +50,7 @@ pub fn usize_attr(attrs: &Attrs, name: &str, default: usize) -> usize {
 }
 
 /// parse u32（失败 fallback 到 default）。
+#[cfg(feature = "markup")]
 pub fn u32_attr(attrs: &Attrs, name: &str, default: u32) -> u32 {
     attr(attrs, name).and_then(|v| v.parse::<u32>().ok()).unwrap_or(default)
 }
@@ -47,6 +58,7 @@ pub fn u32_attr(attrs: &Attrs, name: &str, default: u32) -> u32 {
 /// 逗号分隔的字符串列表。
 ///
 /// 多属性名合并：`items` / `options` / `tabs` / `steps` / `crumbs` 都支持。
+#[cfg(feature = "markup")]
 pub fn item_list(attrs: &Attrs) -> Vec<String> {
     for name in ["items", "options", "tabs", "steps", "crumbs"] {
         if let Some(attr) = attr(attrs, name) {
@@ -288,7 +300,7 @@ impl WidgetHandle for CustomAdapter {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "markup"))]
 mod tests {
     use super::*;
 
@@ -411,10 +423,12 @@ mod tests {
         let a = attrs(&[("color", "red"), ("size", "big")]);
         assert!(item_list(&a).is_empty());
     }
+}
 
-    // ========================================================================
-    // clamp_ratio — 内部函数也应该被测试
-    // ========================================================================
+/// `clamp_ratio` 与 markup 无关，单独成模块，保证关掉 markup 时仍被测试。
+#[cfg(test)]
+mod ratio_tests {
+    use super::clamp_ratio;
 
     #[test]
     fn clamp_ratio_clamps_to_zero_one() {

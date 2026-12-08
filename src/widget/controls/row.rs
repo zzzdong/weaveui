@@ -1,7 +1,7 @@
 //! `row` 控件。
 
-use super::container::{ContainerDelta, ContainerWidget, patch_existing};
-use crate::dom::{AlignItems, Element, JustifyContent, LayoutStyle, Length, VisualStyle};
+use super::container::{ContainerDelta, ContainerKind, ContainerWidget, patch_existing};
+use crate::dom::{AlignItems, Element, JustifyContent, Length};
 use crate::geom::{Color, Edges, Size};
 use crate::widget::ctx::Ctx;
 
@@ -17,11 +17,9 @@ super::util::impl_widget_handle!(Row);
 impl Row {
     /// 在父节点下建一个横向容器。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, padding: f64) -> Self {
-        let mut layout = LayoutStyle::default();
-        layout.direction = crate::dom::FlexDirection::Row;
-        layout.padding = Edges::all(padding);
-        layout.align_items = AlignItems::Center;
-        let handle = ContainerWidget::new(layout, VisualStyle::default()).mount(cx, parent);
+        let handle = ContainerWidget::new(ContainerKind::Row)
+            .with_layout(|layout| layout.padding = Edges::all(padding))
+            .mount(cx, parent);
         let root = handle.root;
         Self { root }
     }

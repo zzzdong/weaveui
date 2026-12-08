@@ -13,7 +13,6 @@
 
 pub mod behavior;
 
-mod change;
 mod data;
 mod effect;
 mod env;
@@ -33,7 +32,6 @@ mod store;
 mod style;
 
 pub use crate::id::WidgetId;
-pub use change::StyleChange;
 pub use data::{ImageFit, ImageQuality, Kind, NodeData, ScrollAxis, ScrollbarDecl, ScrollbarVisibility, SliderSpec};
 pub use effect::{Effect, Wake};
 pub use env::{Env, NoEnv};

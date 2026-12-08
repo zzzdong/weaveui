@@ -10,8 +10,9 @@ use std::sync::Arc;
 
 use crate::dom::behavior;
 use crate::dom::{
-    AuxButton, Cursor, Dom, EditAction, Effect, Element, ImageData, KEY_TAB, Node, NodeData, PointerButton,
-    PointerEvents, PrimitiveState, RawCommand, RawEventKind, SceneHit, UiEvent, UiEventKind, Wake, WidgetId, hit_scene,
+    AuxButton, Cursor, Dom, EditAction, Effect, Element, ImageData, Invalidations, KEY_TAB, Node, NodeData,
+    PointerButton, PointerEvents, PrimitiveState, RawCommand, RawEventKind, SceneHit, UiEvent, UiEventKind, Wake,
+    WidgetId, hit_scene,
 };
 use crate::geom::{Point, Rect, Size, intersection, is_identity, round_out, to_physical_size};
 use crate::layout::{FlexLayout, LayoutEngine};
@@ -199,47 +200,18 @@ impl Runtime {
     }
 
     /// 卸载组件：删 DOM 子树并保留其旧像素作为损伤。
+    ///
+    /// 删除之后的运行时收尾（焦点 / 悬停 / 捕获 / 拖放 / 焦点气泡）与 `Ctx::remove`
+    /// 引起的结构删除共用 [`Runtime::reconcile_removed`]：这里只把「删掉了哪些节点」交过去，
+    /// 不再自己维护第二份清理逻辑。
     pub fn unmount(&mut self, id: WidgetId) -> bool {
-        let Some(root) = self.ui.root_of(id) else {
+        let Some(removed) = self.ui.unmount(&mut self.store, id) else {
             return false;
         };
-        let dead = |node: Element| self.store.belongs_to(node, root);
-        let (focus_dead, capture_dead, pressed_dead, secondary_dead, aux_dead, hover_dead) = (
-            self.focused.is_some_and(dead),
-            self.capture.is_some_and(dead),
-            self.pressed.is_some_and(dead),
-            self.secondary_pressed.is_some_and(dead),
-            self.aux_pressed.is_some_and(|(node, _)| dead(node)),
-            self.hovered.is_some_and(dead),
-        );
-        let drag_dead = self.drag.as_ref().is_some_and(|drag| dead(drag.source()));
-        // 各处都有 contains 兜底，但惰性清理会让死节点继续影响拖动与光标损伤；
-        // 删除前先按子树收尾，之后子树已不可遍历。
-        if focus_dead && let Some(focused) = self.focused.take() {
-            self.damage_caret(focused);
-            self.caret.reset();
+        if !removed.is_empty() {
+            self.reconcile_removed(&removed);
         }
-        if capture_dead {
-            self.capture = None;
-        }
-        if pressed_dead {
-            self.pressed = None;
-        }
-        if secondary_dead {
-            self.secondary_pressed = None;
-        }
-        if aux_dead {
-            self.aux_pressed = None;
-        }
-        if hover_dead {
-            self.hovered = None;
-            self.cursor = Cursor::Default;
-        }
-        if drag_dead {
-            self.drag = None;
-        }
-        self.active_ticks.retain(|node| !self.store.belongs_to(*node, root));
-        self.ui.unmount(&mut self.store, id)
+        true
     }
 
     /// 结构删除后的运行时收尾：`Dom::remove_subtree` 报告了被删节点，这里把
@@ -638,8 +610,7 @@ impl Runtime {
         ) {
             return false;
         }
-        let mut report = FrameReport::default();
-        self.apply_focus(Some(id), &mut report);
+        self.apply_focus(Some(id));
         true
     }
 
@@ -650,8 +621,7 @@ impl Runtime {
         let Some(id) = input::passive_capture(&self.store) else {
             return false;
         };
-        let mut report = FrameReport::default();
-        self.apply_focus(Some(id), &mut report);
+        self.apply_focus(Some(id));
         true
     }
 
@@ -666,7 +636,7 @@ impl Runtime {
                 .get(id)
                 .is_some_and(|node| node.visual().pointer_events == PointerEvents::None)
         }) {
-            self.apply_focus(None, &mut report);
+            self.apply_focus(None);
         }
         // 窗口时钟：撤销合并窗口与连击判定都按它算，dt 由宿主给（离屏单测可控）。
         if dt.is_finite() && dt > 0.0 {
@@ -682,7 +652,7 @@ impl Runtime {
         // 宿主显式失焦与输入事件走同一条 apply_focus：原语收 Blur、Widget 收 LostFocus，
         // 旧光标区域登记损伤，三个事实缺一不可。
         if std::mem::take(&mut self.blur_pending) {
-            self.apply_focus(None, &mut report);
+            self.apply_focus(None);
         }
 
         // 0a. 控件在上一帧排队的编辑动作：回到事件期执行，与快捷键同一条路径。
@@ -706,7 +676,7 @@ impl Runtime {
             None
         };
         for (kind, hint, passive) in events {
-            self.handle_raw_event(kind, hint, passive, &mut report);
+            self.handle_raw_event(kind, hint, passive);
         }
         // 悬停气泡：命中变化后重新计时，到点后由 `sync_overlay` 建浮层。
         self.tooltip.follow(&self.store, self.hovered, self.clock);
@@ -757,15 +727,7 @@ impl Runtime {
             self.sync_cursor(host);
             // 收尾本身可能关掉悬停气泡（一层浮层）：并入同一帧，否则它的旧像素
             // 要等到下一次损伤才会被覆盖。
-            let after = self.store.take_invalidations();
-            if let Some(rect) = after.damage {
-                inv.damage = Some(inv.damage.map_or(rect, |existing| existing.union(rect)));
-            }
-            inv.layout.extend(after.layout);
-            inv.mask_changed |= after.mask_changed;
-        }
-        if let Some(rect) = inv.damage {
-            self.damage.mark_logical(rect, self.scale);
+            inv.absorb(self.store.take_invalidations());
         }
         if inv.mask_changed {
             // 保留式 Widget 开/关带遮罩的浮层：整窗重画，焦点从被遮住的主树交出去。
@@ -778,20 +740,18 @@ impl Runtime {
                 if self.modal_focus.is_none() {
                     self.modal_focus = self.focused;
                 }
-                self.apply_focus(None, &mut report);
-                self.update_hover(None, &mut report);
+                self.apply_focus(None);
+                self.update_hover(None);
             } else if let Some(previous) = self.modal_focus.take() {
                 // 遮罩消失：把焦点还给打开它的输入框（可能已随结构卸载）。
                 let restore = self.store.contains(previous);
-                self.apply_focus(restore.then_some(previous), &mut report);
+                self.apply_focus(restore.then_some(previous));
             }
         }
-        for id in crate::layout::dirty::lift(&self.store, &inv.layout) {
-            self.mark_layout_dirty(id);
-        }
+        self.apply_invalidations(&inv);
 
         // 3. tick（只处理帧首已活跃的实体，本帧新激活的下一帧再推进）
-        report.ticks = self.tick_active(tick_ids, dt, &mut report);
+        report.ticks = self.tick_active(tick_ids, dt);
 
         // 4. 插入符相位 + 布局（布局必须在写树之后，渲染必须在布局之后）
         // 浮层根也在这一步由布局引擎以目标原点一次写回；几何只有这一个来源。
@@ -806,14 +766,7 @@ impl Runtime {
         // 留到下一帧生效（脏区已标记）。
         report.after_layouts = self.ui.dispatch_after_layout(&mut self.store);
         let inv = self.store.take_invalidations();
-        if let Some(rect) = inv.damage {
-            self.damage.mark_logical(rect, self.scale);
-        }
-        if !inv.layout.is_empty() {
-            for id in crate::layout::dirty::lift(&self.store, &inv.layout) {
-                self.mark_layout_dirty(id);
-            }
-        }
+        self.apply_invalidations(&inv);
 
         // 5. 渲染 + 上屏：损伤钳到帧内并整数对齐，避免 blit 越界。
         if let Some(raw) = self.damage.take() {
@@ -830,18 +783,25 @@ impl Runtime {
         report
     }
 
+    /// 把一批失效并入本帧的损伤与布局脏区。
+    ///
+    /// 帧内有两处 drain（写树之后、布局后回调之后），落点必须同一套口径：
+    /// 损伤并进单矩形、布局脏区经 `lift` 收敛成边界。
+    fn apply_invalidations(&mut self, inv: &Invalidations) {
+        if let Some(rect) = inv.damage {
+            self.damage.mark_logical(rect, self.scale);
+        }
+        for id in crate::layout::dirty::lift(&self.store, &inv.layout) {
+            self.mark_layout_dirty(id);
+        }
+    }
+
     /// 处理一条原始事件：命中、悬停、浮层策略与指针状态机。
     ///
     /// 从 `run_frame` 抽出后，帧流水线只保留编排（事件 → 命令 → tick → 布局 → 渲染），
     /// 交互策略与坐标/焦点落点集中在同一个方法里。每个分支都是「本事件到此为止」，
     /// 因此原来的 `continue` 在这里是 `return`。
-    fn handle_raw_event(
-        &mut self,
-        kind: RawEventKind,
-        hint: Option<Element>,
-        passive: Option<RawCommand>,
-        report: &mut FrameReport,
-    ) {
+    fn handle_raw_event(&mut self, kind: RawEventKind, hint: Option<Element>, passive: Option<RawCommand>) {
         // 按键与 IME 只送到焦点：没有焦点就丢掉，绝不能按坐标兜底。
         let targeted = matches!(
             kind,
@@ -861,7 +821,7 @@ impl Runtime {
             && name.as_ref() == KEY_TAB
         {
             if self.passive_focus_target().is_none() {
-                self.focus_step(*shift, report);
+                self.focus_step(*shift);
             } else if let Some(command) = passive {
                 self.commands.push(command);
             }
@@ -870,7 +830,7 @@ impl Runtime {
 
         // PointerLeave 不查命中（指针已在窗口外），直接收住旧悬停与拖放。
         if matches!(kind, RawEventKind::PointerLeave) {
-            self.update_hover(None, report);
+            self.update_hover(None);
             self.cancel_drag(self.pointer);
             return;
         }
@@ -921,7 +881,7 @@ impl Runtime {
                 | RawEventKind::AuxDown { .. }
                 | RawEventKind::AuxUp { .. }
         ) {
-            self.update_hover(hit, report);
+            self.update_hover(hit);
         }
 
         // 浮层策略只产出动作；主循环照动作投递关闭请求、丢弃事件、收住指针状态。
@@ -958,7 +918,7 @@ impl Runtime {
                     if let Some(id) = hit
                         && let Some(focus) = self.focus_target(id)
                     {
-                        self.apply_focus(Some(focus), report);
+                        self.apply_focus(Some(focus));
                     }
                     if let Some(id) = hit {
                         self.route_widget_event(
@@ -1070,7 +1030,7 @@ impl Runtime {
                 // 在内容外松手：没有命中目标，但捕获仍要收尾，否则拖动状态永远挂着。
                 if matches!(kind, RawEventKind::PointerUp { .. }) {
                     if let Some(capture) = self.capture.take() {
-                        self.dispatch(capture, &kind, report);
+                        self.dispatch(capture, &kind);
                     }
                     self.pressed = None;
                 }
@@ -1081,7 +1041,7 @@ impl Runtime {
         if matches!(kind, RawEventKind::PointerDown { .. }) && bar.is_none() {
             self.register_click(start);
         }
-        self.route(start, &kind, report);
+        self.route(start, &kind);
 
         let widget_event = match &kind {
             RawEventKind::PointerMove { x, y } => Some(UiEventKind::PointerMove { x: *x, y: *y }),
@@ -1116,8 +1076,8 @@ impl Runtime {
                     // 浮层内的按压不改变主树焦点：否则「粘贴」这类菜单项会先把目标
                     // 输入框失焦，编辑动作无处可投。
                     match (self.focus_target(start), self.store.in_overlay(start)) {
-                        (Some(focus), _) => self.apply_focus(Some(focus), report),
-                        (None, false) => self.apply_focus(None, report),
+                        (Some(focus), _) => self.apply_focus(Some(focus)),
+                        (None, false) => self.apply_focus(None),
                         (None, true) => {}
                     }
                 }
@@ -1143,7 +1103,7 @@ impl Runtime {
                 if let Some(capture) = self.capture.take()
                     && capture != start
                 {
-                    self.dispatch(capture, &kind, report);
+                    self.dispatch(capture, &kind);
                 }
                 self.pressed = None;
             }
@@ -1162,10 +1122,10 @@ impl Runtime {
     /// 事件沿祖先链路由：原语认领即停，否则交给父节点。
     ///
     /// 不冒泡曾导致"滚轮落在滚动容器里的普通子节点上被吞掉"：容器收不到滚动。
-    fn route(&mut self, start: Element, kind: &RawEventKind, report: &mut FrameReport) {
+    fn route(&mut self, start: Element, kind: &RawEventKind) {
         let mut current = Some(start);
         while let Some(target) = current {
-            if self.dispatch(target, kind, report) {
+            if self.dispatch(target, kind) {
                 break;
             }
             current = self.store.parent_of(target);
@@ -1179,7 +1139,7 @@ impl Runtime {
     }
 
     /// 把事件交给单个实体，返回它是否认领了该事件。
-    fn dispatch(&mut self, target: Element, kind: &RawEventKind, report: &mut FrameReport) -> bool {
+    fn dispatch(&mut self, target: Element, kind: &RawEventKind) -> bool {
         let Some(node) = self.store.get(target) else {
             return true;
         };
@@ -1226,7 +1186,7 @@ impl Runtime {
         if self.focused == Some(target) {
             self.caret.reset();
         }
-        self.apply_effects(&effects, target, report);
+        self.apply_effects(&effects, target);
 
         // 原语直接声明"不认领"时继续沿父链派发（滚动到边界让祖先接力）。
         if effects.iter().any(|effect| matches!(effect, Effect::Unhandled)) {
@@ -1239,11 +1199,11 @@ impl Runtime {
     ///
     /// 点同一目标也要重发 `Focus`：按下这一步已经把它的交互态改成 `Pressed`，
     /// 不收敛回 `Focused` 的话不会再出现插入符。
-    fn apply_focus(&mut self, next: Option<Element>, report: &mut FrameReport) {
+    fn apply_focus(&mut self, next: Option<Element>) {
         let next = next.filter(|id| self.store.contains(*id));
         if self.focused == next {
             if let Some(id) = next {
-                self.dispatch(id, &RawEventKind::Focus, report);
+                self.dispatch(id, &RawEventKind::Focus);
             }
             return;
         }
@@ -1251,22 +1211,22 @@ impl Runtime {
         self.focused = next;
         if let Some(previous) = previous {
             self.damage_caret(previous);
-            self.dispatch(previous, &RawEventKind::Blur, report);
+            self.dispatch(previous, &RawEventKind::Blur);
             self.route_widget_event(previous, UiEventKind::LostFocus);
         }
         if let Some(next) = next {
             self.damage_caret(next);
-            self.dispatch(next, &RawEventKind::Focus, report);
+            self.dispatch(next, &RawEventKind::Focus);
             self.route_widget_event(next, UiEventKind::GotFocus);
         }
         self.caret.reset();
     }
 
     /// Tab / Shift+Tab：按声明顺序在可聚焦实体之间循环（两端回卷）。
-    fn focus_step(&mut self, backwards: bool, report: &mut FrameReport) {
+    fn focus_step(&mut self, backwards: bool) {
         let focusables = self.focusables();
         if focusables.is_empty() {
-            self.apply_focus(None, report);
+            self.apply_focus(None);
             return;
         }
         let current = self
@@ -1278,7 +1238,7 @@ impl Runtime {
             None if backwards => focusables.len() - 1,
             None => 0,
         };
-        self.apply_focus(Some(focusables[next]), report);
+        self.apply_focus(Some(focusables[next]));
     }
 
     fn focusables(&self) -> Vec<Element> {
@@ -1300,7 +1260,7 @@ impl Runtime {
     /// Widget 侧沿 DOM 祖先链投递并按 Widget 去重，**不能按 Widget 链差过滤**：
     /// 事件携带的是命中节点，同一个 Widget 内换子项（列表换行、开关轨道换成把手）
     /// 也必须让控件知道"离开的是哪一项、进入的是哪一项"；链差会让内联控件收不到事件。
-    fn update_hover(&mut self, next: Option<Element>, report: &mut FrameReport) {
+    fn update_hover(&mut self, next: Option<Element>) {
         if self.hovered == next {
             return;
         }
@@ -1310,7 +1270,7 @@ impl Runtime {
         if let Some(old) = old
             && self.store.contains(old)
         {
-            self.dispatch(old, &RawEventKind::PointerLeave, report);
+            self.dispatch(old, &RawEventKind::PointerLeave);
             self.route_widget_event(old, UiEventKind::PointerLeave { x, y });
         }
         if let Some(next) = next {
@@ -1480,7 +1440,7 @@ impl Runtime {
         false
     }
 
-    fn apply_effects(&mut self, effects: &[Effect], target: Element, _report: &mut FrameReport) {
+    fn apply_effects(&mut self, effects: &[Effect], target: Element) {
         // 变换子树的精确脏区需要祖先链 × 旧∪新 AABB；在动画接入前先保守整窗重画。
         // 常见事件只产出命令 / 唤醒，不产生几何变化，这时连祖先链都不用爬。
         let needs_geometry = effects
@@ -1507,18 +1467,20 @@ impl Runtime {
                 }
                 Effect::Command(command) => self.commands.push(command.clone()),
                 Effect::Clipboard(text) => self.pending_clipboard.push(text.clone()),
-                Effect::Wake(wake) if *wake != Wake::Never => {
+                Effect::Wake(wake) => {
+                    if *wake == Wake::Never {
+                        continue;
+                    }
                     self.active_ticks.insert(target);
                     self.wake = self.wake.merge(*wake);
                 }
-                Effect::Wake(_) => {}
                 // 只影响路由，不产帧内副作用
                 Effect::Unhandled => {}
             }
         }
     }
 
-    fn tick_active(&mut self, ids: Vec<Element>, dt: f64, report: &mut FrameReport) -> usize {
+    fn tick_active(&mut self, ids: Vec<Element>, dt: f64) -> usize {
         let mut next_wake = Wake::Never;
         let mut ticks = 0;
         for id in ids {
@@ -1561,7 +1523,7 @@ impl Runtime {
             } else {
                 next_wake = next_wake.merge(wake);
             }
-            self.apply_effects(&effects, id, report);
+            self.apply_effects(&effects, id);
         }
         if !self.active_ticks.is_empty() && next_wake == Wake::Never {
             next_wake = Wake::Now;

@@ -11,7 +11,9 @@ use crate::dom::{
 };
 use crate::geom::{Corners, Edges, Size};
 use crate::widget::controls::tree::{Tree, TreeAction, TreeNode};
-use crate::widget::controls::util::{Attrs, font_spec};
+#[cfg(feature = "markup")]
+use crate::widget::controls::util::Attrs;
+use crate::widget::controls::util::font_spec;
 use crate::widget::ctx::{Ctx, OverlayHandle, Widget};
 use crate::widget::theme::{BgToken, BorderToken, FontToken, RadiusToken, SizeToken, TextToken};
 
@@ -21,6 +23,7 @@ pub struct TreeSelect {
 }
 
 impl TreeSelect {
+    #[cfg(feature = "markup")]
     pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, _attrs: &Attrs) -> Self {
         let nodes = vec![
             TreeNode::branch(1, "项目 A", vec![TreeNode::leaf(2, "任务 1")]),

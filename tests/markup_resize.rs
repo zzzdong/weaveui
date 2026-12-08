@@ -2,7 +2,7 @@
 
 #![cfg(feature = "markup")]
 
-use weaveui::dom::{Element, EventFlow, UiEvent};
+use weaveui::dom::{AlignItems, Element, EventFlow, FlexDirection, UiEvent};
 use weaveui::runtime::{NoHost, Runtime};
 use weaveui::view_model;
 use weaveui::widget::{Component, Ctx, WidgetHandle};
@@ -69,6 +69,26 @@ fn the_root_stretches_to_the_viewport() {
         (scroll_h - (600.0 - 32.0 - 8.0 - title_h)).abs() < 0.5,
         "剩余高度应给 Scroll：{scroll_h} (title {title_h})"
     );
+}
+
+#[test]
+fn nested_containers_share_the_root_container_baseline() {
+    let (mut runtime, handle) = mount(400, 600);
+    let (root, scroll, body) = {
+        let app = runtime.component_mut::<App>(handle.id).unwrap();
+        let view = app.view.as_ref().unwrap();
+        (view.root, view.scroll.node(), view.body.node())
+    };
+
+    let layout = |node| *runtime.store().get(node).expect("节点存在").layout_style();
+    let (root_layout, body_layout, scroll_layout) = (layout(root), layout(body), layout(scroll));
+
+    // 根 `<Column>` 与嵌套 `<Column>` 必须落在同一份基线上：方向 + `align-items: stretch`。
+    assert_eq!(root_layout.direction, FlexDirection::Column);
+    assert_eq!(body_layout.direction, FlexDirection::Column);
+    assert_eq!(root_layout.align_items, AlignItems::Stretch);
+    assert_eq!(body_layout.align_items, AlignItems::Stretch);
+    assert_eq!(scroll_layout.align_items, AlignItems::Stretch);
 }
 
 #[test]

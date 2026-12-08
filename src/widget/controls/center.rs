@@ -1,7 +1,7 @@
 //! `center` 容器。
 
-use super::container::{ContainerDelta, ContainerWidget, patch_existing};
-use crate::dom::{AlignItems, Element, JustifyContent, LayoutStyle, Length, VisualStyle};
+use super::container::{ContainerDelta, ContainerKind, ContainerWidget, patch_existing};
+use crate::dom::{Element, Length};
 use crate::geom::{Color, Edges, Size};
 use crate::widget::ctx::Ctx;
 
@@ -17,11 +17,7 @@ super::util::impl_widget_handle!(Center);
 impl Center {
     /// 在父节点下建一个居中容器。
     pub fn build(cx: &mut Ctx<'_>, parent: Element) -> Self {
-        let mut layout = LayoutStyle::default();
-        layout.direction = crate::dom::FlexDirection::Column;
-        layout.align_items = AlignItems::Center;
-        layout.justify_content = JustifyContent::Center;
-        let handle = ContainerWidget::new(layout, VisualStyle::default()).mount(cx, parent);
+        let handle = ContainerWidget::new(ContainerKind::Center).mount(cx, parent);
         let root = handle.root;
         Self { root }
     }

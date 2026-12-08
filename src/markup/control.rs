@@ -7,6 +7,7 @@
 //! （`<if>` 的 `test` 绑定写在这里，不能被 `sync` 抹掉）。
 
 use crate::dom::{Display, Dom, Element, Style};
+use crate::widget::controls::ContainerKind;
 use crate::widget::controls::util::CustomWidget;
 use crate::widget::{Ctx, TableRowData};
 
@@ -29,12 +30,10 @@ pub(crate) use crate::widget::controls::util::{CustomAdapter, NodeHandle};
 pub(crate) enum Baseline {
     /// 非结构控件：基线由控件自己的 `sync` 重建。
     None,
+    /// 透明包装层（`<Div>` / `<if>` / `<for>`）：与纵向容器同布局，但没有容器背景。
     Div,
-    Column,
-    Row,
-    Grid,
-    Center,
-    Scroll,
+    /// 容器结构节点：布局与背景都来自 [`ContainerKind`]（与控件实例同一份定义）。
+    Container(ContainerKind),
     Divider,
     /// 文本：默认字体来自 `@token`，颜色来自 `TextToken::Primary`。
     Text {

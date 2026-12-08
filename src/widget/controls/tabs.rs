@@ -10,6 +10,7 @@ use crate::dom::{
     Style, TextVerticalAnchor, UiEvent, UiEventKind, VisualStyle,
 };
 use crate::geom::{Color, Corners, Edges};
+#[cfg(feature = "markup")]
 use crate::widget::controls::util::{Attrs, item_list, usize_attr};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{
@@ -54,6 +55,7 @@ pub(crate) struct TabsWidget {
 
 impl Tabs {
     /// 从 XML 属性创建选项卡。
+    #[cfg(feature = "markup")]
     pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
         let labels = item_list(attrs);
         let labels_refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();

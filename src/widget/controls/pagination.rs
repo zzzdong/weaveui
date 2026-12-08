@@ -10,6 +10,7 @@ use crate::dom::{
     NodeData, PointerEvents, Style, TextAlign, UiEvent, UiEventKind, VisualStyle,
 };
 use crate::geom::{Color, Corners, Edges, Size};
+#[cfg(feature = "markup")]
 use crate::widget::controls::util::{Attrs, usize_attr};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BorderToken, FontToken, RadiusToken, Shade, TextToken, UiTheme};
@@ -53,6 +54,7 @@ pub(crate) struct PaginationWidget {
 
 impl Pagination {
     /// 从 XML 属性创建分页器。
+    #[cfg(feature = "markup")]
     pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
         let total = usize_attr(attrs, "total", 1).max(1);
         let page = usize_attr(attrs, "page", 1).max(1);

@@ -79,12 +79,6 @@ pub trait MeasureProvider {
     /// `max_width` 是**本次调用的约束**（可能来自 flex 的可用空间），
     /// 与 `spec.max_width`（调用方样式里显式设置的值）不是一回事。
     fn measure_text(&self, spec: &MeasureSpec, max_width: Option<f64>) -> MeasureOutput;
-
-    /// 非文本叶子（图片 / 自定义）的固有尺寸。
-    fn intrinsic_size(&self, id: u64) -> Option<Size> {
-        let _ = id;
-        None
-    }
 }
 
 /// 不做任何测量的 provider：文本一律零尺寸。
@@ -127,6 +121,5 @@ mod tests {
         assert_eq!(out.size, Size::ZERO);
         assert!(out.wrap_width.is_none());
         assert!(out.payload.is_none());
-        assert!(NoMeasure.intrinsic_size(0).is_none());
     }
 }

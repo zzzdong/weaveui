@@ -93,3 +93,8 @@ pub use tree_select::TreeSelect;
 #[cfg(feature = "markup")]
 pub use util::CustomWidget;
 pub use virtual_list::{VirtualList, VirtualListAction};
+
+#[cfg(feature = "markup")]
+pub(crate) use container::ContainerKind;
+#[cfg(feature = "markup")]
+pub(crate) use scroll::scroll_node;

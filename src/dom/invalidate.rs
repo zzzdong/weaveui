@@ -8,9 +8,7 @@
 //! - `visual`：只影响像素 → 重画；
 //! - `shape`：文本测量输入变了 → 作废排版缓存（与 `layout` 同时发生）。
 
-use super::change::StyleChange;
 use super::data::NodeData;
-use super::style::StyleRef;
 
 /// 一次写入的失效影响。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -40,16 +38,12 @@ impl Change {
 
 /// 比较一份节点数据的两个版本会带来哪些失效。
 ///
+/// 只比较 `NodeData`：样式走 `set_layout` / `set_visual` 各自的单通道写入，不经过这里。
 /// `initial`（输入框初值）与 `SliderSpec::value`（滑块初值）是**状态面**的种子，
 /// 它们的写入不产生任何失效：真相在 `Node.state`，改种子不得覆盖运行时状态。
 #[must_use]
-pub fn between(old_data: &NodeData, old_style: StyleRef<'_>, new_data: &NodeData, new_style: StyleRef<'_>) -> Change {
-    let style_change = StyleChange::between(old_style, new_style);
-    let mut change = Change {
-        layout: style_change.layout,
-        visual: style_change.visual,
-        shape: false,
-    };
+pub fn between(old_data: &NodeData, new_data: &NodeData) -> Change {
+    let mut change = Change::default();
     if old_data.kind() != new_data.kind() {
         change.layout = true;
         change.visual = true;
@@ -184,8 +178,6 @@ pub fn between(old_data: &NodeData, old_style: StyleRef<'_>, new_data: &NodeData
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dom::Style;
-    use crate::geom::Color;
 
     fn text(content: &str) -> NodeData {
         NodeData::Text {
@@ -196,39 +188,13 @@ mod tests {
 
     #[test]
     fn identical_parts_produce_no_invalidation() {
-        assert!(
-            between(
-                &text("a"),
-                Style::default().as_ref(),
-                &text("a"),
-                Style::default().as_ref()
-            )
-            .is_empty()
-        );
+        assert!(between(&text("a"), &text("a")).is_empty());
     }
 
     #[test]
     fn text_content_change_relayouts_repaints_and_reshapes() {
-        let change = between(
-            &text("a"),
-            Style::default().as_ref(),
-            &text("b"),
-            Style::default().as_ref(),
-        );
+        let change = between(&text("a"), &text("b"));
         assert!(change.layout && change.visual && change.shape);
-    }
-
-    #[test]
-    fn style_channels_are_independent() {
-        let mut wide = Style::default();
-        wide.layout.width = crate::dom::Length::px(120.0);
-        let change = between(&text("a"), Style::default().as_ref(), &text("a"), wide.as_ref());
-        assert!(change.layout && !change.visual);
-
-        let mut colored = Style::default();
-        colored.visual.background = Color::WHITE;
-        let change = between(&text("a"), Style::default().as_ref(), &text("a"), colored.as_ref());
-        assert!(!change.layout && change.visual);
     }
 
     #[test]
@@ -249,6 +215,6 @@ mod tests {
         if let NodeData::TextInput { initial, .. } = &mut new {
             *initial = "b".into();
         }
-        assert!(between(&old, Style::default().as_ref(), &new, Style::default().as_ref()).is_empty());
+        assert!(between(&old, &new).is_empty());
     }
 }

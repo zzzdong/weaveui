@@ -5,12 +5,15 @@
 
 use std::sync::Arc;
 
-use super::util::{attr as util_attr, font_spec};
+#[cfg(feature = "markup")]
+use super::util::attr as util_attr;
+use super::util::font_spec;
 use crate::dom::{
     AlignItems, Cursor, DismissPolicy, EditAction, Element, EventFlow, FlexDirection, JustifyContent, LayoutStyle,
     Length, NodeData, OverlaySpec, PointerEvents, RawCommand, TextVerticalAnchor, UiEvent, UiEventKind,
 };
 use crate::geom::{Corners, Edges};
+#[cfg(feature = "markup")]
 use crate::widget::controls::util::{Attrs, bool_attr};
 use crate::widget::ctx::{Ctx, OverlayHandle, Widget};
 use crate::widget::theme::{
@@ -60,6 +63,7 @@ const MENU_ITEMS: [(&str, EditAction); 4] = [
 
 impl Input {
     /// 从 XML 属性创建输入框。
+    #[cfg(feature = "markup")]
     pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
         let placeholder = util_attr(attrs, "placeholder").unwrap_or("");
         let field = Input::build(cx, parent, placeholder);

@@ -1,11 +1,24 @@
 //! `scroll` 控件：把任意子树放进一个 `ScrollView` 节点。
 
+use super::container::ContainerKind;
 use crate::dom::{
     Element, LayoutStyle, Length, NodeData, PrimitiveState, RawCommand, ScrollAxis, ScrollbarDecl, ScrollbarVisibility,
-    VisualStyle,
 };
 use crate::widget::ctx::{Ctx, Widget};
-use crate::widget::theme::{BgToken, MiscToken};
+use crate::widget::theme::{MiscToken, UiTheme};
+
+/// 滚动容器的节点数据：滚动条声明只在这里定义（markup 的结构节点也用它）。
+pub(crate) fn scroll_node(theme: &UiTheme, axis: ScrollAxis) -> NodeData {
+    NodeData::Scroll {
+        axis,
+        scrollbar: ScrollbarDecl {
+            width: 8.0,
+            track_color: Some(theme.misc(MiscToken::ScrollTrack)),
+            thumb_color: Some(theme.misc(MiscToken::Scrollbar)),
+            visibility: ScrollbarVisibility::Auto,
+        },
+    }
+}
 
 /// 通用滚动容器句柄。
 #[derive(Debug, Clone, Copy)]
@@ -58,39 +71,34 @@ impl ScrollWidget {
         }
     }
 
-    fn apply(&self, cx: &mut Ctx<'_>) {
-        let theme = cx.theme_shared();
-        let mut layout = LayoutStyle::default();
-        let mut visual = VisualStyle::default();
-        layout.width = self.width.map_or(Length::Auto, Length::px);
-        layout.height = self.height.map_or(Length::Auto, Length::px);
-        visual.background = theme.bg(BgToken::SpecialComponent);
-        cx.edit_layout(self.root, |slot| {
-            if self.width.is_some() {
-                slot.width = layout.width;
-            }
-            if self.height.is_some() {
-                slot.height = layout.height;
-            }
-        });
-        cx.edit_visual(self.root, |slot| slot.background = visual.background);
+    /// 基线布局 + 构造期给定的固定尺寸；`None` 一轴交给外部样式。
+    fn layout(&self) -> LayoutStyle {
+        let mut layout = ContainerKind::Scroll.layout();
+        if let Some(width) = self.width {
+            layout.width = Length::px(width);
+        }
+        if let Some(height) = self.height {
+            layout.height = Length::px(height);
+        }
+        layout
+    }
+
+    /// 只重算随主题变化的部分：布局基线与主题无关，构建期写一次就够。
+    fn apply_theme(&self, cx: &mut Ctx<'_>) {
+        if let Some(token) = ContainerKind::Scroll.background() {
+            let background = cx.theme().bg(token);
+            cx.edit_visual(self.root, |slot| slot.background = background);
+        }
     }
 }
 
 impl Widget for ScrollWidget {
     fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
         let theme = cx.theme_shared();
-        let root = cx.create(NodeData::Scroll {
-            axis: ScrollAxis::Vertical,
-            scrollbar: ScrollbarDecl {
-                width: 8.0,
-                track_color: Some(theme.misc(MiscToken::ScrollTrack)),
-                thumb_color: Some(theme.misc(MiscToken::Scrollbar)),
-                visibility: ScrollbarVisibility::Auto,
-            },
-        });
+        let root = cx.create(scroll_node(&theme, ScrollAxis::Vertical));
         self.root = root;
-        self.apply(cx);
+        cx.set_layout(root, self.layout());
+        self.apply_theme(cx);
         root
     }
 
@@ -99,6 +107,6 @@ impl Widget for ScrollWidget {
     }
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
-        self.apply(cx);
+        self.apply_theme(cx);
     }
 }

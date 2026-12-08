@@ -1,7 +1,7 @@
 //! `space` 控件：可配置方向的间隔容器。
 
-use super::container::{ContainerDelta, ContainerWidget, patch_existing};
-use crate::dom::{AlignItems, Element, FlexDirection, JustifyContent, LayoutStyle, VisualStyle};
+use super::container::{ContainerDelta, ContainerKind, ContainerWidget, patch_existing};
+use crate::dom::{AlignItems, Element, FlexDirection, JustifyContent};
 use crate::geom::Size;
 use crate::widget::ctx::Ctx;
 
@@ -17,10 +17,12 @@ super::util::impl_widget_handle!(Space);
 impl Space {
     /// 在父节点下建一个容器。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, direction: FlexDirection, gap: f64) -> Self {
-        let mut layout = LayoutStyle::default();
-        layout.direction = direction;
-        layout.gap = Size::new(gap, gap);
-        let handle = ContainerWidget::new(layout, VisualStyle::default()).mount(cx, parent);
+        let handle = ContainerWidget::new(ContainerKind::Space)
+            .with_layout(|layout| {
+                layout.direction = direction;
+                layout.gap = Size::new(gap, gap);
+            })
+            .mount(cx, parent);
         let root = handle.root;
         Self { root }
     }

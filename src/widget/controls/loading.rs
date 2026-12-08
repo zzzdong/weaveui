@@ -2,9 +2,12 @@
 //!
 //! 文案是可选节点（`root` 的第二个子节点）；句柄直接增删 / 改写它，实例只负责自转。
 
-use super::util::{attr as util_attr, font_spec};
+#[cfg(feature = "markup")]
+use super::util::attr as util_attr;
+use super::util::font_spec;
 use crate::dom::{AlignItems, Element, FlexDirection, Icon, NodeData, RawCommand, TextVerticalAnchor};
 use crate::geom::Size;
+#[cfg(feature = "markup")]
 use crate::widget::controls::util::Attrs;
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{FontToken, PaddingLr, Shade, SizeToken, TextToken};
@@ -28,6 +31,7 @@ pub(crate) struct LoadingWidget {
 
 impl Loading {
     /// 从 XML 属性创建加载指示。
+    #[cfg(feature = "markup")]
     pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
         let message = util_attr(attrs, "message").unwrap_or("");
         Self::build(cx, parent, message)

@@ -152,6 +152,16 @@ impl Invalidations {
     pub fn take(&mut self) -> Self {
         std::mem::take(self)
     }
+
+    /// 并入另一批失效：同一帧多次 drain 合成一份，写者不必各自复制合并逻辑。
+    pub fn absorb(&mut self, other: Self) {
+        if let Some(rect) = other.damage {
+            self.add_damage(rect);
+        }
+        self.layout.extend(other.layout);
+        self.mask_changed |= other.mask_changed;
+        self.removed.extend(other.removed);
+    }
 }
 
 /// 一次子树删除的结果。
@@ -435,6 +445,9 @@ impl Dom {
         for removed_id in &nodes {
             self.nodes.remove(removed_id.node());
         }
+        // 过渡注册表与节点同生共死：删掉的节点不能留在表里等下游跳过。
+        let live = &self.nodes;
+        self.active_transitions.retain(|id| live.contains_key(id.node()));
         // 结构删除是运行时必须收尾的事实：焦点 / 悬停 / 捕获等指针不能停在死节点上。
         self.pending.removed.extend(nodes.iter().copied());
         Removed { nodes, owners }
@@ -472,7 +485,7 @@ impl Dom {
         if node.data.kind() != data.kind() {
             return;
         }
-        let change = invalidate::between(&node.data, node.style(), &data, node.style());
+        let change = invalidate::between(&node.data, &data);
         let old = (!change.is_empty()).then(|| node.damage_rect());
         if change.layout {
             self.pending.layout.push(id);
@@ -551,14 +564,26 @@ impl Dom {
             // 起始帧：写入插值 0（即 start 原样），但 damage 已登记
             // 下一帧 run_transitions 会推进并继续写入
         } else {
-            // 无过渡声明或无可插值差异 → 直接写入
-            // 同时如果之前有活跃过渡，清掉它
-            if node.active_transition.is_some() {
-                node.active_transition = None;
-            }
+            // 无过渡声明或无可插值差异 → 直接写入；之前若有活跃过渡要一并取消，
+            // 否则注册表里会留下「节点已无过渡」的幽灵条目。
+            let had_transition = node.active_transition.take().is_some();
             node.visual = visual;
+            if had_transition {
+                self.cancel_transition(id);
+            }
         }
         self.record_write_damage(id, damage);
+    }
+
+    /// 取消某个节点的活跃过渡。
+    ///
+    /// 节点字段与 `active_transitions` 是同一份事实的两处表达，必须一起改：
+    /// 只清其中一处会让注册表长期存着幽灵 id，靠 `run_transitions` 空值兜底「自愈」。
+    fn cancel_transition(&mut self, id: Element) {
+        if let Some(node) = self.nodes.get_mut(id.node()) {
+            node.active_transition = None;
+        }
+        self.active_transitions.retain(|active| *active != id);
     }
 
     /// 推进所有活跃过渡动画一帧。
@@ -570,9 +595,11 @@ impl Dom {
         for id in transitions {
             let Some(node) = self.nodes.get_mut(id.node()) else {
                 // 节点已被删除（卸载等），跳过
+                debug_assert!(false, "过渡注册表与节点状态失同步：节点已不存在");
                 continue;
             };
             let Some(mut trans) = node.active_transition.take() else {
+                debug_assert!(false, "过渡注册表与节点状态失同步：节点已无过渡");
                 continue;
             };
             match trans.tick(dt) {
@@ -595,12 +622,6 @@ impl Dom {
         let remaining = !still_active.is_empty();
         self.active_transitions = still_active;
         remaining
-    }
-
-    /// 当前是否有活跃过渡。
-    #[must_use]
-    pub fn has_active_transitions(&self) -> bool {
-        !self.active_transitions.is_empty()
     }
 
     /// 写文本内容（非文本节点是 no-op）。

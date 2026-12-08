@@ -2,9 +2,12 @@
 
 use std::sync::Arc;
 
-use super::util::{attr as util_attr, font_spec};
+#[cfg(feature = "markup")]
+use super::util::attr as util_attr;
+use super::util::font_spec;
 use crate::dom::{Element, FlexDirection, FontSpec, NodeData};
 use crate::geom::Size;
+#[cfg(feature = "markup")]
 use crate::widget::controls::util::Attrs;
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{FontToken, TextToken};
@@ -27,6 +30,7 @@ pub(crate) struct StatisticWidget {
 
 impl Statistic {
     /// 从 XML 属性创建统计值。
+    #[cfg(feature = "markup")]
     pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
         let label = util_attr(attrs, "label").unwrap_or("");
         let value = util_attr(attrs, "value").unwrap_or("0");

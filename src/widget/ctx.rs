@@ -8,6 +8,7 @@
 
 use std::any::Any;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -96,8 +97,11 @@ pub struct Ctx<'a> {
     /// 只服务于「不能删除自己根节点」的断言：删根会让实例留在实例表里却没有任何
     /// 节点可写，后续全部写入静默 no-op。
     root: Element,
-    /// 结构写入允许的目标父节点 owner 集合（自己 + 逻辑后代）。
-    structure_owners: Vec<WidgetId>,
+    /// 结构写入允许的目标父节点 owner 集合：`owner` 沿逻辑父边向上能走到自己即可。
+    ///
+    /// 与 `WidgetTree` 的父边表是同一份事实；借用它而不是快照，是为了让授权检查
+    /// 从「派发前枚举整棵逻辑子树」退化成「按深度向上走」，挂载也不必事后回填。
+    parents: &'a mut HashMap<WidgetId, WidgetId>,
     /// 主题是共享只读句柄：控件在跨 `&mut self` 借用时用 [`Ctx::theme_shared`] 克隆，
     /// 不做整张 token 表的深拷贝。
     theme: Rc<UiTheme>,
@@ -121,7 +125,7 @@ impl<'a> Ctx<'a> {
         owner: WidgetId,
         parent: Option<WidgetId>,
         root: Element,
-        structure_owners: Vec<WidgetId>,
+        parents: &'a mut HashMap<WidgetId, WidgetId>,
         theme: Rc<UiTheme>,
         effects: EffectSink<'a>,
         mounts: MountSink<'a>,
@@ -131,7 +135,7 @@ impl<'a> Ctx<'a> {
             owner,
             parent,
             root,
-            structure_owners,
+            parents,
             theme,
             posted: effects.posted,
             timers: effects.timers,
@@ -204,11 +208,22 @@ impl<'a> Ctx<'a> {
     /// 控件节点归属控件实例（事件 / 主题 / 定时器按归属自动到达），但宿主必须能改它——
     /// 否则每个 setter 都要退化成消息。子写父、兄弟互写仍被拒绝，避免跨实例偷改。
     fn assert_write(&self, node: Element) {
-        let owner = self.dom.owner_of(node);
-        debug_assert!(
-            owner == Some(self.owner) || owner.is_some_and(|owner| self.structure_owners.contains(&owner)),
-            "Widget 只能写自己逻辑子树内的节点"
-        );
+        debug_assert!(self.owns(self.dom.owner_of(node)), "Widget 只能写自己逻辑子树内的节点");
+    }
+
+    /// `owner` 是否是自己或自己的逻辑后代：沿父边向上走，深度有界。
+    ///
+    /// 只在 debug 下使用：release 把写入权检查连同这个函数一起编译掉。
+    #[cfg(debug_assertions)]
+    fn owns(&self, owner: Option<WidgetId>) -> bool {
+        let mut current = owner;
+        while let Some(id) = current {
+            if id == self.owner {
+                return true;
+            }
+            current = self.parents.get(&id).copied();
+        }
+        false
     }
 
     /// 删除子树。
@@ -409,10 +424,13 @@ impl<'a> Ctx<'a> {
     fn mount_any_for(&mut self, parent: Element, parent_widget: WidgetId, mut widget: impl Widget) -> WidgetHandle {
         self.assert_write(parent);
         debug_assert!(
-            parent_widget == self.owner || self.structure_owners.contains(&parent_widget),
+            parent_widget == self.owner || self.owns(Some(parent_widget)),
             "只能把子实例挂到自己的逻辑子树内"
         );
         let id = self.reserver.reserve();
+        // 父边在发号当场登记：子实例立刻成为本实例的逻辑后代，宿主在同一个 build 里
+        // 写它（以及它自己再挂的孙辈）的节点都合法，不必等批末入表后再回填授权集合。
+        self.parents.insert(id, parent_widget);
         let mut posted = Vec::new();
         let mut timers = Vec::new();
         let mut mounts = Vec::new();
@@ -424,7 +442,7 @@ impl<'a> Ctx<'a> {
                 id,
                 Some(parent_widget),
                 Element::default(),
-                vec![id],
+                &mut *self.parents,
                 Rc::clone(&self.theme),
                 EffectSink {
                     posted: &mut posted,
@@ -442,17 +460,6 @@ impl<'a> Ctx<'a> {
             widget.build(&mut child)
         };
         self.dom.attach(parent, root);
-        // 子实例是本实例的逻辑后代：挂载后父级可以继续往它的容器里写结构。
-        // build 期间新挂上的孙辈还没入表，这里一并纳入写入白名单，否则宿主在
-        // 同一个 build 里写「刚建好的复合控件内部的输入框」会被判成越界。
-        if !self.structure_owners.contains(&id) {
-            self.structure_owners.push(id);
-        }
-        for mounted in &mounts {
-            if !self.structure_owners.contains(&mounted.id) {
-                self.structure_owners.push(mounted.id);
-            }
-        }
         self.posted.extend(posted);
         self.timers.extend(timers);
         self.actions.extend(actions);
@@ -508,7 +515,7 @@ impl<'a> Ctx<'a> {
     /// [`Ctx::open_overlay`]。
     pub fn open_overlay_for(&mut self, owner: WidgetId, spec: OverlaySpec) -> OverlayHandle {
         debug_assert!(
-            owner == self.owner || self.structure_owners.contains(&owner),
+            owner == self.owner || self.owns(Some(owner)),
             "只能代自己逻辑子树内的实例开浮层"
         );
         let root = self.dom.create_detached(owner, NodeData::Div, Style::default());

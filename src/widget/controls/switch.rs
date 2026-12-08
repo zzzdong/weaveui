@@ -4,6 +4,7 @@
 
 use crate::dom::{Cursor, Element, EventFlow, Length, NodeData, PointerEvents, UiEvent, UiEventKind};
 use crate::geom::Corners;
+#[cfg(feature = "markup")]
 use crate::widget::controls::util::{Attrs, bool_attr};
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{BgToken, ControlHeight, Shade, SizeToken, TextToken};
@@ -27,6 +28,7 @@ pub(crate) struct SwitchWidget {
 
 impl Switch {
     /// 从 XML 属性创建开关。
+    #[cfg(feature = "markup")]
     pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
         let on = bool_attr(attrs, "on", false);
         Self::build(cx, parent, on)

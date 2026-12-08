@@ -12,6 +12,7 @@ use crate::dom::{
     OverlaySpec, PointerEvents, RawCommand,
 };
 use crate::geom::Corners;
+#[cfg(feature = "markup")]
 use crate::widget::controls::util::{Attrs, attr as util_attr};
 use crate::widget::ctx::{Ctx, OverlayHandle, Widget};
 use crate::widget::theme::{BgToken, RadiusToken, ShadowToken};
@@ -55,6 +56,7 @@ impl From<DrawerSide> for OverlaySide {
 
 impl DrawerSide {
     /// 从 XML attr `"left" | "right" | "top" | "bottom"` 解析，非法/缺失默认 Right。
+    #[cfg(feature = "markup")]
     pub fn from_xml_attr(value: Option<&str>) -> Self {
         match value {
             Some("left") => DrawerSide::Left,
@@ -114,6 +116,7 @@ impl Drawer {
     }
 
     /// markup 构建入口：从 attrs 取 `side`。
+    #[cfg(feature = "markup")]
     pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
         let side = DrawerSide::from_xml_attr(util_attr(attrs, "side"));
         Self::build(cx, parent, side)

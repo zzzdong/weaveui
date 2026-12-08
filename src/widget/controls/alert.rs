@@ -2,9 +2,12 @@
 
 use std::sync::Arc;
 
-use super::util::{attr as util_attr, font_spec};
+#[cfg(feature = "markup")]
+use super::util::attr as util_attr;
+use super::util::font_spec;
 use crate::dom::{AlignItems, Element, FlexDirection, Icon, LayoutStyle, NodeData, PointerEvents};
 use crate::geom::{Corners, Edges, Size};
+#[cfg(feature = "markup")]
 use crate::widget::controls::util::Attrs;
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{ControlTone, FontToken, RadiusToken, ShadowToken, TextToken};
@@ -24,6 +27,7 @@ pub enum AlertTheme {
 }
 
 impl AlertTheme {
+    #[cfg(feature = "markup")]
     pub fn from_xml_attr(value: Option<&str>) -> Self {
         match value {
             Some("success") => Self::Success,
@@ -54,6 +58,7 @@ pub(crate) struct AlertWidget {
 
 impl Alert {
     /// 从 XML 属性创建告警。
+    #[cfg(feature = "markup")]
     pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
         let kind = AlertTheme::from_xml_attr(util_attr(attrs, "kind"));
         let message = util_attr(attrs, "message").unwrap_or("");

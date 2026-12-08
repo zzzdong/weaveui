@@ -5,10 +5,13 @@
 
 use std::sync::Arc;
 
-use super::util::{attr as util_attr, font_spec};
+#[cfg(feature = "markup")]
+use super::util::attr as util_attr;
+use super::util::font_spec;
 use crate::dom::{
     Cursor, Element, EventFlow, NodeData, PointerEvents, RawCommand, TextVerticalAnchor, UiEvent, UiEventKind,
 };
+#[cfg(feature = "markup")]
 use crate::widget::controls::util::Attrs;
 use crate::widget::ctx::{Ctx, Widget};
 use crate::widget::theme::{FontToken, Shade, TextToken};
@@ -38,6 +41,7 @@ pub(crate) struct LinkWidget {
 
 impl Link {
     /// 从 XML 属性创建链接。
+    #[cfg(feature = "markup")]
     pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
         let text = util_attr(attrs, "text").unwrap_or("");
         Self::build(cx, parent, text)

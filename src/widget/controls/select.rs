@@ -14,6 +14,7 @@ use crate::dom::{
     WidgetId,
 };
 use crate::geom::{Corners, Edges};
+#[cfg(feature = "markup")]
 use crate::widget::controls::util::{Attrs, item_list};
 use crate::widget::ctx::{Ctx, OverlayHandle, Widget};
 use crate::widget::theme::{
@@ -59,6 +60,7 @@ pub(crate) struct SelectWidget {
 
 impl Select {
     /// 从 XML 属性创建选择器。
+    #[cfg(feature = "markup")]
     pub fn from_xml(cx: &mut Ctx<'_>, parent: Element, attrs: &Attrs) -> Self {
         let labels = item_list(attrs);
         let labels_refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
