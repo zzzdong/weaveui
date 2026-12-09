@@ -1623,6 +1623,18 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
                 None
             }
 
+            /// 命令目标是否落在本视图的 DOM 子树里（多视图宿主路由用）。
+            #[must_use]
+            pub fn owns(
+                &self,
+                cx: &::weaveui::widget::Ctx<'_>,
+                command: &::weaveui::dom::RawCommand,
+            ) -> bool {
+                command
+                    .key()
+                    .is_some_and(|key| cx.belongs_to(self.root, key))
+            }
+
             /// 节点级事件转发：悬停 / 按下样式仍由控件自己实现。
             pub fn on_event(
                 &mut self,

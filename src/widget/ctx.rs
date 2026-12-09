@@ -172,6 +172,14 @@ impl<'a> Ctx<'a> {
         self.parent
     }
 
+    /// `node` 是否落在 `root` 的 DOM 子树里（含 `root` 自身）。
+    ///
+    /// 多视图共存的宿主用它判断一条命令属于哪块视图，而不是靠动作名或视图顺序猜测。
+    #[must_use]
+    pub fn belongs_to(&self, root: Element, node: Element) -> bool {
+        self.dom.belongs_to(node, root)
+    }
+
     /// 当前主题（构建期解析成具体值）。
     #[must_use]
     pub fn theme(&self) -> &UiTheme {

@@ -38,8 +38,11 @@ pub(super) fn focusables(store: &Dom) -> Vec<Element> {
 pub(super) fn passive_capture(store: &Dom) -> Option<Element> {
     fn walk(store: &Dom, id: Element) -> Option<Element> {
         let node = store.get(id)?;
+        // 隐藏子树整体不可交互：祖先 display:none 时不再向下找捕获面。
+        if node.style().layout.display == Display::None {
+            return None;
+        }
         if matches!(&node.data, crate::dom::NodeData::TextInput { passive: true, .. })
-            && node.style().layout.display != Display::None
             && node.style().visual.pointer_events != PointerEvents::None
         {
             return Some(id);

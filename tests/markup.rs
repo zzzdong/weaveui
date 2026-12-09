@@ -389,6 +389,68 @@ fn nested_containers_materialize_their_children() {
 }
 
 #[test]
+fn built_owns_routes_commands_by_dom_subtree() {
+    const XML: &str = r#"<Column id="root">
+        <Button id="hit" label="点" on-click="Hit"/>
+    </Column>"#;
+
+    #[derive(Default)]
+    struct OwnsProbe {
+        built: Option<weaveui::markup::Built>,
+        hit: Option<Element>,
+        owned: Option<bool>,
+        foreign: Option<bool>,
+    }
+
+    impl Component for OwnsProbe {
+        fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+            let built = weaveui::markup::build(cx, XML);
+            self.hit = Some(built.node("hit"));
+            let root = built.root();
+            self.built = Some(built);
+            root
+        }
+
+        fn command(&mut self, command: &RawCommand, cx: &mut Ctx<'_>) -> bool {
+            let Some(built) = &self.built else {
+                return false;
+            };
+            self.owned = Some(built.owns(cx, command));
+            // 同一个命令换成不属于本视图的 key：必须判定为不归属。
+            self.foreign = Some(built.owns(
+                cx,
+                &RawCommand::Click {
+                    target: command.target(),
+                    key: Some(Element::default()),
+                    clicks: 1,
+                },
+            ));
+            false
+        }
+    }
+
+    let mut runtime = Runtime::new(320, 200);
+    let handle = runtime.mount(OwnsProbe::default());
+    frame(&mut runtime);
+
+    let hit = runtime
+        .component_mut::<OwnsProbe>(handle.id)
+        .expect("宿主存在")
+        .hit
+        .expect("按钮存在");
+    let bounds = runtime.store().get(hit).expect("按钮已布局").layout().bounds();
+    let (x, y) = (bounds.center().x, bounds.center().y);
+    runtime.pointer_down(x, y);
+    frame(&mut runtime);
+    runtime.pointer_up(x, y);
+    frame(&mut runtime);
+
+    let probe = runtime.component_mut::<OwnsProbe>(handle.id).expect("宿主存在");
+    assert_eq!(probe.owned, Some(true), "命中本视图节点的命令应归属本视图");
+    assert_eq!(probe.foreign, Some(false), "不存在的节点不能被本视图认领");
+}
+
+#[test]
 #[should_panic(expected = "未知标签")]
 fn unknown_tag_fails_fast_at_build_time() {
     const BAD: &str = r#"<Column id="root"><Buton label="拼错"/></Column>"#;

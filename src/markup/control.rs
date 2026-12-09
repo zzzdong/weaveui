@@ -260,6 +260,11 @@ impl Control {
         self.inner.row_node(index)
     }
 
+    /// 运行时替换选项集（`Select` / `Tabs`）；其它控件 panic。
+    pub fn set_items(&mut self, cx: &mut Ctx<'_>, items: &[&str]) {
+        self.inner.set_items(cx, items);
+    }
+
     /// 复合控件选中某一项（宿主拿到 `Action::Pick(index)` 后调用）。
     ///
     /// `None` 对 `List` 表示取消选中；其余控件没有"空选中"状态，会 panic。

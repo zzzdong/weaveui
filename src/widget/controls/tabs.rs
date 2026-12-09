@@ -1,6 +1,9 @@
 //! `tabs` 控件：对齐 TDesign `<t-tabs>` 的 normal / tag 两种排布。
+//!
+//! 页签行与排布状态放在句柄与实例共享的 `Rc<RefCell<TabsData>>` 里，因此
+//! `set_items` 可以同步重建页签行（与 `Select` / `VirtualList` 同一套写法）。
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -27,12 +30,16 @@ pub enum TabsTheme {
     Tag,
 }
 
-/// 选项卡状态：选中项、排布方式、悬停项。
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct TabsState {
+/// 页签的跨帧状态：标签、页签行、选中项、排布方式、悬停项。
+#[derive(Debug)]
+pub(crate) struct TabsData {
+    labels: Vec<Arc<str>>,
+    rows: Vec<(Element, Element, Element)>,
     selected: usize,
     theme: TabsTheme,
     hovered: Option<Element>,
+    /// 标签集变了、行池还没重建。
+    dirty_items: bool,
 }
 
 /// 选项卡值句柄。
@@ -40,17 +47,14 @@ pub(crate) struct TabsState {
 pub struct Tabs {
     /// 根节点。
     pub root: Element,
-    rows: Vec<(Element, Element, Element)>,
-    state: Rc<Cell<TabsState>>,
+    data: Rc<RefCell<TabsData>>,
 }
 
 super::util::impl_widget_handle!(Tabs);
 
 pub(crate) struct TabsWidget {
     root: Element,
-    labels: Vec<Arc<str>>,
-    rows: Vec<(Element, Element, Element)>,
-    state: Rc<Cell<TabsState>>,
+    data: Rc<RefCell<TabsData>>,
 }
 
 impl Tabs {
@@ -66,54 +70,73 @@ impl Tabs {
     /// 在父节点下建一行选项卡（`selected` 越界落到最后一项）。
     pub fn build(cx: &mut Ctx<'_>, parent: Element, labels: &[&str], selected: usize, theme: TabsTheme) -> Self {
         let labels: Vec<Arc<str>> = labels.iter().map(|label| Arc::from(*label)).collect();
-        let state = Rc::new(Cell::new(TabsState {
+        let data = Rc::new(RefCell::new(TabsData {
+            labels,
+            rows: Vec::new(),
             selected,
             theme,
             hovered: None,
+            dirty_items: false,
         }));
-        let handle = cx.mount_control(parent, TabsWidget::new(labels, Rc::clone(&state)));
+        let handle = cx.mount_control(parent, TabsWidget::new(Rc::clone(&data)));
         let rows = tab_rows(cx, handle.root);
-        let mut value = state.get();
-        value.selected = value.selected.min(rows.len().saturating_sub(1));
-        value.theme = theme;
-        state.set(value);
-        TabsWidget::render(cx, &rows, value);
+        {
+            let mut value = data.borrow_mut();
+            value.selected = value.selected.min(rows.len().saturating_sub(1));
+            value.rows = rows;
+        }
+        TabsWidget::render(cx, &data.borrow());
         Self {
             root: handle.root,
-            rows,
-            state,
+            data,
         }
     }
 
     /// 当前排布方式。
     #[must_use]
     pub fn theme(&self) -> TabsTheme {
-        self.state.get().theme
+        self.data.borrow().theme
     }
 
     /// 某一项的根节点（锚定 / 测试用）。
     #[must_use]
     pub fn row_root(&self, index: usize) -> Option<Element> {
-        self.rows.get(index).map(|(tab, _, _)| *tab)
+        self.data.borrow().rows.get(index).map(|(tab, _, _)| *tab)
     }
 
     /// 命中哪一项（命中标签文字时也算该页）。
     #[must_use]
     pub fn index_of(&self, node: Element) -> Option<usize> {
-        self.rows
+        self.data
+            .borrow()
+            .rows
             .iter()
             .position(|(tab, label, _)| *tab == node || *label == node)
     }
 
+    /// 替换页签集合并同步重建页签行。
+    ///
+    /// 选中项按新下标保留（越界落到最后一项）。行池由控件实例在下一 `tick`
+    /// 重建，保证新行仍归控件实例所有（宿主只写自己的逻辑子树）。
+    pub fn set_items(&self, cx: &mut Ctx<'_>, labels: &[&str]) {
+        {
+            let mut data = self.data.borrow_mut();
+            data.labels = labels.iter().map(|label| Arc::from(*label)).collect();
+            let count = data.labels.len();
+            data.selected = data.selected.min(count.saturating_sub(1));
+            data.hovered = None;
+            data.dirty_items = true;
+        }
+        self.render(cx);
+    }
+
     /// 切换排布方式（normal 等宽 / tag 按内容）。
     pub fn set_theme(&self, cx: &mut Ctx<'_>, theme: TabsTheme) {
-        let mut state = self.state.get();
-        if state.theme == theme {
+        if self.data.borrow().theme == theme {
             return;
         }
-        state.theme = theme;
-        self.state.set(state);
-        TabsWidget::render(cx, &self.rows, state);
+        self.data.borrow_mut().theme = theme;
+        self.render(cx);
     }
 
     /// 设置整行宽度。
@@ -123,14 +146,44 @@ impl Tabs {
 
     /// 选中某一项：换文字色与指示条。
     pub fn select(&self, cx: &mut Ctx<'_>, index: usize) {
-        if index >= self.rows.len() {
+        if index >= self.data.borrow().labels.len() {
             return;
         }
-        let mut state = self.state.get();
-        state.selected = index;
-        self.state.set(state);
-        TabsWidget::render(cx, &self.rows, state);
+        self.data.borrow_mut().selected = index;
+        self.render(cx);
     }
+
+    fn render(&self, cx: &mut Ctx<'_>) {
+        TabsWidget::render(cx, &self.data.borrow());
+    }
+}
+
+/// 建一个页签行，子节点固定为「文本 + 指示条」。
+fn create_tab_row(cx: &mut Ctx<'_>, root: Element, label: &str, theme: TabsTheme) -> (Element, Element, Element) {
+    let tokens = cx.theme_shared();
+    let tab = cx.create_child(root, NodeData::Div);
+    let parts = tab_style(&tokens, theme, false, false);
+    cx.set_layout(tab, parts.layout);
+    cx.set_visual(tab, parts.visual);
+
+    let mut label_visual = VisualStyle::default();
+    label_visual.inherit_color = true;
+    label_visual.text_vertical_anchor = TextVerticalAnchor::Cap;
+    let label_node = cx.create_child(
+        tab,
+        NodeData::Text {
+            content: Arc::from(label),
+            font: font_spec(tokens.font(FontToken::BodyMedium)),
+        },
+    );
+    cx.set_layout(label_node, LayoutStyle::default());
+    cx.set_visual(label_node, label_visual);
+
+    let indicator = cx.create_child(tab, NodeData::Div);
+    let parts = indicator_style(&tokens, false);
+    cx.set_layout(indicator, parts.layout);
+    cx.set_visual(indicator, parts.visual);
+    (tab, label_node, indicator)
 }
 
 /// 每个页签的子节点固定为「文本 + 指示条」。
@@ -148,21 +201,39 @@ fn tab_rows(cx: &Ctx<'_>, root: Element) -> Vec<(Element, Element, Element)> {
 }
 
 impl TabsWidget {
-    fn new(labels: Vec<Arc<str>>, state: Rc<Cell<TabsState>>) -> Self {
+    fn new(data: Rc<RefCell<TabsData>>) -> Self {
         Self {
             root: Element::default(),
-            labels,
-            rows: Vec::new(),
-            state,
+            data,
         }
     }
 
-    fn render(cx: &mut Ctx<'_>, rows: &[(Element, Element, Element)], state: TabsState) {
+    /// 用控件实例自己的 `Ctx` 重建行池：新行归实例，宿主的 `sync` 才不会越权。
+    fn reconcile(&mut self, cx: &mut Ctx<'_>) {
+        let old_rows = {
+            let mut data = self.data.borrow_mut();
+            data.dirty_items = false;
+            std::mem::take(&mut data.rows)
+        };
+        for (tab, _, _) in old_rows {
+            cx.remove(tab);
+        }
+        let theme = self.data.borrow().theme;
+        let labels = self.data.borrow().labels.clone();
+        let mut rows = Vec::with_capacity(labels.len());
+        for label in &labels {
+            rows.push(create_tab_row(cx, self.root, label.as_ref(), theme));
+        }
+        self.data.borrow_mut().rows = rows;
+        Self::render(cx, &self.data.borrow());
+    }
+
+    fn render(cx: &mut Ctx<'_>, data: &TabsData) {
         let tokens = cx.theme_shared();
-        for (position, (tab, _, indicator)) in rows.iter().enumerate() {
-            let active = position == state.selected;
-            let hovered = state.hovered == Some(*tab);
-            let parts = tab_style(&tokens, state.theme, active, hovered);
+        for (position, (tab, _, indicator)) in data.rows.iter().enumerate() {
+            let active = position == data.selected;
+            let hovered = data.hovered == Some(*tab);
+            let parts = tab_style(&tokens, data.theme, active, hovered);
             cx.edit_layout(*tab, |layout| *layout = parts.layout);
             cx.edit_visual(*tab, |visual| *visual = parts.visual);
             let parts = indicator_style(&tokens, active);
@@ -185,59 +256,54 @@ impl Widget for TabsWidget {
         root_visual.background = tokens.bg(BgToken::Container);
         cx.set_layout(root, root_layout);
         cx.set_visual(root, root_visual);
-
-        for label in &self.labels {
-            let tab = cx.create_child(root, NodeData::Div);
-            let parts = tab_style(&tokens, self.state.get().theme, false, false);
-            cx.set_layout(tab, parts.layout);
-            cx.set_visual(tab, parts.visual);
-
-            let mut label_visual = VisualStyle::default();
-            label_visual.inherit_color = true;
-            label_visual.text_vertical_anchor = TextVerticalAnchor::Cap;
-            let label_node = cx.create_child(
-                tab,
-                NodeData::Text {
-                    content: Arc::clone(label),
-                    font: font_spec(tokens.font(FontToken::BodyMedium)),
-                },
-            );
-            cx.set_layout(label_node, LayoutStyle::default());
-            cx.set_visual(label_node, label_visual);
-
-            let indicator = cx.create_child(tab, NodeData::Div);
-            let parts = indicator_style(&tokens, false);
-            cx.set_layout(indicator, parts.layout);
-            cx.set_visual(indicator, parts.visual);
-            self.rows.push((tab, label_node, indicator));
-        }
         self.root = root;
-        let state = self.state.get();
-        Self::render(cx, &self.rows, state);
+
+        let theme = self.data.borrow().theme;
+        let labels = self.data.borrow().labels.clone();
+        let mut rows = Vec::with_capacity(labels.len());
+        for label in &labels {
+            rows.push(create_tab_row(cx, root, label.as_ref(), theme));
+        }
+        self.data.borrow_mut().rows = rows;
+        Self::render(cx, &self.data.borrow());
         root
     }
 
     fn on_event(&mut self, event: &UiEvent, cx: &mut Ctx<'_>) -> EventFlow {
         let next = match &event.kind {
-            UiEventKind::PointerEnter { .. } => self
-                .rows
-                .iter()
-                .find(|(tab, label, _)| *tab == event.target || *label == event.target)
-                .map(|(tab, _, _)| *tab),
+            UiEventKind::PointerEnter { .. } => {
+                let data = self.data.borrow();
+                data.rows
+                    .iter()
+                    .find(|(tab, label, _)| *tab == event.target || *label == event.target)
+                    .map(|(tab, _, _)| *tab)
+            }
             UiEventKind::PointerLeave { .. } => None,
             _ => return EventFlow::Pass,
         };
-        let mut state = self.state.get();
-        if state.hovered != next {
-            state.hovered = next;
-            self.state.set(state);
-            Self::render(cx, &self.rows, state);
+        let changed = {
+            let mut data = self.data.borrow_mut();
+            if data.hovered == next {
+                false
+            } else {
+                data.hovered = next;
+                true
+            }
+        };
+        if changed {
+            Self::render(cx, &self.data.borrow());
         }
         EventFlow::Pass
     }
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {
-        Self::render(cx, &self.rows, self.state.get());
+        Self::render(cx, &self.data.borrow());
+    }
+
+    fn tick(&mut self, _dt: f64, cx: &mut Ctx<'_>) {
+        if self.data.borrow().dirty_items {
+            self.reconcile(cx);
+        }
     }
 }
 
@@ -254,6 +320,9 @@ impl WidgetHandle for Tabs {
     }
     fn set_number(&mut self, cx: &mut Ctx<'_>, value: f64) {
         self.select(cx, value as usize);
+    }
+    fn set_items(&mut self, cx: &mut Ctx<'_>, items: &[&str]) {
+        Tabs::set_items(self, cx, items);
     }
     fn index_of(&self, node: Element) -> Option<usize> {
         Tabs::index_of(self, node)

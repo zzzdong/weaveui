@@ -3,8 +3,8 @@
 use weaveui::dom::{Display, Dom, Element, LayoutStyle, NodeData, RawCommand, VisualStyle};
 use weaveui::runtime::{NoHost, Runtime};
 use weaveui::widget::{
-    Alert, AlertTheme, Avatar, Badge, Breadcrumb, Card, Collapse, Component, Ctx, Empty, Link, Pagination, Space,
-    Statistic, Steps, Tabs, TabsTheme,
+    Alert, AlertTheme, Avatar, Badge, Breadcrumb, Card, Collapse, Component, Ctx, Empty, Link, Pagination, Select,
+    Space, Statistic, Steps, Tabs, TabsTheme, Tree, TreeNode,
 };
 
 #[derive(Default)]
@@ -338,4 +338,76 @@ fn pagination_collapses_large_ranges_into_ellipsis() {
     assert_eq!(label_text(&runtime, 4), "51");
     assert_eq!(label_text(&runtime, 5), "…");
     assert_eq!(label_text(&runtime, 6), "100");
+}
+
+/// 选项集 / 展开态在运行期可整体替换：宿主不必把选项拼进 XML 模板。
+#[derive(Default)]
+struct DynamicItemsHost {
+    tabs: Option<Tabs>,
+    select: Option<Select>,
+    tree: Option<Tree>,
+}
+
+impl Component for DynamicItemsHost {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+
+        let tabs = Tabs::build(cx, root, &["一"], 0, TabsTheme::Normal);
+        tabs.set_items(cx, &["甲", "乙", "丙"]);
+        self.tabs = Some(tabs);
+
+        let select = Select::build(cx, root, &["旧"], None);
+        select.set_items(cx, &["红", "绿", "蓝"]);
+        select.select(cx, 1);
+        self.select = Some(select);
+
+        let tree = Tree::build(cx, root, vec![TreeNode::branch(1, "根", vec![TreeNode::leaf(2, "子")])]);
+        tree.set_expanded(cx, &[1]);
+        self.tree = Some(tree);
+
+        root
+    }
+}
+
+#[test]
+fn set_items_and_expanded_state_replace_contents_at_runtime() {
+    let mut runtime = Runtime::new(480, 320);
+    let id = runtime.mount(DynamicItemsHost::default()).id;
+    let mut no_host = NoHost::default();
+    runtime.run_frame(&mut no_host, 0.016);
+
+    let (tabs, select, tree) = {
+        let host = runtime.component_mut::<DynamicItemsHost>(id).expect("宿主存在");
+        (
+            host.tabs.clone().expect("选项卡存在"),
+            host.select.clone().expect("下拉存在"),
+            host.tree.clone().expect("树存在"),
+        )
+    };
+
+    assert_eq!(tabs.index_of(tabs.row_root(2).expect("第三项存在")), Some(2));
+    assert_eq!(tabs.row_root(3), None, "旧的单项页签已被替换");
+
+    let label = runtime.store().children(select.root)[0];
+    match runtime.store().get(label).expect("触发器文案存在").data() {
+        NodeData::Text { content, .. } => assert_eq!(content.as_ref(), "绿", "选中项写回触发器"),
+        other => panic!("触发器文案应为文本：{other:?}"),
+    }
+    assert_eq!(select.option_at(select.option_root(2).expect("第三项存在")), Some(2));
+    assert_eq!(select.option_root(3), None, "旧的单项选项已被替换");
+
+    assert_eq!(tree.expanded_ids(), vec![1], "set_expanded 写入唯一真源");
+    assert!(tree.is_expanded(1));
+    assert!(tree.row_of(2).is_some(), "展开后子行可见");
+
+    for needle in ["甲", "乙", "丙", "绿", "子"] {
+        assert!(
+            has_text(runtime.store(), runtime.store().root(), needle),
+            "文案 {needle} 未进入 DOM"
+        );
+    }
+    assert!(
+        !has_text(runtime.store(), runtime.store().root(), "旧"),
+        "旧选项文本必须从 DOM 移除"
+    );
 }

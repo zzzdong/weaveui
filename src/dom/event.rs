@@ -501,6 +501,30 @@ impl RawCommand {
         }
     }
 
+    /// 命令携带的声明节点 key。
+    ///
+    /// 没有节点 key 的变体（滚动 / 定时器 / 按键 / 滚轮 / 浮层关闭）返回 `None`；
+    /// 多视图宿主据此判断命令属于哪一块 DOM 子树（`Ctx::belongs_to`）。
+    #[must_use]
+    pub fn key(&self) -> Option<Element> {
+        match self {
+            Self::Click { key, .. } => *key,
+            Self::ContextClick { key, .. }
+            | Self::AuxClick { key, .. }
+            | Self::TextChanged { key, .. }
+            | Self::SliderChanged { key, .. }
+            | Self::DragStart { key, .. }
+            | Self::DragMove { key, .. }
+            | Self::DragEnd { key, .. }
+            | Self::Drop { key, .. } => Some(*key),
+            Self::Scroll { .. }
+            | Self::Timer { .. }
+            | Self::Key { .. }
+            | Self::Wheel { .. }
+            | Self::OverlayDismiss { .. } => None,
+        }
+    }
+
     /// 换一个投递目标：路由把手柄解析成子组件后用它重定向。
     ///
     /// 只改 `target`，其余字段原样保留；没有 `target` 的变体（目前没有）会原样返回。

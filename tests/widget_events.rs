@@ -975,6 +975,50 @@ fn tab_is_business_input_for_a_passive_capture() {
 }
 
 #[test]
+fn hidden_subtree_does_not_take_passive_focus() {
+    #[derive(Default)]
+    struct HiddenViewer {
+        capture: Element,
+    }
+
+    impl Component for HiddenViewer {
+        fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+            let root = cx.create(NodeData::Div);
+            let holder = cx.create_child(root, NodeData::Div);
+            cx.set_layout(
+                holder,
+                LayoutStyle {
+                    display: Display::None,
+                    ..LayoutStyle::default()
+                },
+            );
+            self.capture = cx.create_child(
+                holder,
+                NodeData::TextInput {
+                    initial: "".into(),
+                    placeholder: "".into(),
+                    font: FontSpec::default(),
+                    multiline: false,
+                    secure: false,
+                    placeholder_color: None,
+                    selection_color: None,
+                    passive: true,
+                    ime: false,
+                    context_menu: false,
+                },
+            );
+            root
+        }
+    }
+
+    let mut runtime = Runtime::new(240, 160);
+    runtime.mount(HiddenViewer::default());
+    let mut no_host = NoHost::default();
+    runtime.run_frame(&mut no_host, 0.016);
+    assert!(!runtime.focus_passive(), "display:none 子树里的被动捕获面不可交互");
+}
+
+#[test]
 fn clipboard_requests_from_a_component_reach_the_host() {
     let mut runtime = Runtime::new(240, 160);
     let id = runtime.mount(Viewer::default()).id;

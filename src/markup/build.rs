@@ -137,6 +137,19 @@ impl Built {
         }
     }
 
+    /// 命令目标是否落在本视图的 DOM 子树里。
+    ///
+    /// 两个判据：key 落在视图根 DOM 子树里，或命中本视图某个复合控件的行池
+    /// （`Select` / `Tabs` 的选项行会临时搬进独立浮层，脱离视图根子树）。
+    /// 多视图宿主先用它确定来源视图，再只问该视图的动作表。
+    #[must_use]
+    pub fn owns(&self, cx: &Ctx<'_>, command: &RawCommand) -> bool {
+        let Some(key) = command.key() else {
+            return false;
+        };
+        cx.belongs_to(self.root, key) || self.nodes.values().any(|control| control.index_of(key).is_some())
+    }
+
     /// 主题变化：重算根基线并让所有 `Control` 幂等重放自己的样式与显隐。
     ///
     /// 持有 `Built` 的宿主在 `Component::sync` 里调用它即可；根节点本身也在

@@ -275,6 +275,27 @@ impl Tree {
         self.data.borrow().expanded.contains(&id)
     }
 
+    /// 当前展开节点集合（按 id 升序）。
+    ///
+    /// 展开态的唯一真源在 Tree 内部；宿主需要持久化或比较时读这里，
+    /// 不要另存一份镜像。
+    #[must_use]
+    pub fn expanded_ids(&self) -> Vec<u64> {
+        let mut ids: Vec<u64> = self.data.borrow().expanded.iter().copied().collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// 整体替换展开集合并重建可见行。
+    ///
+    /// 只保留仍存在的节点 id；用于恢复持久化的展开态或一次性折叠 / 展开多级目录。
+    pub fn set_expanded(&self, cx: &mut Ctx<'_>, ids: &[u64]) {
+        let mut data = self.data.borrow_mut();
+        let known: HashSet<u64> = data.rows.iter().map(|row| row.id).collect();
+        data.expanded = ids.iter().copied().filter(|id| known.contains(id)).collect();
+        rebuild(cx, self.root, &mut data, true);
+    }
+
     /// 行主体单击是否等价于展开开关。
     ///
     /// 默认 `false`（TDesign 语义：箭头展开、行主体只选中）。打开后行主体仍然选中并上报

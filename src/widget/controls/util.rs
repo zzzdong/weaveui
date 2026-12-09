@@ -241,6 +241,12 @@ pub trait WidgetHandle {
         let _ = index;
         None
     }
+    /// 运行时替换选项集（`Select` / `Tabs`）。
+    fn set_items(&mut self, cx: &mut Ctx<'_>, items: &[&str]) {
+        let _ = (cx, items);
+        panic!("<{}> 不支持运行时选项集", self.kind());
+    }
+
     fn choose(&mut self, cx: &mut Ctx<'_>, index: Option<usize>) {
         let _ = (cx, index);
         panic!("<{}> 不支持选择", self.kind());

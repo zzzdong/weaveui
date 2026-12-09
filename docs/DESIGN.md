@@ -225,6 +225,11 @@ pub trait Component: 'static {
   宿主不得再在 `PointerDown` 里重做行命中判定或自行计时连击：行身份与连击次数都由
   Tree 上报，`clicks` 来自 `RawCommand::Click.clicks`（1 = 单击，上限 3）。
 - 展开态查询走 `Tree::is_expanded(id)`：宿主不再自建第三份展开集合。
+- `Tree::expanded_ids` / `Tree::set_expanded` 是展开态的唯一读写口（`set_expanded`
+  只保留仍存在的节点）；宿主持久化 / 恢复展开态直接用它，不另存镜像。
+- `Select::set_items` / `Tabs::set_items` 同步替换选项集并重建行池：选项与行存在
+  句柄与实例共享的 `Rc<RefCell<…>>` 里（与 `VirtualList` 同一套写法），宿主不再用
+  字符串模板把选项拼进 XML。
 - 是否有展开箭头由 `TreeNode::expandable` 决定，不由 `children` 是否为空推出：
   懒加载目录用 `TreeNode::lazy` 先给箭头，子项到达后再 `set_nodes` 补上。
 - `Drawer` 同 Dialog 架构：共享 `Rc<Cell<DrawerState>>`，面板在"隐藏根 ↔ overlay 根"之间
@@ -278,6 +283,7 @@ pub trait Component: 'static {
   收到进入 / 离开。
 - 滚轮符号：正 = 内容上移；平台层负责与 winit 取负换算。
 - 焦点只落在 `TextInput`（含被动捕获面）；`Tab` 遍历；模态浮层内只遍历顶层浮层。
+- `display: none` 子树整体不可交互：被动捕获面与焦点目标都不进入隐藏子树。
 
 ### 5.2 命令
 
@@ -445,6 +451,8 @@ pressed / disabled / active 全程关过渡。
 - WSLg 同时给 Wayland / X11 时，平台层检测到 `DISPLAY` 强制 X11。
 - 平台键翻译里 `NamedKey::Space` 必须带可打印文本；被动捕获面默认关 IME。
 - 整帧像素内容走 `Runtime::set_background_image`：按物理尺寸 1:1 铺底，不进 DOM。
+- `AppHandler::on_resize(ctx, viewport)` 在建窗与每次尺寸 / DPI 变化后调用；
+  宿主据此调整自绘内容与终端网格，不用在 `on_frame` 里比较视口快照。
 
 ---
 
@@ -551,6 +559,7 @@ impl Built {
     pub fn root(&self) -> Element;
     pub fn node(&self, id: &str) -> Element;
     pub fn take(&mut self, id: &str) -> Control;
+    pub fn owns(&self, cx: &Ctx<'_>, command: &RawCommand) -> bool;
 }
 
 impl Control {
@@ -568,6 +577,10 @@ impl Control {
 ```
 
 `Control` 只做属性绑定、样式重放、显隐与动作映射；控件事件与命令由框架直接派发。
+`Built::owns(cx, command)` 用 `RawCommand::key()` 判断命令归属：key 在视图根 DOM
+子树里，或命中本视图某个复合控件的行池（`Select` / `Tabs` 选项行会临时搬进独立
+浮层）。多视图宿主先定来源视图，再只问该视图的 `action_of`，不靠动作名或视图
+顺序回退试探。
 `InputNumber` 的 `on-change` 同时覆盖手输文本与步进按钮：点击 `+/−` 时绑定层先步进，
 再把结果归一化成 `TextChanged` 调同一个方法。分页器的左右箭头也纳入 `index_of`
 （上一页 / 下一页，边界 `None`）；超过 7 页时首尾固定 + 中间省略号。

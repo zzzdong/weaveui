@@ -172,6 +172,12 @@ pub trait AppHandler: 'static {
     /// `Runtime::set_background_image`（它自己登记整窗重绘）。
     fn on_frame(&mut self, _ctx: &mut WindowContext<'_>) {}
 
+    /// 窗口尺寸确定或变化后调用（建窗后也会收到一次初始尺寸）。
+    ///
+    /// `viewport` 是逻辑视口尺寸，与 `Runtime::viewport()` 同一份值。宿主据此
+    /// 调整自绘内容的像素尺寸 / 终端网格，不必在 `on_frame` 里比较上一帧视口快照。
+    fn on_resize(&mut self, _ctx: &mut WindowContext<'_>, _viewport: crate::geom::Size) {}
+
     /// 新窗口声明建好后调用一次（默认不做任何事）。
     fn window_opened(&mut self, _ctx: &mut WindowContext<'_>) {}
 }
@@ -526,6 +532,9 @@ impl<H: AppHandler> WinitApp<H> {
                 None => handler.build_ui(&mut ctx),
             }
             handler.window_opened(&mut ctx);
+            // 建窗后的初始尺寸也走同一条回调：宿主不必为首帧另写一份逻辑。
+            let viewport = ctx.runtime.viewport();
+            handler.on_resize(&mut ctx, viewport);
         }
         let mut entry = WindowEntry::new(ticket, options, runtime, host);
         entry.refresh_deadline();
@@ -588,10 +597,12 @@ impl<H: AppHandler> ApplicationHandler<UserEvent> for WinitApp<H> {
         };
         let scale = entry.host.scale();
         let mut wants_redraw = false;
+        let mut resized = false;
 
         match event {
             WindowEvent::Resized(size) => {
                 entry.runtime.resize(size.width, size.height);
+                resized = true;
                 wants_redraw = true;
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
@@ -600,6 +611,7 @@ impl<H: AppHandler> ApplicationHandler<UserEvent> for WinitApp<H> {
                 entry.runtime.set_scale(scale_factor);
                 let size = entry.host.window.inner_size();
                 entry.runtime.resize(size.width, size.height);
+                resized = true;
                 wants_redraw = true;
             }
             WindowEvent::CursorLeft { .. } => {
@@ -697,6 +709,21 @@ impl<H: AppHandler> ApplicationHandler<UserEvent> for WinitApp<H> {
                 return;
             }
             _ => {}
+        }
+
+        if resized {
+            let window = Arc::clone(&entry.host.window);
+            let viewport = entry.runtime.viewport();
+            let mut ctx = WindowContext {
+                id: window_id,
+                runtime: &mut entry.runtime,
+                opener: &self.opener,
+                options: &entry.options,
+                window: &window,
+                host: &mut entry.host,
+                wake: &mut entry.app_wake,
+            };
+            self.handler.on_resize(&mut ctx, viewport);
         }
 
         entry.refresh_deadline();
