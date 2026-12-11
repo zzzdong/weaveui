@@ -14,10 +14,12 @@ pub(super) fn focusables(store: &Dom) -> Vec<Element> {
         let Some(node) = store.get(id) else {
             return;
         };
-        if node.data.kind() == Kind::TextInput
-            && node.style().layout.display != Display::None
-            && node.style().visual.pointer_events != PointerEvents::None
-        {
+        // 隐藏子树整体不可交互：祖先 display:none 时不再向下找焦点。
+        // 与 [`passive_capture`] 保持同一份可见性判定。
+        if node.style().layout.display == Display::None {
+            return;
+        }
+        if node.data.kind() == Kind::TextInput && node.style().visual.pointer_events != PointerEvents::None {
             out.push(id);
         }
         for child in store.children(id) {

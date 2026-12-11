@@ -1019,6 +1019,77 @@ fn hidden_subtree_does_not_take_passive_focus() {
 }
 
 #[test]
+fn hidden_subtree_input_is_skipped_by_tab_traversal() {
+    #[derive(Default)]
+    struct HiddenField {
+        visible: Element,
+    }
+
+    impl Component for HiddenField {
+        fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+            let root = cx.create(NodeData::Div);
+            self.visible = cx.create_child(
+                root,
+                NodeData::TextInput {
+                    initial: "".into(),
+                    placeholder: "".into(),
+                    font: FontSpec::default(),
+                    multiline: false,
+                    secure: false,
+                    placeholder_color: None,
+                    selection_color: None,
+                    passive: false,
+                    ime: false,
+                    context_menu: false,
+                },
+            );
+            let holder = cx.create_child(root, NodeData::Div);
+            cx.set_layout(
+                holder,
+                LayoutStyle {
+                    display: Display::None,
+                    ..LayoutStyle::default()
+                },
+            );
+            cx.create_child(
+                holder,
+                NodeData::TextInput {
+                    initial: "".into(),
+                    placeholder: "".into(),
+                    font: FontSpec::default(),
+                    multiline: false,
+                    secure: false,
+                    placeholder_color: None,
+                    selection_color: None,
+                    passive: false,
+                    ime: false,
+                    context_menu: false,
+                },
+            );
+            root
+        }
+    }
+
+    let mut runtime = Runtime::new(240, 160);
+    let id = runtime.mount(HiddenField::default()).id;
+    let field = runtime.component_mut::<HiddenField>(id).expect("宿主存在").visible;
+    let mut no_host = NoHost::default();
+    runtime.run_frame(&mut no_host, 0.016);
+
+    runtime.key("Tab", None, false, false);
+    runtime.run_frame(&mut no_host, 0.016);
+    assert_eq!(runtime.focused(), Some(field), "Tab 应聚焦可见输入框");
+
+    runtime.key("Tab", None, false, false);
+    runtime.run_frame(&mut no_host, 0.016);
+    assert_eq!(
+        runtime.focused(),
+        Some(field),
+        "display:none 子树里的输入框不进 Tab 序列"
+    );
+}
+
+#[test]
 fn clipboard_requests_from_a_component_reach_the_host() {
     let mut runtime = Runtime::new(240, 160);
     let id = runtime.mount(Viewer::default()).id;
