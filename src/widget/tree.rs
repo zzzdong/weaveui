@@ -482,6 +482,25 @@ impl WidgetTree {
         removed
     }
 
+    /// 清理已删除 DOM 节点对应的 WidgetTree 状态：关闭归属浮层、移除实例。
+    ///
+    /// 与 `remove_owner_cascade` 的区别：不再删除 DOM 子树（DOM 已在别处删除），
+    /// 仅做浮层关闭与实例表清理。用于 `Runtime::reconcile_removed` 路径。
+    pub(crate) fn cleanup_owners(&mut self, dom: &mut Dom, owners: &[WidgetId]) {
+        if owners.is_empty() {
+            return;
+        }
+        let mut all_owners: Vec<WidgetId> = owners.to_vec();
+        // 关闭浮层并收集浮层内容里的其它实例
+        self.close_overlays_for(dom, &mut all_owners);
+        // 移除所有相关实例（含浮层内容里挂载的后代）
+        for owner in &all_owners {
+            self.remove_instance(*owner);
+        }
+        // 从根列表清理
+        self.roots.retain(|root_id| !all_owners.contains(root_id));
+    }
+
     /// 关闭归属于 `owners` 的浮层，并把浮层内容里的其它实例并入 `owners`。
     ///
     /// 嵌套浮层要迭代到不再发现新的 owner：关掉一层可能露出它内容里挂的另一层。

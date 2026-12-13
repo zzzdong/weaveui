@@ -215,11 +215,11 @@ impl Runtime {
     }
 
     /// 结构删除后的运行时收尾：`Dom::remove_subtree` 报告了被删节点，这里把
-    /// 仍指向它们的「当前目标」统一清掉。
+    /// 仍指向它们的「当前目标」统一清掉，并级联关闭归属浮层、移除 WidgetTree 实例。
     ///
     /// 组件可以在任意 `Ctx` 写入点删掉自己的子树，这条路径不经过 `Runtime::unmount`。
     /// 不在这里收尾的话：焦点停在死节点上会让键盘静默失效、悬停不变会让光标与
-    /// 气泡滞留、`capture` / `drag` 不清理会让拖动状态永远挂着。
+    /// 气泡滞留、`capture` / `drag` 不清理会让拖动状态永远挂着、浮层泄漏无法关闭。
     fn reconcile_removed(&mut self, removed: &[Element]) {
         let gone = |id: Element| removed.contains(&id);
         if self.focused.is_some_and(gone) {
@@ -251,6 +251,19 @@ impl Runtime {
             self.modal_focus = None;
         }
         self.active_ticks.retain(|node| !gone(*node));
+
+        // 级联清理 WidgetTree：收集被删节点的归属 Widget，关闭其浮层、移除实例。
+        let mut affected_owners: Vec<WidgetId> = Vec::new();
+        for node in removed {
+            if let Some(owner) = self.store.owner_of(*node)
+                && !affected_owners.contains(&owner)
+            {
+                affected_owners.push(owner);
+            }
+        }
+        if !affected_owners.is_empty() {
+            self.ui.cleanup_owners(&mut self.store, &affected_owners);
+        }
     }
 
     /// 只读实体表。

@@ -30,9 +30,12 @@ pub fn lift(dom: &Dom, dirty: &[Element]) -> Vec<Element> {
             let Some(parent) = dom.parent_of(current) else {
                 break;
             };
+            // 父节点必须加入脏集合：即使父节点两轴已定，它的 flex 布局仍需重新计算
+            // 绝对定位子节点的 inset/位置，否则子节点几何不会更新。
             if !out.contains(&parent) {
                 out.push(parent);
             }
+            // 两轴已定的祖先不再依赖内容尺寸，冒泡到此为止。
             if axes_are_defined(dom, parent) {
                 break;
             }
