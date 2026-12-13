@@ -221,8 +221,8 @@ impl<'a> Ctx<'a> {
 
     /// `owner` 是否是自己或自己的逻辑后代：沿父边向上走，深度有界。
     ///
-    /// 只在 debug 下使用：release 把写入权检查连同这个函数一起编译掉。
-    #[cfg(debug_assertions)]
+    /// 不能按 `debug_assertions` 裁掉：`debug_assert!` 的条件在 release 下不执行，
+    /// 但仍要参与类型检查；检查本身是空操作，调用不会产生运行时代码。
     fn owns(&self, owner: Option<WidgetId>) -> bool {
         let mut current = owner;
         while let Some(id) = current {
