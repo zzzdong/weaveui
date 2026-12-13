@@ -1,6 +1,6 @@
 # weaveui 发布清单
 
-当前版本：`0.0.3`。发布模型：主 crate `weaveui` + 配套 proc-macro crate `weaveui-macros`；
+当前版本：`0.0.4`。发布模型：主 crate `weaveui` + 配套 proc-macro crate `weaveui-macros`；
 `weaveui-macros` 由 `markup` feature 可选依赖，必须随主 crate 同版本发布。
 
 ## 发布前门禁
@@ -11,6 +11,8 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo fmt --check
 cargo check --no-default-features --all-targets
 cargo check --examples --all-features
+# release 也要过类型检查：debug_assert! 的条件在 release 仍编译，只靠 debug 检查会漏。
+cargo check --release --all-features --all-targets
 cargo package -p weaveui-macros --allow-dirty   # 实际打包并编译验证
 cargo package -p weaveui --list --allow-dirty   # 校验包内容（首次发布用）
 ```
@@ -18,7 +20,7 @@ cargo package -p weaveui --list --allow-dirty   # 校验包内容（首次发布
 `--all-features` 同时覆盖 `winit` / `clipboard` / `markup`；`--no-default-features`
 验证无窗口 / 无宏的离屏路径仍然编译。
 
-**新版本发布顺序的固有限制**：主 crate 依赖 `weaveui-macros = { version = "0.0.3" }`，
+**新版本发布顺序的固有限制**：主 crate 依赖 `weaveui-macros = { version = "0.0.4" }`，
 在对应版本的 macros 上传到 crates.io 之前，`cargo package -p weaveui` 与
 `cargo publish -p weaveui --dry-run` 会在解析依赖时失败（`no matching package`）。
 所以主 crate 只能先用 `--list` 校验内容，再按文末顺序发布；宏 crate 可见后再补完整的
@@ -34,7 +36,7 @@ cargo package -p weaveui --list --allow-dirty   # 校验包内容（首次发布
 不随包分发（`package.exclude`）：`docs/`、`AGENTS.md`、`RELEASE.md`、
 `.gitignore`、`.gitattributes`、`rustfmt.toml`、`.codebuddy/`。
 
-## 能力边界（0.0.3）
+## 能力边界（0.0.4）
 
 架构：**全 retained / DOM 直写**。业务组件实现 `Component`，通过 `Ctx` 持有不透明的
 `Element` 句柄；`NodeId` 是 `Dom` 内部类型，不出现在公开 API 里。运行时只认内部契约
@@ -62,7 +64,7 @@ cargo package -p weaveui --list --allow-dirty   # 校验包内容（首次发布
 - XML 视图与 `#[view_model(..., ui)]`：业务只实现 `{Vm}Commands`，不接触 `Element`；
   重复区按 key 复用行，`<Dialog>` / `<Window>` 由生成代码管理。
 
-## 已知限制（不作为 0.0.3 承诺）
+## 已知限制（不作为 0.0.4 承诺）
 
 - `List` 保留全量行；大列表用 `VirtualList`（固定行高）。
 - `VirtualList` 暂不支持可变行高；`Tree` 展开 / 收起重建可见行。
@@ -70,6 +72,18 @@ cargo package -p weaveui --list --allow-dirty   # 校验包内容（首次发布
 - 布局脏边界内是整棵子树重建（`FlexNode` 不复用）。
 - 控件层仍有一部分同构样板（hover 状态机、行样式）。
 - 彩色 emoji 由系统字体 fallback 决定。
+
+## 0.0.4 变更摘要
+
+修复 0.0.3 的 release 构建失败（版本号不可复用，直接发补丁版）：
+
+- **release 编译修复**：`Ctx::owns()` 之前按 `debug_assertions` 裁掉，但 `debug_assert!`
+  的条件在 release 下仍参与类型检查，`cargo build --release` 会报
+  `no method named owns`。改为常驻编译；检查本身在 release 仍是空操作，不产生代码。
+- **发布门禁**：新增 `cargo check --release --all-features --all-targets`，避免同类
+  「只在 debug 可见」的符号再次漏过。
+
+---
 
 ## 0.0.3 变更摘要
 

@@ -2338,7 +2338,7 @@ dependencies = [
 
 [[package]]
 name = "weaveui"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "arboard",
  "kurbo",
@@ -2354,7 +2354,7 @@ dependencies = [
 
 [[package]]
 name = "weaveui-macros"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "proc-macro2",
  "quote",
