@@ -1,7 +1,7 @@
 [package]
 name = "weaveui"
 description = "A pure-Rust retained-widget GUI toolkit with XML views, CPU rendering, and damage-driven repaint."
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/zzzdong/weaveui"
@@ -35,7 +35,7 @@ markup = ["dep:roxmltree", "dep:weaveui-macros"]
 # kurbo 同版本，零成本互操作。
 kurbo = "0.13"
 # CPU 光栅后端（`src/render/cpu`，区域渲染 render_scene_region）。
-vello_cpu = "0.4"
+vello_cpu = "0.5"
 # 文本排版与 PlainEditor 编辑底座；全 crate 唯一一份，只允许 `src/text` 接触。
 parley = "0.14"
 # 自包含位图的 PNG 编解码。
@@ -47,7 +47,7 @@ arboard = { version = "3.6", default-features = false, optional = true }
 # XML 解析（只在 feature `markup` 打开时编入）。
 roxmltree = { version = "0.21", optional = true }
 # 属性宏：读 XML 生成 View / setter / flush / 动作枚举。
-weaveui-macros = { version = "0.0.2", path = "weaveui-macros", optional = true }
+weaveui-macros = { version = "0.0.3", path = "weaveui-macros", optional = true }
 
 [[example]]
 name = "counter"

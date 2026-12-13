@@ -108,7 +108,10 @@ impl VelloPixmapRenderer {
         if (w, h) == (self.width, self.height) {
             return;
         }
-        self.ctx.reset_and_resize(w as u16, h as u16);
+        self.ctx.reset_with(vello_cpu::ResetOptions {
+            size: Some((w as u16, h as u16)),
+            shrink: false,
+        });
         self.width = w;
         self.height = h;
     }
@@ -197,11 +200,10 @@ impl VelloPixmapRenderer {
     ) -> Pixmap {
         // Clear the previous frame's scene and state (including the transform stack, to avoid
         // residue after an abnormal interruption of the previous frame).
-        if self.ctx.width() != out_w || self.ctx.height() != out_h {
-            self.ctx.reset_and_resize(out_w, out_h);
-        } else {
-            self.ctx.reset();
-        }
+        self.ctx.reset_with(vello_cpu::ResetOptions {
+            size: Some((out_w, out_h)),
+            shrink: false,
+        });
         self.transform_stack.clear();
         self.color_matrices.clear();
         self.antialias_stack.clear();
@@ -593,7 +595,7 @@ impl Renderer for VelloPixmapRenderer {
         let rgba = resize_rgba8(src.pixels(), src.width(), src.height(), dest_w, dest_h, image.quality);
 
         // 应用整体 opacity：预乘到 alpha 通道（frame 透明底，src-over 合成正确）。
-        // 位图以 **预乘 RGBA8 字节** 构造：vello_cpu 0.3 的 `Pixmap::from_parts` 收 `Vec<u8>`
+        // 位图以 **预乘 RGBA8 字节** 构造：`Pixmap::from_parts` 收 `Vec<u8>`，配合默认
         // （旧版收 `Vec<PremulRgba8>`），配合默认 `PixelMetadata`（已预乘 + 可能含透明）。
         let mut dest_pixels: Vec<u8> = vec![0u8; (frame_w * frame_h * 4) as usize];
         let src_pixels: Vec<[u8; 4]> = rgba
@@ -743,7 +745,7 @@ impl Renderer for VelloPixmapRenderer {
                 // 绘制边界已经解析出有效色时以它为准（排版载荷因此可以是纯几何、可共享）。
                 let paint = color.unwrap_or(run.color);
                 self.ctx.set_paint(self.to_vello(&paint));
-                // vello_cpu 0.3：`fill_glyphs` 返回 `Result`——个别字形失败时为 Err，
+                // `fill_glyphs` 返回 `Result`——个别字形失败时为 Err，
                 // 但其余字形仍会绘制；这里按"尽力绘制"处理，忽略错误。
                 let _ = self
                     .ctx

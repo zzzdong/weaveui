@@ -44,7 +44,7 @@
 ## 仓库速览
 
 Workspace：主 crate `weaveui`（`src/` + `tests/`）与 proc-macro crate `weaveui-macros`；
-stable 工具链，MSRV 1.92，不 pin toolchain。
+stable 工具链，不声明 MSRV、不 pin toolchain。
 
 ```text
 Component（业务状态 + 不透明 Element 句柄 + 主题 token）   ← 用户唯一实现面

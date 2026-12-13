@@ -117,14 +117,14 @@ fn main() {
 markup 尚未接入 `Space` / `VirtualList` / `Tree` / `MenuBar` / `MenuItem` / `Message`，
 这六个只在纯代码 Gallery 中演示；XML 版的对应位置改用 `Row` / `Column` / `<if>` 等标签。
 
-控件列表（41 个，命名对齐 TDesign）：
+控件列表（42 个，命名对齐 TDesign）：
 
 `Text` / `Button` / `Column` / `Row` / `Grid` / `Center` / `Space` / `Divider` / `Tag` /
 `Progress` / `Checkbox` / `Switch` / `RadioGroup` / `Tabs` / `List` / `VirtualList` /
-`Tree` / `TreeSelect` / `Select` / `Drawer` / `TagInput` / `MenuItem` / `MenuBar` / `Slider` /
-`Scroll` / `Message` / `Loading` / `Alert` / `Avatar` / `Badge` / `Breadcrumb` / `Card` /
-`Collapse` / `Empty` / `Link` / `Pagination` / `Statistic` / `Steps` / `Input` / `InputNumber` /
-`Table`。
+`Tree` / `TreeSelect` / `Select` / `Dialog` / `Drawer` / `TagInput` / `MenuItem` / `MenuBar` /
+`Slider` / `Scroll` / `Message` / `Loading` / `Alert` / `Avatar` / `Badge` / `Breadcrumb` /
+`Card` / `Collapse` / `Empty` / `Link` / `Pagination` / `Statistic` / `Steps` / `Input` /
+`InputNumber` / `Table`。
 
 ## XML 视图 + ViewModel（feature `markup`）
 
