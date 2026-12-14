@@ -50,11 +50,12 @@ pub struct VelloPixmapRenderer {
     color_matrices: Vec<ColorMatrix>,
     /// Anti-aliasing stack: the top value is the active setting (`true` = anti-aliased).
     antialias_stack: Vec<bool>,
-    /// 字体 blob → vello `FontData` 缓存。
+    /// `(字体 blob id, 集合内字面索引)` → vello `FontData` 缓存。
     ///
-    /// `TextRun::font_data` 是 `Blob<u8>`（内部 `Arc`），按稳定的 `Blob::id()` 去重；
-    /// 克隆只增加引用计数，不再复制字体字节。
-    font_cache: HashMap<u64, vello_cpu::peniko::FontData>,
+    /// `TextRun::font_data` 是 `Blob<u8>`（内部 `Arc`），按稳定的 `Blob::id()` 与
+    /// `TextRun::font_index` 共同去重：同一集合文件（ttc / otc）的不同字面各占一条，
+    /// 否则字面索引会被错误地当成 0。克隆只增加引用计数，不再复制字体字节。
+    font_cache: HashMap<(u64, u32), vello_cpu::peniko::FontData>,
 }
 
 /// Clamp a canvas dimension (in device pixels) into vello_cpu's `1..=u16::MAX` range.
@@ -425,14 +426,14 @@ impl VelloPixmapRenderer {
         self.ctx.pop_clip();
     }
 
-    /// 取 run 对应的 vello 字体：按 blob id 缓存，跨帧复用。
+    /// 取 run 对应的 vello 字体：按 blob id + 集合内字面索引缓存，跨帧复用。
     fn font_data_for(&mut self, run: &crate::text::TextRun) -> vello_cpu::peniko::FontData {
-        let key = run.font_data.id();
+        let key = (run.font_data.id(), run.font_index);
         if let Some(data) = self.font_cache.get(&key) {
             return data.clone();
         }
         // peniko 与 parley 共用同一个 linebender_resource_handle::Blob，克隆即共享字节。
-        let data = vello_cpu::peniko::FontData::new(run.font_data.clone(), 0);
+        let data = vello_cpu::peniko::FontData::new(run.font_data.clone(), run.font_index);
         self.font_cache.insert(key, data.clone());
         data
     }
