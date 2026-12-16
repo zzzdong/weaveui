@@ -486,6 +486,15 @@ impl<'a> Ctx<'a> {
 
     /// 批末卸载一个子 Widget（连它的 DOM 子树与后代实例）。
     pub fn unmount(&mut self, handle: WidgetHandle) {
+        // 纵深防御：unmount 是破坏性写操作，与 remove / open_overlay_for 等写入口
+        // 保持一致的 owner 校验；句柄字段虽然 pub，但理论上应来自 `mount_control`
+        // 返回值或 `handle_of` 取到的合法后代实例。
+        debug_assert!(
+            self.owns(Some(handle.id)),
+            "unmount 只能卸载自己逻辑子树内的实例（id={:?} 不属于 owner {:?}）",
+            handle.id,
+            self.owner,
+        );
         self.unmounts.push(PendingUnmount {
             id: handle.id,
             root: handle.root,

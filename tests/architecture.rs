@@ -81,6 +81,12 @@ const RULES: &[Rule] = &[
         module: "window",
         allowed: &["window", "runtime", "widget", "dom", "geom", "id", "platform"],
     },
+    // 平台层是最外层适配器，可以认识底层 dom/geom/runtime/scene/window；
+    // 反向依赖 runtime → platform 已被 runtime 规则守卫，这里仅钉住正向允许集。
+    Rule {
+        module: "platform",
+        allowed: &["platform", "dom", "geom", "runtime", "scene", "window"],
+    },
 ];
 
 /// 源码根目录。
@@ -306,6 +312,43 @@ fn modules_only_depend_on_their_allowed_layers() {
         "分层依赖越界（见 docs/DESIGN.md §2）:\n{}",
         violations.join("\n")
     );
+}
+
+#[test]
+fn rules_cover_every_src_module() {
+    // 每个 src 子目录 / 根文件集都必须在 RULES 中登记，新增模块不得绕过守卫。
+    let root = source_root();
+    let mut seen_modules = std::collections::BTreeSet::new();
+    let mut root_file_count = 0usize;
+    for entry in fs::read_dir(&root).expect("读取 src 目录").flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let dir_name = path.file_name().unwrap().to_string_lossy().to_string();
+            if dir_name == "lib" {
+                // Rust 2018+ 的 lib/ 内联根；把目录名作为模块名登记。
+                seen_modules.insert(dir_name);
+            } else {
+                seen_modules.insert(dir_name);
+            }
+        } else if path.is_file() && path.extension().is_some_and(|ext| ext == "rs") {
+            root_file_count += 1;
+        }
+    }
+
+    let covered: std::collections::BTreeSet<&str> = RULES.iter().map(|r| r.module).collect();
+    // 根目录单文件（""）规则覆盖所有 .rs；有根 .rs 就必须登记 ""。
+    if root_file_count > 0 {
+        assert!(
+            covered.contains(""),
+            "src 根目录存在 .rs 文件但 RULES 里没有 module=\"\" 规则"
+        );
+    }
+    for module in seen_modules {
+        assert!(
+            covered.contains(module.as_str()),
+            "src/{module} 目录没有对应的 RULES 条目——请在 tests/architecture.rs 的 RULES 表里登记"
+        );
+    }
 }
 
 #[test]

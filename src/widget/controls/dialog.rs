@@ -67,6 +67,7 @@ pub(crate) struct DialogWidget {
     root: Element,
     panel: Element,
     title: Element,
+    /// 关闭按钮可命中容器（包裹 Icon；Icon 叶子不命中）。
     close: Element,
     state: Rc<Cell<DialogState>>,
 }
@@ -213,10 +214,17 @@ impl DialogWidget {
             visual.color = primary;
             visual.text_vertical_anchor = TextVerticalAnchor::Cap;
         });
+        // close 是可命中 Div（包裹 Icon），必须保证 pointer_events = Auto
+        // 否则 Icon 父层整体不命中，Click 分支永不可达。
         cx.edit_visual(self.close, |visual| {
-            visual.color = secondary;
-            visual.pointer_events = PointerEvents::None;
+            visual.pointer_events = PointerEvents::Auto;
+            visual.cursor = Cursor::Pointer;
         });
+        // 内层 Icon 只负责视觉，不参与命中；颜色仍按主题设置。
+        let close_children = cx.node(self.close).expect("close div存在").child_nodes();
+        if let Some(icon) = close_children.first().copied() {
+            cx.edit_visual(icon, |visual| visual.color = secondary);
+        }
     }
 }
 
@@ -250,8 +258,20 @@ impl Widget for DialogWidget {
                 font: font_spec(theme.font(FontToken::BodyMedium)),
             },
         );
-        let close = cx.create_child(
-            header,
+        // 关闭按钮外层 Div：可命中容器（Icon 叶子不参与命中，必须包一层）。
+        let close = cx.create_child(header, NodeData::Div);
+        cx.edit_layout(close, |layout| {
+            layout.direction = FlexDirection::Row;
+            layout.align_items = AlignItems::Center;
+            layout.justify_content = JustifyContent::Center;
+            layout.padding = Edges::new(4.0, 4.0, 4.0, 4.0);
+            layout.border = Edges::all(0.0);
+        });
+        cx.edit_visual(close, |visual| {
+            visual.corner_radius = Corners::all(theme.radius(RadiusToken::Small));
+        });
+        let _icon = cx.create_child(
+            close,
             NodeData::Icon {
                 icon: Icon::Close,
                 size: 16.0,

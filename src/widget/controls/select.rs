@@ -113,11 +113,11 @@ impl Select {
         })
     }
 
-    /// 当前选中的下标。
+    /// 当前选中的下标；直接返回权威的 `SelectState::selected`，避免用文案
+    /// `position` 反查在重复选项或占位符同名时得到错误索引。
     #[must_use]
-    pub fn selected(&self, cx: &Ctx<'_>) -> Option<usize> {
-        let value = self.value(cx)?;
-        self.state.borrow().items.iter().position(|item| **item == value)
+    pub fn selected(&self, _cx: &Ctx<'_>) -> Option<usize> {
+        self.state.borrow().selected
     }
 
     /// 替换选项集并同步重建选项行。

@@ -368,11 +368,10 @@ fn element(
     // 样式属性已交给工厂，在控件自己的 `build` 里合并。
     if !control.is_custom() {
         style::apply(cx, node, &attrs);
-        // 控件根节点的归属权在控件实例自己手里（例如 Button），宿主只能通过控件
-        // 消息设置提示；这类控件已在构造函数里读 `tooltip`，这里只处理结构节点。
-        if cx.owner_of(node) == Some(cx.widget_id()) {
-            attach_tooltip(cx, node, &attrs);
-        }
+        // tooltip 是不限标签的通用属性；控件根节点的 owner 虽为隐藏实例，
+        // 但 assert_write 按"逻辑后代"校验写权，宿主对 mount_control
+        // 出来的子实例拥有所有权，这里直接 attach 即可。
+        attach_tooltip(cx, node, &attrs);
     }
 
     if let Some(id) = attr(&attrs, "id") {

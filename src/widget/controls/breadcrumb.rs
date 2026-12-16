@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use super::util::font_spec;
 use crate::dom::{
-    AlignItems, Element, EventFlow, FlexDirection, Icon, LayoutStyle, NodeData, PointerEvents, UiEvent, UiEventKind,
-    VisualStyle,
+    AlignItems, Cursor, Element, EventFlow, FlexDirection, Icon, LayoutStyle, NodeData, PointerEvents, UiEvent,
+    UiEventKind, VisualStyle,
 };
 use crate::geom::Size;
 #[cfg(feature = "markup")]
@@ -58,10 +58,7 @@ fn text_children(cx: &Ctx<'_>, root: Element) -> Vec<Element> {
     node.child_nodes()
         .iter()
         .copied()
-        .filter(|id| {
-            cx.node(*id)
-                .is_some_and(|node| matches!(node.data(), NodeData::Text { .. }))
-        })
+        .filter(|id| cx.node(*id).is_some_and(|node| matches!(node.data(), NodeData::Div)))
         .collect()
 }
 
@@ -78,17 +75,26 @@ impl BreadcrumbWidget {
     fn apply(&self, cx: &mut Ctx<'_>) {
         let theme = cx.theme_shared();
         let last = self.items.len().saturating_sub(1);
-        for (index, node) in self.items.iter().enumerate() {
-            let mut visual = VisualStyle::default();
-            visual.color = if index == last {
-                theme.text(TextToken::Primary)
-            } else if self.hovered == Some(*node) {
-                theme.brand(Shade::Base)
-            } else {
-                theme.text(TextToken::Placeholder)
-            };
-            cx.edit_layout(*node, |layout| *layout = LayoutStyle::default());
-            cx.edit_visual(*node, |slot| *slot = visual);
+        for (index, item_div) in self.items.iter().enumerate() {
+            // 可命中容器：hovered 状态记在 Div 自身。
+            let mut div_visual = VisualStyle::default();
+            div_visual.cursor = Cursor::Pointer;
+            div_visual.pointer_events = PointerEvents::Auto;
+            cx.edit_visual(*item_div, |slot| *slot = div_visual);
+            // Text 子节点：颜色随 last / hovered 变化。
+            let text_node = cx.node(*item_div).and_then(|n| n.child_nodes().first().copied());
+            if let Some(text_node) = text_node {
+                let mut visual = VisualStyle::default();
+                visual.color = if index == last {
+                    theme.text(TextToken::Primary)
+                } else if self.hovered == Some(*item_div) {
+                    theme.brand(Shade::Base)
+                } else {
+                    theme.text(TextToken::Placeholder)
+                };
+                cx.edit_layout(text_node, |layout| *layout = LayoutStyle::default());
+                cx.edit_visual(text_node, |slot| *slot = visual);
+            }
         }
     }
 }
@@ -105,14 +111,19 @@ impl Widget for BreadcrumbWidget {
         cx.set_visual(root, VisualStyle::default());
 
         for (index, label) in self.labels.iter().enumerate() {
-            let node = cx.create_child(
-                root,
+            let div = cx.create_child(root, NodeData::Div);
+            cx.set_layout(div, LayoutStyle::default());
+            cx.set_visual(div, VisualStyle::default());
+            let text_node = cx.create_child(
+                div,
                 NodeData::Text {
                     content: Arc::clone(label),
                     font: font_spec(theme.font(FontToken::BodySmall)),
                 },
             );
-            self.items.push(node);
+            cx.set_layout(text_node, LayoutStyle::default());
+            cx.set_visual(text_node, VisualStyle::default());
+            self.items.push(div);
             if index + 1 < self.labels.len() {
                 let separator = cx.create_child(
                     root,

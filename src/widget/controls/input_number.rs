@@ -133,12 +133,14 @@ impl InputNumber {
         self.write_value(cx, value);
     }
 
-    /// 提交输入框文本：解析失败时保持原值（只把文本改回当前值）。
+    /// 提交输入框文本：解析成功才写入；失败时保留中间态，让用户继续键入
+    /// 合法数字（负号、小数点、清空等），避免把尚未构成合法值的中间输入
+    /// 强行改写成 `min`。
     pub fn commit(&self, cx: &mut Ctx<'_>, text: &str) {
-        match text.trim().parse::<f64>() {
-            Ok(parsed) => self.write_value(cx, parsed),
-            Err(_) => self.write_value(cx, self.value(cx)),
+        if let Ok(parsed) = text.trim().parse::<f64>() {
+            self.write_value(cx, parsed);
         }
+        // parse 失败：什么都不做，让编辑器保留当前中间态。
     }
 
     fn write_value(&self, cx: &mut Ctx<'_>, value: f64) {

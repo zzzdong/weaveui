@@ -538,15 +538,18 @@ impl<H: AppHandler> WinitApp<H> {
             // 建窗后的初始尺寸也走同一条回调：宿主不必为首帧另写一份逻辑。
             let viewport = ctx.runtime.viewport();
             handler.on_resize(&mut ctx, viewport);
-        }
-        let mut entry = WindowEntry::new(ticket, options, runtime, host);
-        entry.refresh_deadline();
-        window.request_redraw();
-        self.windows.insert(id, entry);
-        self.tickets.insert(ticket, id);
-        // 极端时序：关闭请求先于 Resumed 到达。
-        if self.closed_tickets.remove(&ticket) {
-            self.remove_window(event_loop, id);
+            // 宿主在 build_ui / on_resize 中登记的一次性 wake 必须入库；
+            // WindowEntry::new 硬编码 None，这里补回填。
+            let mut entry = WindowEntry::new(ticket, options, runtime, host);
+            entry.app_wake = app_wake;
+            entry.refresh_deadline();
+            window.request_redraw();
+            self.windows.insert(id, entry);
+            self.tickets.insert(ticket, id);
+            // 极端时序：关闭请求先于 Resumed 到达。
+            if self.closed_tickets.remove(&ticket) {
+                self.remove_window(event_loop, id);
+            }
         }
     }
 
@@ -722,8 +725,13 @@ impl<H: AppHandler> ApplicationHandler<UserEvent> for WinitApp<H> {
                 let now = Instant::now();
                 let dt = now.duration_since(entry.last_frame).as_secs_f64();
                 entry.last_frame = now;
-                // 上一次唤醒已消费；`on_frame` 里需要的话会重新设置下一次。
-                entry.app_wake = None;
+                // 宿主 wake 只在到期时消费：同窗口一次早期 RedrawRequested
+                // （来自鼠标移动、邮箱消息等非 wake 原因）不应把尚未来到的
+                // 宿主 wake 抹掉。逐帧重新 arm 的合规宿主不受影响（on_frame
+                // 会用新的 deadline 覆盖），但一次性 arm 的宿主现在能可靠等到。
+                if entry.app_wake.is_some_and(|deadline| now >= deadline) {
+                    entry.app_wake = None;
+                }
                 {
                     let opener = &self.opener;
                     let handler = &mut self.handler;

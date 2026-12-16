@@ -337,13 +337,14 @@ fn reconcile_rows(cx: &mut Ctx<'_>, root: Element, data: &mut TreeData) {
     let mut flat = Vec::new();
     flatten_all(&data.nodes, 0, &mut flat);
 
-    let mut old = std::mem::take(&mut data.rows);
+    // 预先按 id 建映射：把"每个 meta 对整个 old Vec 做 O(n) 查找 + remove"
+    // 降到 O(n) 建表 + O(1) 取，整体从 O(n²) 变 O(n)。
+    let old = std::mem::take(&mut data.rows);
+    let mut old_by_id: std::collections::HashMap<u64, TreeRow> = old.into_iter().map(|row| (row.id, row)).collect();
+
     let mut rows = Vec::with_capacity(flat.len());
     for meta in &flat {
-        let existing = old
-            .iter()
-            .position(|row| row.id == meta.id)
-            .map(|index| old.remove(index));
+        let existing = old_by_id.remove(&meta.id);
         let row = match existing {
             // 箭头是结构化零件：叶子与分支互转时整行重造。
             // 类型图标变化也需要重造（Element 类型图标在 create_row 里写入，
@@ -368,7 +369,8 @@ fn reconcile_rows(cx: &mut Ctx<'_>, root: Element, data: &mut TreeData) {
         cx.set_text(row.label, Arc::clone(&meta.label));
         rows.push(row);
     }
-    for row in &old {
+    // 没有被复用的旧行都要删掉。
+    for row in old_by_id.into_values() {
         cx.remove(row.row);
     }
 
