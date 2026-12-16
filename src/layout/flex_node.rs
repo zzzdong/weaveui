@@ -165,27 +165,27 @@ impl FlexNode {
     }
 
     pub fn set_layout_start_margin(&mut self, axis: FlexDirection, value: f64) {
-        self.layout_result.margin[K_AXIS_START[axis as usize] as usize] = value;
+        self.layout_result.margin.set(axis_start(axis), value);
     }
     pub fn set_layout_end_margin(&mut self, axis: FlexDirection, value: f64) {
-        self.layout_result.margin[K_AXIS_END[axis as usize] as usize] = value;
+        self.layout_result.margin.set(axis_end(axis), value);
     }
     pub fn get_layout_start_margin(&self, axis: FlexDirection) -> f64 {
-        let v = self.layout_result.margin[K_AXIS_START[axis as usize] as usize];
+        let v = self.layout_result.margin.get(axis_start(axis));
         if is_defined(v) { v } else { 0.0 }
     }
     pub fn get_layout_end_margin(&self, axis: FlexDirection) -> f64 {
-        let v = self.layout_result.margin[K_AXIS_END[axis as usize] as usize];
+        let v = self.layout_result.margin.get(axis_end(axis));
         if is_defined(v) { v } else { 0.0 }
     }
 
     // ---- Position ----
 
     pub fn set_layout_start_position(&mut self, axis: FlexDirection, value: f64) {
-        self.layout_result.position[K_AXIS_START[axis as usize] as usize] = value;
+        self.layout_result.position.set(axis_start(axis), value);
     }
     pub fn set_layout_end_position(&mut self, axis: FlexDirection, value: f64) {
-        self.layout_result.position[K_AXIS_END[axis as usize] as usize] = value;
+        self.layout_result.position.set(axis_end(axis), value);
     }
 
     // ---- Axis resolution ----
@@ -246,14 +246,14 @@ impl FlexNode {
         self.set_layout_start_margin(ca, self.get_start_margin(ca));
         self.set_layout_end_margin(ca, self.get_end_margin(ca));
         let lp = &mut self.layout_result;
-        lp.padding[K_AXIS_START[ma as usize] as usize] = self.style.get_start_padding(ma);
-        lp.padding[K_AXIS_END[ma as usize] as usize] = self.style.get_end_padding(ma);
-        lp.padding[K_AXIS_START[ca as usize] as usize] = self.style.get_start_padding(ca);
-        lp.padding[K_AXIS_END[ca as usize] as usize] = self.style.get_end_padding(ca);
-        lp.border[K_AXIS_START[ma as usize] as usize] = self.style.get_start_border(ma);
-        lp.border[K_AXIS_END[ma as usize] as usize] = self.style.get_end_border(ma);
-        lp.border[K_AXIS_START[ca as usize] as usize] = self.style.get_start_border(ca);
-        lp.border[K_AXIS_END[ca as usize] as usize] = self.style.get_end_border(ca);
+        lp.padding.set(axis_start(ma), self.style.get_start_padding(ma));
+        lp.padding.set(axis_end(ma), self.style.get_end_padding(ma));
+        lp.padding.set(axis_start(ca), self.style.get_start_padding(ca));
+        lp.padding.set(axis_end(ca), self.style.get_end_padding(ca));
+        lp.border.set(axis_start(ma), self.style.get_start_border(ma));
+        lp.border.set(axis_end(ma), self.style.get_end_border(ma));
+        lp.border.set(axis_start(ca), self.style.get_start_border(ca));
+        lp.border.set(axis_end(ca), self.style.get_end_border(ca));
     }
 
     pub fn bound_axis(&self, axis: FlexDirection, value: f64) -> f64 {
@@ -980,12 +980,12 @@ impl FlexNode {
         let mut cpos = off;
         for line in fl.iter_mut() {
             for &idx in &line.items {
-                let st = cpos + self.children[idx].layout_result.position[K_AXIS_START[ca as usize] as usize];
+                let st = cpos + self.children[idx].layout_result.position.get(axis_start(ca));
                 self.children[idx].set_layout_start_position(ca, st);
 
                 // compute end position
                 let ld = parent_layout_dim_ca;
-                let sp = self.children[idx].layout_result.position[K_AXIS_START[ca as usize] as usize];
+                let sp = self.children[idx].layout_result.position.get(axis_start(ca));
                 let cd = if is_defined(self.children[idx].layout_result.dim[K_AXIS_DIM[ca as usize] as usize]) {
                     self.children[idx].layout_result.dim[K_AXIS_DIM[ca as usize] as usize]
                 } else {
@@ -1213,10 +1213,10 @@ impl FlexNode {
     // ============ Convenience getters ============
 
     pub fn get_left(&self) -> f64 {
-        self.layout_result.position[CSSDirection::Left as usize]
+        self.layout_result.position.left
     }
     pub fn get_top(&self) -> f64 {
-        self.layout_result.position[CSSDirection::Top as usize]
+        self.layout_result.position.top
     }
     pub fn get_width(&self) -> f64 {
         self.layout_result.dim[Dimension::Width as usize]

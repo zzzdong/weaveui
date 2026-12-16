@@ -20,7 +20,7 @@ mod ops;
 
 pub use color::Color;
 pub use corners::Corners;
-pub use edges::Edges;
+pub use edges::{Edge, Edges};
 pub use ops::{around, intersection, intersects, is_identity, round_out};
 
 // ——— kurbo 几何词汇表：显式枚举（kurbo 0.13 稳定集合）———

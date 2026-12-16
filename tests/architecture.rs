@@ -161,21 +161,42 @@ fn brace_delta(line: &str) -> i32 {
     depth
 }
 
+/// 从清洗后的源码文本提取 `crate::<module>` 引用。
+///
+/// 同时处理两种写法：`crate::dom`（单路径）与 `crate::{dom, scene}`（分组导入）——
+/// 分组导入若按单路径提取会得到空串，整组模块逃过扫描。
+fn scan_modules(code: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for token in code.split("crate::").skip(1) {
+        if let Some(group) = token.strip_prefix('{') {
+            let body = group.split('}').next().unwrap_or(group);
+            for part in body.split(',') {
+                insert_module(&mut found, part.trim());
+            }
+        } else {
+            insert_module(&mut found, token);
+        }
+    }
+    found
+}
+
+fn insert_module(found: &mut BTreeSet<String>, token: &str) {
+    let module: String = token
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    if !module.is_empty() {
+        found.insert(module);
+    }
+}
+
 /// 收集一个目录下所有 Rust 源文件的 `crate::<module>` 引用。
 fn referenced_modules(files: &[PathBuf]) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     for file in files {
         let source = fs::read_to_string(file).unwrap_or_else(|error| panic!("读取 {file:?} 失败: {error}"));
         let code = code_only(&source);
-        for token in code.split("crate::").skip(1) {
-            let module: String = token
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                .collect();
-            if !module.is_empty() {
-                found.insert(module);
-            }
-        }
+        found.extend(scan_modules(&code));
     }
     found
 }
@@ -215,6 +236,16 @@ fn code_only_skips_test_items_without_hiding_later_code() {
         code.contains("crate::widget::Tail"),
         "测试模块之后的代码仍要扫描，不能被提前截断"
     );
+}
+
+#[test]
+fn grouped_imports_are_scanned_per_member() {
+    // `use crate::{a, b};` 的成员必须逐个进入扫描结果，否则整组越界依赖逃过守卫。
+    let code = code_only("use crate::{dom, scene::Scene};\nuse crate::widget::Tail;\n");
+    let modules = scan_modules(&code);
+    assert!(modules.contains("dom"));
+    assert!(modules.contains("scene"), "分组导入的每个成员都要被提取");
+    assert!(modules.contains("widget"));
 }
 
 #[test]

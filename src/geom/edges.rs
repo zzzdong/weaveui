@@ -1,9 +1,18 @@
 //! 四边厚度（`padding` / `margin` / `border` 的统一载体）。
 //!
-//! 封装 `FlexStyle` 的 `[f64; 6]` + `CSSDirection` 索引数组：**裸数组永不外泄**，
-//! 因为按 `CSSDirection::All` 之类越界索引会在运行时 panic（见 DESIGN §7.5）。
+//! 具名字段取代 `[f64; N]` 下标访问：按边读写走 [`Edge`] 键枚举，穷尽 match
+//! 保证非法方向在编译期不可表达，越界从运行时炸弹变成编译错误。
 
 use std::ops::Add;
+
+/// 四条物理边之一（[`Edges`] 的具名键）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edge {
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
 
 /// 上 / 右 / 下 / 左四条边的厚度。
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -22,6 +31,27 @@ impl Edges {
         bottom: 0.0,
         left: 0.0,
     };
+
+    /// 按边取值。
+    #[must_use]
+    pub fn get(self, edge: Edge) -> f64 {
+        match edge {
+            Edge::Top => self.top,
+            Edge::Right => self.right,
+            Edge::Bottom => self.bottom,
+            Edge::Left => self.left,
+        }
+    }
+
+    /// 按边写值。
+    pub fn set(&mut self, edge: Edge, value: f64) {
+        match edge {
+            Edge::Top => self.top = value,
+            Edge::Right => self.right = value,
+            Edge::Bottom => self.bottom = value,
+            Edge::Left => self.left = value,
+        }
+    }
 
     /// 四边各自取值。
     #[must_use]

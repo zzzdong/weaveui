@@ -107,8 +107,9 @@ fn hit_node(store: &Dom, id: Element, point: Point, to_local: Affine) -> Option<
     let clips = node.data.kind() == Kind::ScrollView;
 
     if !(clips && !inside) {
-        // 祖先链无变换时，命中点仍在布局坐标系里：可以用子树包围盒直接跳过无关分支。
-        // 有变换时布局盒与命中位置不在同一空间，退回全遍历（正确性优先）。
+        // 祖先链无变换且子树内也无变换时，命中点仍在布局坐标系里：可以用子树包围盒
+        // 直接跳过无关分支。任一处有变换，布局盒与命中位置就不在同一空间，退回全遍历
+        // （正确性优先）；子树是否含变换由布局写回自底向上聚合（`Layout::subtree_has_transform`）。
         let prune = is_identity(&to_local);
         // 绘制序是"按 z 升序稳定排序 + 声明序"，命中必须逐层回退：
         // 从最高 z 组开始，组内按声明序逆序；该组全部落空才降一层。
@@ -117,11 +118,11 @@ fn hit_node(store: &Dom, id: Element, point: Point, to_local: Affine) -> Option<
         loop {
             let mut level: Option<i32> = None;
             for child in &node.children {
-                let Some(node) = store.get(*child) else {
+                let Some(child_node) = store.get(*child) else {
                     debug_assert!(false, "子实体必须存在：结构协调只复用或删除整棵子树");
                     continue;
                 };
-                let z = node.style().visual.z_index;
+                let z = child_node.style().visual.z_index;
                 if ceiling.is_some_and(|limit| z >= limit) {
                     continue;
                 }
@@ -129,12 +130,12 @@ fn hit_node(store: &Dom, id: Element, point: Point, to_local: Affine) -> Option<
             }
             let Some(z) = level else { break };
             for child in node.children.iter().rev() {
-                let Some(node) = store.get(*child) else { continue };
-                if node.style().visual.z_index != z {
+                let Some(child_node) = store.get(*child) else { continue };
+                if child_node.style().visual.z_index != z {
                     continue;
                 }
-                if prune && is_identity(&node.style().visual.transform) {
-                    let subtree = node.layout.subtree_bounds();
+                if prune && !child_node.layout.subtree_has_transform {
+                    let subtree = child_node.layout.subtree_bounds();
                     if subtree.width() > 0.0 && subtree.height() > 0.0 && !subtree.contains(point) {
                         continue;
                     }

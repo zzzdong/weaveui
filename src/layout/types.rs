@@ -2,6 +2,8 @@
 //!
 //! 参考 Taitank (Tencent) / W3C CSS Flexbox 规范
 
+use crate::geom::{Edge, Edges};
+
 /// 布局方向（LTR / RTL）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -39,21 +41,6 @@ pub enum FlexAlign {
     SpaceBetween,
     SpaceAround,
     SpaceEvenly,
-}
-
-/// 方向边（用于 margin/padding/border/position 方向指定）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CSSDirection {
-    Left = 0,
-    Top = 1,
-    Right = 2,
-    Bottom = 3,
-    Start = 4,
-    End = 5,
-    Horizontal = 6,
-    Vertical = 7,
-    All = 8,
-    None = 9,
 }
 
 /// 维度（宽/高）
@@ -119,17 +106,16 @@ pub struct SizeMode {
 /// 布局计算结果（参考 Taitank::TaitankLayout）
 #[derive(Debug, Clone)]
 pub struct LayoutResult {
-    /// 位置 [left, top, right, bottom]
-    pub position: [f64; 4],
-    pub cached_position: [f64; 4],
+    /// 求解后的边位置：`left` / `top` 即 `get_left` / `get_top` 的来源。
+    pub position: Edges,
+    /// 求解后的外边距（`resolve_style_values` 按主轴 / 交叉轴槽位写入）。
+    pub margin: Edges,
+    /// 求解后的内边距。
+    pub padding: Edges,
+    /// 求解后的边框。
+    pub border: Edges,
     /// 尺寸 [width, height]
     pub dim: [f64; 2],
-    /// margin [left, right, top, bottom] — 对应 CSS_LEFT=0, CSS_TOP=1, CSS_RIGHT=2, CSS_BOTTOM=3
-    /// 注意：Taitank 的 kAxisStart = [CSS_LEFT, CSS_RIGHT, CSS_TOP, CSS_BOTTOM]
-    /// 但 position 和 margin 数组按 [CSS_LEFT, CSS_TOP, CSS_RIGHT, CSS_BOTTOM] 存储
-    pub margin: [f64; 4],
-    pub padding: [f64; 4],
-    pub border: [f64; 4],
     pub had_overflow: bool,
     pub direction: Direction,
 
@@ -144,12 +130,11 @@ pub struct LayoutResult {
 impl Default for LayoutResult {
     fn default() -> Self {
         Self {
-            position: [0.0; 4],
-            cached_position: [0.0; 4],
+            position: Edges::ZERO,
             dim: [0.0; 2],
-            margin: [0.0; 4],
-            padding: [0.0; 4],
-            border: [0.0; 4],
+            margin: Edges::ZERO,
+            padding: Edges::ZERO,
+            border: Edges::ZERO,
             had_overflow: false,
             direction: Direction::Inherit,
             flex_base_size: 0.0,
@@ -159,20 +144,30 @@ impl Default for LayoutResult {
     }
 }
 
-/// 轴映射：四个方向对应 FlexDirection 的 ROW, ROW_REVERSE, COLUMN, COLUMN_REVERSE
-pub const K_AXIS_START: [CSSDirection; 4] = [
-    CSSDirection::Left,
-    CSSDirection::Right,
-    CSSDirection::Top,
-    CSSDirection::Bottom,
-];
+/// Flex 主轴的起点物理边（Row→左，RowReverse→右，Column→上，ColumnReverse→下）。
+///
+/// 逻辑 Start/End 槽位已删：从未有写入方，RTL 语义由方向映射承担
+/// （RowReverse 的起点是物理右边，ColumnReverse 的起点是物理下边）。
+#[must_use]
+pub fn axis_start(axis: FlexDirection) -> Edge {
+    match axis {
+        FlexDirection::Row => Edge::Left,
+        FlexDirection::RowReverse => Edge::Right,
+        FlexDirection::Column => Edge::Top,
+        FlexDirection::ColumnReverse => Edge::Bottom,
+    }
+}
 
-pub const K_AXIS_END: [CSSDirection; 4] = [
-    CSSDirection::Right,
-    CSSDirection::Left,
-    CSSDirection::Bottom,
-    CSSDirection::Top,
-];
+/// Flex 主轴的终点物理边。
+#[must_use]
+pub fn axis_end(axis: FlexDirection) -> Edge {
+    match axis {
+        FlexDirection::Row => Edge::Right,
+        FlexDirection::RowReverse => Edge::Left,
+        FlexDirection::Column => Edge::Bottom,
+        FlexDirection::ColumnReverse => Edge::Top,
+    }
+}
 
 pub const K_AXIS_DIM: [Dimension; 4] = [Dimension::Width, Dimension::Width, Dimension::Height, Dimension::Height];
 
@@ -196,9 +191,8 @@ pub const VALUE_UNDEFINED: f64 = f64::NAN;
 
 /// ⚠️ **`VALUE_AUTO` 与 `VALUE_UNDEFINED` 是同一个值（都是 NaN）** —— 语义不同但**无法区分**。
 ///
-/// 原因：`FlexStyle` 的所有长度字段都是裸`f64`，没有 `Option` 或单位标记。
-/// 引入单位标记（如 `enum Length { Px(f64), Percent(f64), Auto, Undefined }`）
-/// 是一次贯穿 `style_eq` / DSL / 写回的结构性改动，当前无真实用例支撑。
+/// 样式层的 [`crate::dom::Length`]（Px/Auto）在映射到布局引擎时经 `resolve()` 折叠成
+/// 裸 `f64`；引擎内部（`FlexStyle` / `LayoutResult`）不携带单位标记，Auto 即 NaN。
 ///
 /// **因此两条硬规则**（由 `sentinels_are_distinguishable_only_by_is_nan` 钉住）：
 /// 1. 判定必须一律用 [`is_undefined`] / [`is_defined`]（即 `v.is_nan()`）；

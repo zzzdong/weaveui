@@ -1,13 +1,13 @@
 //! Flex 样式属性
 //!
-//! 参考 Taitank::TaitankStyle
+//! 参考 Taitank::TaitankStyle。物理四边一律用 [`geom::Edges`] 具名访问：
+//! 逻辑 Start/End 槽位已删（从未有写入方），RTL 语义由 `axis_start` 的
+//! 方向映射承担（RowReverse 的起点是物理右边）。
 
 use crate::dom::{GridItem, GridTracks};
-use crate::geom::Size;
+use crate::geom::{Edges, Size};
 
 use super::types::*;
-
-const K_CSS_PROPS_COUNT: usize = 6;
 
 /// Flex 样式
 #[derive(Debug, Clone)]
@@ -22,33 +22,22 @@ pub struct FlexStyle {
     pub flex_wrap: FlexWrap,
     pub position_type: PositionType,
     pub display_type: DisplayType,
+    /// 标记为可滚动容器：自身按视口尺寸布局，子节点在内容画布上自然排布，
+    /// 由布局/渲染/命中测试层统一处理滚动偏移与裁剪。
     pub overflow_scroll: bool,
     pub flex_basis: f64,
     pub flex_grow: f64,
     pub flex_shrink: f64,
 
-    // CSS 属性数组
-    //
-    // ⚠️ **只有 `CSSDirection` 的前 6 个变体可用于索引这些数组**
-    // （`Left`/`Top`/`Right`/`Bottom`/`Start`/`End`，即 `K_CSS_PROPS_COUNT = 6`）。
-    //
-    // `CSSDirection` 还有 4 个变体 —— `Horizontal`(6) / `Vertical`(7) / `All`(8) /
-    // `None`(9) —— 它们**不能**用来索引本数组，越界会**运行时 panic**。
-    // 这个坑很隐蔽：`CSSDirection` 与这些数组都是 `pub`，看起来"枚举有多少个变体，
-    // 数组就有多长"，但实际长度是 6。常量索引能被编译器抓到（`unconditional_panic`），
-    // 非常量索引（`d as usize`）则是运行时炸弹。
-    //
-    // 要写"四边统一"请逐边设置（`src/view.rs:976` 就是这么做的：`for i in 0..4`），
-    // 或用 `*_from` 数组声明"从哪个物理边读该槽位的值"。
-    //
-    // 契约由 `tests/feature_position.rs::only_first_six_css_directions_are_indexable` 钉住。
-    pub margin: [f64; K_CSS_PROPS_COUNT],
-    pub margin_from: [CSSDirection; K_CSS_PROPS_COUNT],
-    pub padding: [f64; K_CSS_PROPS_COUNT],
-    pub padding_from: [CSSDirection; K_CSS_PROPS_COUNT],
-    pub border: [f64; K_CSS_PROPS_COUNT],
-    pub border_from: [CSSDirection; K_CSS_PROPS_COUNT],
-    pub position: [f64; K_CSS_PROPS_COUNT],
+    /// 外边距（物理四边；默认全零）。
+    pub margin: Edges,
+    /// 内边距（物理四边；默认全零）。
+    pub padding: Edges,
+    /// 边框（物理四边；默认全零）。
+    pub border: Edges,
+    /// 绝对定位 inset（与 `dom::LayoutStyle::inset` 同名同义）；
+    /// 未指定的一侧为 `VALUE_UNDEFINED`。
+    pub inset: Edges,
 
     pub dim: [f64; 2],
     pub min_dim: [f64; 2],
@@ -64,9 +53,20 @@ pub struct FlexStyle {
     pub grid_item: GridItem,
 }
 
+/// 四边相等比较：NaN（未定义）与 NaN 视为相等，数值带容差。
+fn edges_is_equal(a: &Edges, b: &Edges) -> bool {
+    float_is_equal(a.top, b.top)
+        && float_is_equal(a.right, b.right)
+        && float_is_equal(a.bottom, b.bottom)
+        && float_is_equal(a.left, b.left)
+}
+
+fn dims_are_equal(a: &[f64; 2], b: &[f64; 2]) -> bool {
+    float_is_equal(a[0], b[0]) && float_is_equal(a[1], b[1])
+}
+
 impl PartialEq for FlexStyle {
     fn eq(&self, other: &Self) -> bool {
-        use super::types::float_is_equal;
         self.node_type == other.node_type
             && self.direction == other.direction
             && self.flex_direction == other.flex_direction
@@ -81,44 +81,13 @@ impl PartialEq for FlexStyle {
             && float_is_equal(self.flex_basis, other.flex_basis)
             && float_is_equal(self.flex_grow, other.flex_grow)
             && float_is_equal(self.flex_shrink, other.flex_shrink)
-            && self
-                .margin
-                .iter()
-                .zip(other.margin.iter())
-                .all(|(a, b)| float_is_equal(*a, *b))
-            && self.margin_from == other.margin_from
-            && self
-                .padding
-                .iter()
-                .zip(other.padding.iter())
-                .all(|(a, b)| float_is_equal(*a, *b))
-            && self.padding_from == other.padding_from
-            && self
-                .border
-                .iter()
-                .zip(other.border.iter())
-                .all(|(a, b)| float_is_equal(*a, *b))
-            && self.border_from == other.border_from
-            && self
-                .position
-                .iter()
-                .zip(other.position.iter())
-                .all(|(a, b)| float_is_equal(*a, *b))
-            && self
-                .dim
-                .iter()
-                .zip(other.dim.iter())
-                .all(|(a, b)| float_is_equal(*a, *b))
-            && self
-                .min_dim
-                .iter()
-                .zip(other.min_dim.iter())
-                .all(|(a, b)| float_is_equal(*a, *b))
-            && self
-                .max_dim
-                .iter()
-                .zip(other.max_dim.iter())
-                .all(|(a, b)| float_is_equal(*a, *b))
+            && edges_is_equal(&self.margin, &other.margin)
+            && edges_is_equal(&self.padding, &other.padding)
+            && edges_is_equal(&self.border, &other.border)
+            && edges_is_equal(&self.inset, &other.inset)
+            && dims_are_equal(&self.dim, &other.dim)
+            && dims_are_equal(&self.min_dim, &other.min_dim)
+            && dims_are_equal(&self.max_dim, &other.max_dim)
             && float_is_equal(self.item_space, other.item_space)
             && float_is_equal(self.grid_gap.width, other.grid_gap.width)
             && float_is_equal(self.grid_gap.height, other.grid_gap.height)
@@ -147,14 +116,10 @@ impl Default for FlexStyle {
             min_dim: [VALUE_UNDEFINED; 2],
             max_dim: [VALUE_UNDEFINED; 2],
 
-            position: [VALUE_AUTO; K_CSS_PROPS_COUNT],
-
-            margin: [0.0; K_CSS_PROPS_COUNT],
-            margin_from: [CSSDirection::None; K_CSS_PROPS_COUNT],
-            padding: [0.0; K_CSS_PROPS_COUNT],
-            padding_from: [CSSDirection::None; K_CSS_PROPS_COUNT],
-            border: [0.0; K_CSS_PROPS_COUNT],
-            border_from: [CSSDirection::None; K_CSS_PROPS_COUNT],
+            inset: Edges::new(VALUE_UNDEFINED, VALUE_UNDEFINED, VALUE_UNDEFINED, VALUE_UNDEFINED),
+            margin: Edges::ZERO,
+            padding: Edges::ZERO,
+            border: Edges::ZERO,
 
             flex_wrap: FlexWrap::NoWrap,
             flex_grow: 0.0,
@@ -167,280 +132,6 @@ impl Default for FlexStyle {
         }
     }
 }
-
-impl FlexStyle {
-    // ---- Dimension ----
-
-    pub fn set_dimension_dim(&mut self, dim: Dimension, value: f64) {
-        self.dim[dim as usize] = value;
-    }
-
-    pub fn set_dimension_axis(&mut self, axis: FlexDirection, value: f64) {
-        self.dim[K_AXIS_DIM[axis as usize] as usize] = value;
-    }
-
-    pub fn get_dimension_dim(&self, dim: Dimension) -> f64 {
-        self.dim[dim as usize]
-    }
-
-    pub fn get_dimension_axis(&self, axis: FlexDirection) -> f64 {
-        self.dim[K_AXIS_DIM[axis as usize] as usize]
-    }
-
-    pub fn is_dimension_auto(&self, axis: FlexDirection) -> bool {
-        is_undefined(self.dim[K_AXIS_DIM[axis as usize] as usize])
-    }
-
-    // ---- Margin ----
-
-    fn set_edge(
-        values: &mut [f64; K_CSS_PROPS_COUNT],
-        from: &mut [CSSDirection; K_CSS_PROPS_COUNT],
-        dir: CSSDirection,
-        value: f64,
-    ) -> bool {
-        let mut has_set = false;
-        match dir {
-            CSSDirection::Start | CSSDirection::End => {
-                if !float_is_equal(values[dir as usize], value) {
-                    values[dir as usize] = value;
-                    from[dir as usize] = dir;
-                    has_set = true;
-                }
-            }
-            CSSDirection::Left | CSSDirection::Top | CSSDirection::Right | CSSDirection::Bottom => {
-                from[dir as usize] = dir;
-                if !float_is_equal(values[dir as usize], value) {
-                    values[dir as usize] = value;
-                    has_set = true;
-                }
-            }
-            CSSDirection::Horizontal => {
-                if from[CSSDirection::Left as usize] != CSSDirection::Left {
-                    from[CSSDirection::Left as usize] = CSSDirection::Horizontal;
-                    if !float_is_equal(values[CSSDirection::Left as usize], value) {
-                        values[CSSDirection::Left as usize] = value;
-                        has_set = true;
-                    }
-                }
-                if from[CSSDirection::Right as usize] != CSSDirection::Right {
-                    from[CSSDirection::Right as usize] = CSSDirection::Horizontal;
-                    if !float_is_equal(values[CSSDirection::Right as usize], value) {
-                        values[CSSDirection::Right as usize] = value;
-                        has_set = true;
-                    }
-                }
-            }
-            CSSDirection::Vertical => {
-                if from[CSSDirection::Top as usize] != CSSDirection::Top {
-                    from[CSSDirection::Top as usize] = CSSDirection::Vertical;
-                    if !float_is_equal(values[CSSDirection::Top as usize], value) {
-                        values[CSSDirection::Top as usize] = value;
-                        has_set = true;
-                    }
-                }
-                if from[CSSDirection::Bottom as usize] != CSSDirection::Bottom {
-                    from[CSSDirection::Bottom as usize] = CSSDirection::Vertical;
-                    if !float_is_equal(values[CSSDirection::Bottom as usize], value) {
-                        values[CSSDirection::Bottom as usize] = value;
-                        has_set = true;
-                    }
-                }
-            }
-            CSSDirection::All => {
-                for i in CSSDirection::Left as usize..=CSSDirection::Bottom as usize {
-                    if from[i] == CSSDirection::None {
-                        values[i] = value;
-                        from[i] = CSSDirection::All;
-                        has_set = true;
-                    } else if from[i] == CSSDirection::All && !float_is_equal(values[i], value) {
-                        values[i] = value;
-                        has_set = true;
-                    }
-                }
-            }
-            CSSDirection::None => {}
-        }
-        has_set
-    }
-
-    pub fn set_margin(&mut self, dir: CSSDirection, value: f64) -> bool {
-        Self::set_edge(&mut self.margin, &mut self.margin_from, dir, value)
-    }
-
-    pub fn set_padding(&mut self, dir: CSSDirection, value: f64) -> bool {
-        Self::set_edge(&mut self.padding, &mut self.padding_from, dir, value)
-    }
-
-    pub fn set_border(&mut self, dir: CSSDirection, value: f64) -> bool {
-        Self::set_edge(&mut self.border, &mut self.border_from, dir, value)
-    }
-
-    pub fn set_position(&mut self, dir: CSSDirection, value: f64) -> bool {
-        if dir as usize > CSSDirection::End as usize {
-            return false;
-        }
-        if !float_is_equal(self.position[dir as usize], value) {
-            self.position[dir as usize] = value;
-            return true;
-        }
-        false
-    }
-
-    pub fn get_start_position(&self, axis: FlexDirection) -> f64 {
-        if is_row_direction(axis) && is_defined(self.position[CSSDirection::Start as usize]) {
-            return self.position[CSSDirection::Start as usize];
-        } else if is_defined(self.position[K_AXIS_START[axis as usize] as usize]) {
-            return self.position[K_AXIS_START[axis as usize] as usize];
-        }
-        VALUE_AUTO
-    }
-
-    pub fn get_end_position(&self, axis: FlexDirection) -> f64 {
-        if is_row_direction(axis) && is_defined(self.position[CSSDirection::End as usize]) {
-            return self.position[CSSDirection::End as usize];
-        } else if is_defined(self.position[K_AXIS_END[axis as usize] as usize]) {
-            return self.position[K_AXIS_END[axis as usize] as usize];
-        }
-        VALUE_AUTO
-    }
-
-    // ---- Border ----
-
-    pub fn get_start_border(&self, axis: FlexDirection) -> f64 {
-        if is_row_direction(axis)
-            && is_defined(self.border[CSSDirection::Start as usize])
-            && self.border_from[CSSDirection::Start as usize] != CSSDirection::None
-        {
-            return self.border[CSSDirection::Start as usize];
-        }
-        if is_defined(self.border[K_AXIS_START[axis as usize] as usize]) {
-            return self.border[K_AXIS_START[axis as usize] as usize];
-        }
-        0.0
-    }
-
-    pub fn get_end_border(&self, axis: FlexDirection) -> f64 {
-        if is_row_direction(axis)
-            && is_defined(self.border[CSSDirection::End as usize])
-            && self.border_from[CSSDirection::End as usize] != CSSDirection::None
-        {
-            return self.border[CSSDirection::End as usize];
-        }
-        if is_defined(self.border[K_AXIS_END[axis as usize] as usize]) {
-            return self.border[K_AXIS_END[axis as usize] as usize];
-        }
-        0.0
-    }
-
-    // ---- Padding ----
-
-    pub fn get_start_padding(&self, axis: FlexDirection) -> f64 {
-        if is_row_direction(axis)
-            && is_defined(self.padding[CSSDirection::Start as usize])
-            && self.padding_from[CSSDirection::Start as usize] != CSSDirection::None
-        {
-            return self.padding[CSSDirection::Start as usize];
-        } else if is_defined(self.padding[K_AXIS_START[axis as usize] as usize]) {
-            return self.padding[K_AXIS_START[axis as usize] as usize];
-        }
-        0.0
-    }
-
-    pub fn get_end_padding(&self, axis: FlexDirection) -> f64 {
-        if is_row_direction(axis)
-            && is_defined(self.padding[CSSDirection::End as usize])
-            && self.padding_from[CSSDirection::End as usize] != CSSDirection::None
-        {
-            return self.padding[CSSDirection::End as usize];
-        } else if is_defined(self.padding[K_AXIS_END[axis as usize] as usize]) {
-            return self.padding[K_AXIS_END[axis as usize] as usize];
-        }
-        0.0
-    }
-
-    // ---- Margin (axis-based) ----
-
-    pub fn get_start_margin(&self, axis: FlexDirection) -> f64 {
-        if is_row_direction(axis)
-            && is_defined(self.margin[CSSDirection::Start as usize])
-            && self.margin_from[CSSDirection::Start as usize] != CSSDirection::None
-        {
-            return self.margin[CSSDirection::Start as usize];
-        }
-        if is_defined(self.margin[K_AXIS_START[axis as usize] as usize]) {
-            return self.margin[K_AXIS_START[axis as usize] as usize];
-        }
-        0.0
-    }
-
-    pub fn get_end_margin(&self, axis: FlexDirection) -> f64 {
-        if is_row_direction(axis)
-            && is_defined(self.margin[CSSDirection::End as usize])
-            && self.margin_from[CSSDirection::End as usize] != CSSDirection::None
-        {
-            return self.margin[CSSDirection::End as usize];
-        }
-        if is_defined(self.margin[K_AXIS_END[axis as usize] as usize]) {
-            return self.margin[K_AXIS_END[axis as usize] as usize];
-        }
-        0.0
-    }
-
-    pub fn get_margin(&self, axis: FlexDirection) -> f64 {
-        self.get_start_margin(axis) + self.get_end_margin(axis)
-    }
-
-    pub fn is_auto_start_margin(&self, axis: FlexDirection) -> bool {
-        if is_row_direction(axis) && self.margin_from[CSSDirection::Start as usize] != CSSDirection::None {
-            return is_undefined(self.margin[CSSDirection::Start as usize]);
-        }
-        is_undefined(self.margin[K_AXIS_START[axis as usize] as usize])
-    }
-
-    pub fn is_auto_end_margin(&self, axis: FlexDirection) -> bool {
-        if is_row_direction(axis) && self.margin_from[CSSDirection::End as usize] != CSSDirection::None {
-            return is_undefined(self.margin[CSSDirection::End as usize]);
-        }
-        is_undefined(self.margin[K_AXIS_END[axis as usize] as usize])
-    }
-
-    pub fn is_auto_margin(&self, axis: FlexDirection) -> bool {
-        self.is_auto_start_margin(axis) || self.is_auto_end_margin(axis)
-    }
-
-    // ---- Flex Basis ----
-
-    pub fn get_flex_basis(&self) -> f64 {
-        if is_defined(self.flex_basis) {
-            self.flex_basis
-        } else {
-            VALUE_AUTO
-        }
-    }
-
-    /// 设置 flex-basis。常用 `flex_basis(0.0)` 让 flex-grow 节点纯粹按可用空间分配尺寸，
-    /// 避免其内容固有尺寸（如图片像素高度）撑大父容器导致布局抖动。
-    pub fn flex_basis(mut self, b: f64) -> Self {
-        self.flex_basis = b;
-        self
-    }
-
-    // ---- Overflow ----
-
-    pub fn is_overflow_scroll(&self) -> bool {
-        self.overflow_scroll
-    }
-
-    /// 标记为可滚动容器：自身按视口尺寸布局，子节点在内容画布上自然排布，
-    /// 由布局/渲染/命中测试层统一处理滚动偏移与裁剪。
-    pub fn overflow_scroll(mut self) -> Self {
-        self.overflow_scroll = true;
-        self
-    }
-}
-
-// CSSDirection::Left 作为 from 数组的初始值（"未设置"）
 
 impl FlexStyle {
     /// 创建列方向样式（与 Taitank 默认一致）
@@ -459,158 +150,89 @@ impl FlexStyle {
         }
     }
 
-    /// 块级容器（单列自上而下排列，不扩展）
-    pub fn block() -> Self {
-        Self::column()
+    // ---- Dimension ----
+
+    pub fn set_dimension_axis(&mut self, axis: FlexDirection, value: f64) {
+        self.dim[K_AXIS_DIM[axis as usize] as usize] = value;
     }
 
-    pub fn width(mut self, w: f64) -> Self {
-        self.dim[Dimension::Width as usize] = w;
-        self
+    pub fn get_dimension_axis(&self, axis: FlexDirection) -> f64 {
+        self.dim[K_AXIS_DIM[axis as usize] as usize]
     }
 
-    pub fn height(mut self, h: f64) -> Self {
-        self.dim[Dimension::Height as usize] = h;
-        self
+    pub fn is_dimension_auto(&self, axis: FlexDirection) -> bool {
+        is_undefined(self.dim[K_AXIS_DIM[axis as usize] as usize])
     }
 
-    pub fn min_width(mut self, w: f64) -> Self {
-        self.min_dim[Dimension::Width as usize] = w;
-        self
+    // ---- Margin ----
+
+    /// 主轴起点侧外边距（Row→左，RowReverse→右，Column→上，ColumnReverse→下）。
+    pub fn get_start_margin(&self, axis: FlexDirection) -> f64 {
+        let v = self.margin.get(axis_start(axis));
+        if is_defined(v) { v } else { 0.0 }
     }
 
-    pub fn min_height(mut self, h: f64) -> Self {
-        self.min_dim[Dimension::Height as usize] = h;
-        self
+    pub fn get_end_margin(&self, axis: FlexDirection) -> f64 {
+        let v = self.margin.get(axis_end(axis));
+        if is_defined(v) { v } else { 0.0 }
     }
 
-    pub fn max_width(mut self, w: f64) -> Self {
-        self.max_dim[Dimension::Width as usize] = w;
-        self
+    pub fn is_auto_start_margin(&self, axis: FlexDirection) -> bool {
+        is_undefined(self.margin.get(axis_start(axis)))
     }
 
-    pub fn max_height(mut self, h: f64) -> Self {
-        self.max_dim[Dimension::Height as usize] = h;
-        self
+    pub fn is_auto_end_margin(&self, axis: FlexDirection) -> bool {
+        is_undefined(self.margin.get(axis_end(axis)))
     }
 
-    pub fn padding_all(mut self, v: f64) -> Self {
-        self.set_padding(CSSDirection::All, v);
-        self
+    pub fn is_auto_margin(&self, axis: FlexDirection) -> bool {
+        self.is_auto_start_margin(axis) || self.is_auto_end_margin(axis)
     }
 
-    pub fn padding_left(mut self, v: f64) -> Self {
-        self.set_padding(CSSDirection::Left, v);
-        self
+    // ---- Border ----
+
+    pub fn get_start_border(&self, axis: FlexDirection) -> f64 {
+        let v = self.border.get(axis_start(axis));
+        if is_defined(v) { v } else { 0.0 }
     }
 
-    pub fn padding_top(mut self, v: f64) -> Self {
-        self.set_padding(CSSDirection::Top, v);
-        self
+    pub fn get_end_border(&self, axis: FlexDirection) -> f64 {
+        let v = self.border.get(axis_end(axis));
+        if is_defined(v) { v } else { 0.0 }
     }
 
-    pub fn padding_right(mut self, v: f64) -> Self {
-        self.set_padding(CSSDirection::Right, v);
-        self
+    // ---- Padding ----
+
+    pub fn get_start_padding(&self, axis: FlexDirection) -> f64 {
+        let v = self.padding.get(axis_start(axis));
+        if is_defined(v) { v } else { 0.0 }
     }
 
-    pub fn padding_bottom(mut self, v: f64) -> Self {
-        self.set_padding(CSSDirection::Bottom, v);
-        self
+    pub fn get_end_padding(&self, axis: FlexDirection) -> f64 {
+        let v = self.padding.get(axis_end(axis));
+        if is_defined(v) { v } else { 0.0 }
     }
 
-    /// 水平方向 padding 之和（Left + Right）。
-    pub fn horizontal_padding(&self) -> f64 {
-        self.padding[CSSDirection::Left as usize] + self.padding[CSSDirection::Right as usize]
+    // ---- Inset ----
+
+    /// 主轴起点侧 inset（绝对定位的原点偏移）；未指定返回 `VALUE_AUTO`。
+    pub fn get_start_position(&self, axis: FlexDirection) -> f64 {
+        let v = self.inset.get(axis_start(axis));
+        if is_defined(v) { v } else { VALUE_AUTO }
     }
 
-    /// 水平方向 border 之和（Left + Right）。
-    pub fn horizontal_border(&self) -> f64 {
-        self.border[CSSDirection::Left as usize] + self.border[CSSDirection::Right as usize]
+    pub fn get_end_position(&self, axis: FlexDirection) -> f64 {
+        let v = self.inset.get(axis_end(axis));
+        if is_defined(v) { v } else { VALUE_AUTO }
     }
 
-    pub fn margin_all(mut self, v: f64) -> Self {
-        self.set_margin(CSSDirection::All, v);
-        self
-    }
+    // ---- Flex Basis ----
 
-    pub fn margin_left(mut self, v: f64) -> Self {
-        self.set_margin(CSSDirection::Left, v);
-        self
-    }
-
-    pub fn margin_top(mut self, v: f64) -> Self {
-        self.set_margin(CSSDirection::Top, v);
-        self
-    }
-
-    pub fn margin_right(mut self, v: f64) -> Self {
-        self.set_margin(CSSDirection::Right, v);
-        self
-    }
-
-    pub fn margin_bottom(mut self, v: f64) -> Self {
-        self.set_margin(CSSDirection::Bottom, v);
-        self
-    }
-
-    pub fn justify_content(mut self, j: FlexAlign) -> Self {
-        self.justify_content = j;
-        self
-    }
-
-    pub fn align_items(mut self, a: FlexAlign) -> Self {
-        self.align_items = a;
-        self
-    }
-
-    pub fn align_self(mut self, a: FlexAlign) -> Self {
-        self.align_self = a;
-        self
-    }
-
-    pub fn flex_grow(mut self, v: f64) -> Self {
-        self.flex_grow = v;
-        self
-    }
-
-    pub fn flex_shrink(mut self, v: f64) -> Self {
-        self.flex_shrink = v;
-        self
-    }
-
-    pub fn gap(mut self, v: f64) -> Self {
-        self.item_space = v;
-        self
-    }
-
-    pub fn wrap(mut self, w: FlexWrap) -> Self {
-        self.flex_wrap = w;
-        self
-    }
-
-    pub fn absolute(mut self) -> Self {
-        self.position_type = PositionType::Absolute;
-        self
-    }
-
-    pub fn position_left(mut self, v: f64) -> Self {
-        self.set_position(CSSDirection::Left, v);
-        self
-    }
-
-    pub fn position_top(mut self, v: f64) -> Self {
-        self.set_position(CSSDirection::Top, v);
-        self
-    }
-
-    pub fn position_right(mut self, v: f64) -> Self {
-        self.set_position(CSSDirection::Right, v);
-        self
-    }
-
-    pub fn position_bottom(mut self, v: f64) -> Self {
-        self.set_position(CSSDirection::Bottom, v);
-        self
+    pub fn get_flex_basis(&self) -> f64 {
+        if is_defined(self.flex_basis) {
+            self.flex_basis
+        } else {
+            VALUE_AUTO
+        }
     }
 }

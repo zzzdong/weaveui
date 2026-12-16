@@ -16,6 +16,11 @@ pub struct Layout {
     /// 由布局引擎在写回时自底向上累加，命中用它做空间剪枝。空矩形表示「尚未布局」，
     /// 此时命中退回全遍历。
     pub(crate) subtree: Rect,
+    /// 子树内是否存在视觉变换（自身或任意后代）。
+    ///
+    /// [`Layout::subtree`] 只累加布局盒、不含变换；子树里有变换时渲染位置会偏离
+    /// 布局位置，命中剪枝必须退回全遍历。由布局引擎写回时自底向上聚合。
+    pub(crate) subtree_has_transform: bool,
 }
 
 impl Layout {

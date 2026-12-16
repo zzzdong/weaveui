@@ -9,16 +9,16 @@ use std::sync::Arc;
 
 use crate::dom::{
     AlignContent, AlignItems, AlignSelf, Display, Dom, Element, FlexDirection as CoreFlexDirection,
-    FlexWrap as CoreFlexWrap, JustifyContent, LayoutStyle, NodeData, OverlayEntry, OverlaySpec, Placement,
+    FlexWrap as CoreFlexWrap, JustifyContent, NodeData, OverlayEntry, OverlaySpec, Placement,
     PositionType as CorePositionType, PrimitiveState, StyleRef,
 };
-use crate::geom::{Point, Rect, Size};
+use crate::geom::{Point, Rect, Size, is_identity};
 use crate::id::NodeId;
 
 use super::flex_node::FlexNode;
 use super::measure::{MeasureProvider, MeasureSpec};
 use super::style::FlexStyle;
-use super::types::{CSSDirection, Direction, DisplayType, FlexAlign, FlexDirection, FlexWrap, PositionType};
+use super::types::{Direction, DisplayType, FlexAlign, FlexDirection, FlexWrap, PositionType};
 
 fn map_display(display: Display) -> DisplayType {
     match display {
@@ -129,47 +129,12 @@ pub fn to_flex_style(style: StyleRef<'_>) -> FlexStyle {
     f.grid_columns = l.grid_columns;
     f.grid_item = l.grid_item;
 
-    apply_edges(&mut f, l);
+    // 四边组直接搬运：声明层与引擎层共用 `geom::Edges`，shorthand 合并在声明层完成。
+    f.margin = l.margin;
+    f.padding = l.padding;
+    f.border = l.border;
+    f.inset = l.inset;
     f
-}
-
-fn apply_edges(f: &mut FlexStyle, l: &LayoutStyle) {
-    let rows = [
-        (
-            CSSDirection::Left,
-            l.padding.left,
-            l.margin.left,
-            l.border.left,
-            l.inset.left,
-        ),
-        (
-            CSSDirection::Top,
-            l.padding.top,
-            l.margin.top,
-            l.border.top,
-            l.inset.top,
-        ),
-        (
-            CSSDirection::Right,
-            l.padding.right,
-            l.margin.right,
-            l.border.right,
-            l.inset.right,
-        ),
-        (
-            CSSDirection::Bottom,
-            l.padding.bottom,
-            l.margin.bottom,
-            l.border.bottom,
-            l.inset.bottom,
-        ),
-    ];
-    for (dir, padding, margin, border, inset) in rows {
-        f.set_padding(dir, padding);
-        f.set_margin(dir, margin);
-        f.set_border(dir, border);
-        f.set_position(dir, inset);
-    }
 }
 
 /// 只读实体表构建 `FlexNode` 子树（每帧重建，值语义）。
@@ -351,11 +316,14 @@ fn layout_overlay_root(
     write_back(store, &flex, offset, out);
 }
 
-/// 写回一棵求解结果，返回该子树的布局包围盒（供父级累加成 `Layout::subtree`）。
-fn write_back(store: &mut Dom, flex: &FlexNode, offset: Point, out: &mut Vec<Rect>) -> Rect {
+/// 写回一棵求解结果，返回（该子树的布局包围盒，子树内是否含视觉变换）。
+///
+/// 包围盒供父级累加成 `Layout::subtree`；变换标记与包围盒同源聚合——子树里任何
+/// 一层带变换，渲染位置都会偏离布局位置，命中剪枝必须对整棵子树退回全遍历。
+fn write_back(store: &mut Dom, flex: &FlexNode, offset: Point, out: &mut Vec<Rect>) -> (Rect, bool) {
     // 隐藏子树不参与求解；写回假几何会覆盖它上次可见时的位置，让锚定与命中读到错值。
     if flex.style.display_type == DisplayType::None {
-        return Rect::ZERO;
+        return (Rect::ZERO, false);
     }
     let id = Element::from(NodeId::from_bits(flex.id));
     let abs = Point::new(offset.x + flex.get_left(), offset.y + flex.get_top());
@@ -364,7 +332,7 @@ fn write_back(store: &mut Dom, flex: &FlexNode, offset: Point, out: &mut Vec<Rec
     let old_damage = store.get(id).map_or(new, crate::dom::Node::damage_rect);
 
     let Some(scroll_shift) = write_node(store, id, flex, abs, size, new) else {
-        return Rect::ZERO;
+        return (Rect::ZERO, false);
     };
 
     // 登记绘制外扩（阴影 / 聚焦环 / 把手）的旧 ∪ 新，而不只是裸布局盒。
@@ -374,8 +342,13 @@ fn write_back(store: &mut Dom, flex: &FlexNode, offset: Point, out: &mut Vec<Rec
     }
     let child_offset = Point::new(abs.x + scroll_shift.x, abs.y + scroll_shift.y);
     let mut subtree = new;
+    let mut subtree_has_transform = store
+        .get(id)
+        .is_some_and(|node| !is_identity(&node.style().visual.transform));
     for child in &flex.children {
-        subtree = subtree.union(write_back(store, child, child_offset, out));
+        let (child_rect, child_has_transform) = write_back(store, child, child_offset, out);
+        subtree = subtree.union(child_rect);
+        subtree_has_transform |= child_has_transform;
     }
 
     // 内容尺寸取直接子节点右下角（内容坐标），供滚动范围与滚动条计算。
@@ -388,8 +361,9 @@ fn write_back(store: &mut Dom, flex: &FlexNode, offset: Point, out: &mut Vec<Rec
     if let Some(node) = store.node_mut(id) {
         node.layout.content_size = content;
         node.layout.subtree = subtree;
+        node.layout.subtree_has_transform = subtree_has_transform;
     }
-    subtree
+    (subtree, subtree_has_transform)
 }
 
 /// 写一个节点的几何、排版载荷与滚动偏移；返回滚动平移量。
