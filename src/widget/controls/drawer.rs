@@ -206,7 +206,7 @@ impl Widget for DrawerWidget {
                 self.close(cx);
                 false
             }
-            _ => true,
+            _ => false,
         }
     }
 }

@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ::winit::application::ApplicationHandler;
-use ::winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
+use ::winit::event::{DeviceEvent, ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use ::winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use ::winit::keyboard::{Key, ModifiersState, NamedKey};
 use ::winit::window::{CursorIcon, Window, WindowAttributes};
@@ -414,6 +414,8 @@ struct WindowEntry {
     runtime: Runtime,
     host: Host,
     pointer: (f64, f64),
+    /// 指针是否在本窗口内；`CursorLeft` 后收到的全局按键抬起据此收住捕获。
+    cursor_inside: bool,
     ime_caret: Option<Rect>,
     modifiers: ModifiersState,
     last_frame: Instant,
@@ -432,6 +434,7 @@ impl WindowEntry {
             runtime,
             host,
             pointer: (0.0, 0.0),
+            cursor_inside: true,
             ime_caret: None,
             modifiers: ModifiersState::empty(),
             last_frame: Instant::now(),
@@ -587,6 +590,38 @@ impl<H: AppHandler> ApplicationHandler<UserEvent> for WinitApp<H> {
         }
     }
 
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: ::winit::event::DeviceId,
+        event: DeviceEvent,
+    ) {
+        // 窗口外释放不会产生 `WindowEvent::MouseInput`：用全局设备事件收住捕获，
+        // 否则拖出窗口再松手后，回到窗口仍被旧目标捕获。窗口内的释放由窗口事件处理，
+        // 这里靠 `cursor_inside` 避开重复收尾。
+        if !matches!(
+            event,
+            DeviceEvent::Button {
+                state: ElementState::Released,
+                ..
+            }
+        ) {
+            return;
+        }
+        let mut redraw = Vec::new();
+        for (id, entry) in &mut self.windows {
+            if !entry.cursor_inside {
+                entry.runtime.pointer_release_outside();
+                redraw.push(*id);
+            }
+        }
+        for id in redraw {
+            if let Some(entry) = self.windows.get(&id) {
+                entry.host.request_redraw();
+            }
+        }
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, window_id: WindowId, event: WindowEvent) {
         if matches!(event, WindowEvent::CloseRequested) {
             self.remove_window(event_loop, window_id);
@@ -614,7 +649,9 @@ impl<H: AppHandler> ApplicationHandler<UserEvent> for WinitApp<H> {
                 resized = true;
                 wants_redraw = true;
             }
+            WindowEvent::CursorEntered { .. } => entry.cursor_inside = true,
             WindowEvent::CursorLeft { .. } => {
+                entry.cursor_inside = false;
                 entry.runtime.pointer_leave();
                 wants_redraw = true;
             }
@@ -673,11 +710,14 @@ impl<H: AppHandler> ApplicationHandler<UserEvent> for WinitApp<H> {
                 entry.runtime.key_with_alt(&name, text.as_deref(), control, shift, alt);
                 wants_redraw = true;
             }
-            WindowEvent::Ime(ime) => match ime {
-                Ime::Preedit(text, cursor) => entry.runtime.ime_preedit(&text, cursor),
-                Ime::Commit(text) => entry.runtime.ime_commit(&text),
-                Ime::Enabled | Ime::Disabled => entry.runtime.ime_cancel(),
-            },
+            WindowEvent::Ime(ime) => {
+                match ime {
+                    Ime::Preedit(text, cursor) => entry.runtime.ime_preedit(&text, cursor),
+                    Ime::Commit(text) => entry.runtime.ime_commit(&text),
+                    Ime::Enabled | Ime::Disabled => entry.runtime.ime_cancel(),
+                }
+                wants_redraw = true;
+            }
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
                 let dt = now.duration_since(entry.last_frame).as_secs_f64();

@@ -17,13 +17,25 @@ pub use crate::text::FontSpec;
 ///
 /// `Auto` 映射到 `FlexStyle` 时写成 `f64::NAN`（与 `Undefined` 同值），
 /// 因此**判定一律走 [`Length::is_defined`]**，不要拿它和浮点数直接比较。
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub enum Length {
     /// 未指定，由内容 / flex 规则决定。
     #[default]
     Auto,
     /// 显式像素值（逻辑像素）。
     Px(f64),
+}
+
+impl PartialEq for Length {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            // 非有限值与 Auto 同义；不能用派生比较，否则 NaN != NaN 会让幂等写入
+            // 永远判脏，静止帧零开销契约被破坏。
+            (Self::Auto, Self::Auto) => true,
+            (Self::Px(a), Self::Px(b)) if a.is_finite() && b.is_finite() => a == b,
+            (a, b) => !a.is_defined() && !b.is_defined(),
+        }
+    }
 }
 
 impl Length {
@@ -45,8 +57,8 @@ impl Length {
     #[must_use]
     pub fn resolve(self) -> f64 {
         match self {
-            Self::Px(v) => v,
-            Self::Auto => f64::NAN,
+            Self::Px(v) if v.is_finite() => v,
+            Self::Px(_) | Self::Auto => f64::NAN,
         }
     }
 
@@ -873,6 +885,11 @@ mod tests {
         assert!(!Length::px(f64::NAN).is_defined());
         assert!(!Length::px(f64::INFINITY).is_defined());
         assert_eq!(Length::px(f64::NAN).unwrap_or(7.0), 7.0);
+        assert_eq!(Length::px(f64::NAN), Length::Auto, "所有未定义长度相等");
+        assert_eq!(Length::px(f64::INFINITY), Length::Auto);
+        assert!(Length::px(f64::INFINITY).resolve().is_nan(), "INF 不得进入布局引擎");
+        assert_eq!(Length::px(8.0), Length::px(8.0));
+        assert_ne!(Length::px(8.0), Length::px(9.0));
     }
 
     #[test]

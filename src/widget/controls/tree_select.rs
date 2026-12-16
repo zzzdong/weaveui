@@ -142,16 +142,17 @@ impl Widget for TreeSelectWidget {
                     self.overlay = Some(handle);
                     self.open = true;
                 }
+                true
             }
             RawCommand::OverlayDismiss { key, .. } if self.overlay.as_ref().is_some_and(|h| h.key == *key) => {
                 if let Some(h) = self.overlay.take() {
                     cx.close_overlay(h);
                 }
                 self.open = false;
+                true
             }
-            _ => {}
+            _ => false,
         }
-        true
     }
 
     fn on_child_action(&mut self, _from: WidgetId, action: &mut dyn Any, cx: &mut Ctx<'_>) -> bool {
@@ -163,8 +164,9 @@ impl Widget for TreeSelectWidget {
                 cx.close_overlay(h);
             }
             self.open = false;
+            return true;
         }
-        true
+        false
     }
 }
 

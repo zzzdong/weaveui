@@ -135,6 +135,11 @@ pub(crate) struct MessageHostWidget {
     active: Rc<RefCell<Vec<Message>>>,
 }
 
+/// 手工 `Message::close` 不经过宿主的 `Closed` 动作；按 DOM 根是否已卸载回收槽位。
+fn prune_messages(cx: &Ctx<'_>, active: &Rc<RefCell<Vec<Message>>>) {
+    active.borrow_mut().retain(|message| cx.node(message.root).is_some());
+}
+
 impl MessageHost {
     /// 在 `parent` 下挂一个隐藏宿主实例（不占布局）。
     #[must_use]
@@ -157,6 +162,7 @@ impl MessageHost {
 
     /// 弹一条带语义图标的消息。
     pub fn show_with_theme(&self, cx: &mut Ctx<'_>, theme: MessageTheme, text: impl Into<Arc<str>>, seconds: f64) {
+        prune_messages(cx, &self.active);
         let message = Message::spawn_under(cx, self.handle.root, self.handle.id, theme, text.into(), seconds);
         self.active.borrow_mut().push(message);
     }
@@ -181,6 +187,10 @@ impl Widget for MessageHostWidget {
             cx.unmount(message.handle(cx));
         }
         true
+    }
+
+    fn tick(&mut self, _dt: f64, cx: &mut Ctx<'_>) {
+        prune_messages(cx, &self.active);
     }
 }
 

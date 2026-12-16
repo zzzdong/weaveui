@@ -1311,3 +1311,46 @@ fn after_layout_callback_sees_final_bounds_and_damages_same_frame() {
         2
     );
 }
+
+#[test]
+fn explicit_focus_reaches_the_widget_not_only_the_primitive() {
+    let mut runtime = Runtime::new(360, 320);
+    let host = runtime.mount(MigratedControlsHost::default()).id;
+    let mut no_host = NoHost::default();
+    runtime.run_frame(&mut no_host, 0.016);
+
+    let field = runtime
+        .component_mut::<MigratedControlsHost>(host)
+        .expect("宿主存在")
+        .field
+        .as_ref()
+        .expect("输入框存在")
+        .root;
+    runtime.focus(field);
+    runtime.run_frame(&mut no_host, 0.016);
+    assert!(
+        runtime
+            .store()
+            .get(field)
+            .expect("输入框存在")
+            .style()
+            .visual
+            .focus_ring
+            .is_some(),
+        "显式聚焦必须让 Input 控件收到 GotFocus"
+    );
+
+    runtime.blur();
+    runtime.run_frame(&mut no_host, 0.016);
+    assert!(
+        runtime
+            .store()
+            .get(field)
+            .expect("输入框存在")
+            .style()
+            .visual
+            .focus_ring
+            .is_none(),
+        "显式失焦必须让 Input 控件收到 LostFocus"
+    );
+}

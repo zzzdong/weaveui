@@ -375,6 +375,10 @@ impl Dom {
         {
             return;
         }
+        // `before` 就是自己时语义上是不动；先摘后查会找不到它并把节点追加到末尾。
+        if before.is_some_and(|before| before == child) {
+            return;
+        }
         // 先摘：移动时旧位置必须消失，否则同一个节点会在 children 里出现两次。
         let old_parent = self.nodes.get(child.node()).and_then(|node| node.parent);
         if let Some(old) = old_parent
@@ -486,6 +490,10 @@ impl Dom {
             return;
         }
         let change = invalidate::between(&node.data, &data);
+        let font_changed = matches!(
+            (&node.data, &data),
+            (NodeData::TextInput { font: old, .. }, NodeData::TextInput { font: new, .. }) if old != new
+        );
         let old = (!change.is_empty()).then(|| node.damage_rect());
         if change.layout {
             self.pending.layout.push(id);
@@ -496,6 +504,14 @@ impl Dom {
             text.invalidate_shape();
         }
         node.data = data;
+        // 输入框的正文排版来自编辑器内部字体：声明换了必须同步过去，
+        // 否则 placeholder 用新字体、已输入内容仍是旧排版。
+        if font_changed && let NodeData::TextInput { font, .. } = &node.data {
+            let font = font.clone();
+            if let PrimitiveState::TextInput(input) = &mut node.state.primitive {
+                input.editor.set_font(&font);
+            }
+        }
         // 滑块量程是声明、当前值是状态：量程变了必须把状态夹回新范围，
         // 否则把手会画在轨道外，命中与绘制也会对不上。
         if let (NodeData::Slider(spec), PrimitiveState::Slider(state)) = (&node.data, &mut node.state.primitive) {
@@ -780,6 +796,22 @@ mod tests {
         dom.insert_before(other, first, None);
         assert_eq!(dom.parent_of(first), Some(other));
         assert!(!dom.children(root).contains(&first));
+    }
+
+    #[test]
+    fn insert_before_self_is_a_no_op() {
+        let mut dom = Dom::new();
+        let root = dom.root();
+        let first = child(&mut dom, root, NodeData::Div);
+        let second = child(&mut dom, root, NodeData::Div);
+        let third = child(&mut dom, root, NodeData::Div);
+
+        dom.insert_before(root, second, Some(second));
+        assert_eq!(
+            dom.children(root),
+            &[first, second, third],
+            "before 指向自己时必须保持原位，不能先摘后追加到末尾"
+        );
     }
 
     #[test]

@@ -137,8 +137,9 @@ impl Widget for LinkWidget {
                 })
                 .unwrap_or_default();
             cx.notify_parent(LinkAction::Clicked(text));
+            return true;
         }
-        true
+        false
     }
 
     fn sync(&mut self, cx: &mut Ctx<'_>) {

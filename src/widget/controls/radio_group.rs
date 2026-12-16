@@ -160,7 +160,9 @@ impl RadioGroup {
                     cx.set_visual(dot, core.visual);
                 }
                 (false, Some(dot)) => cx.remove(dot),
-                _ => {}
+                // 主题切换后已有圆点也要重写托管字段，否则圆点留着旧主题色。
+                (true, Some(dot)) => cx.edit_visual(dot, |visual| visual.background = color),
+                (false, None) => {}
             }
         }
     }

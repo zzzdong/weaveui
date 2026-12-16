@@ -23,6 +23,9 @@ use crate::widget::theme::{
     BgToken, BorderToken, ControlHeight, FontToken, PaddingLr, RadiusToken, Shade, ShadowToken, SizeToken, TextToken,
 };
 
+/// 没有选中项时触发器显示的文案。
+const PLACEHOLDER: &str = "请选择";
+
 /// 选择器值句柄。
 #[derive(Debug, Clone)]
 pub struct Select {
@@ -131,8 +134,10 @@ impl Select {
             state.dirty_items = true;
             state.selected.and_then(|index| state.items.get(index).cloned())
         };
-        if let Some(item) = selected_item {
-            cx.set_text(self.parts.label, item);
+        match selected_item {
+            Some(item) => cx.set_text(self.parts.label, item),
+            // 选项集不再包含原选中项：触发器文案必须与 `selected()` 一起清空。
+            None => cx.set_text(self.parts.label, PLACEHOLDER),
         }
         self.render(cx);
     }
@@ -396,7 +401,7 @@ impl Widget for SelectWidget {
         let label = cx.create_child(
             root,
             NodeData::Text {
-                content: Arc::from("请选择"),
+                content: Arc::from(PLACEHOLDER),
                 font: font_spec(theme.font(FontToken::BodyMedium)),
             },
         );

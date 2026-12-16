@@ -93,8 +93,12 @@ impl UiRuntime {
         };
         dom.attach(dom.root(), root);
         self.tree.insert_widget(id, Box::new(widget), root);
-        self.tree.flush(dom, mounts, unmounts, removed, actions);
-        self.router.enqueue(posted);
+        let mut commands = posted;
+        for (_, outcome) in self.tree.flush(dom, mounts, unmounts, removed, actions) {
+            commands.extend(outcome.commands);
+            timers.extend(outcome.timers);
+        }
+        self.router.enqueue(commands);
         for timer in timers {
             self.router.wake_in(timer.target, timer.delay, timer.tag);
         }
@@ -132,7 +136,7 @@ impl UiRuntime {
                 if let Some(outcome) = self.tree.handle_event(widget, event, dom) {
                     self.router.enqueue(outcome.commands);
                     for timer in outcome.timers {
-                        self.router.wake_in(widget, timer.delay, timer.tag);
+                        self.router.wake_in(timer.target, timer.delay, timer.tag);
                     }
                     if outcome.consumed {
                         return true;

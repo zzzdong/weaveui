@@ -48,7 +48,8 @@ pub use invalidate::Change;
 pub use layout::Layout;
 pub use overlay::{DismissPolicy, OverlayAlign, OverlayEntry, OverlaySide, OverlaySpec, Placement};
 pub use state::{
-    InputSnapshot, InputState, PrimitiveState, ScrollDrag, ScrollState, SliderState, State, TextShape, TextState,
+    InputSnapshot, InputState, PlaceholderKey, PrimitiveState, ScrollDrag, ScrollState, SliderState, State, TextShape,
+    TextState,
 };
 pub use store::{Dom, Invalidations, Node, Removed};
 pub use style::{

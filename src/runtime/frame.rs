@@ -252,18 +252,8 @@ impl Runtime {
         }
         self.active_ticks.retain(|node| !gone(*node));
 
-        // 级联清理 WidgetTree：收集被删节点的归属 Widget，关闭其浮层、移除实例。
-        let mut affected_owners: Vec<WidgetId> = Vec::new();
-        for node in removed {
-            if let Some(owner) = self.store.owner_of(*node)
-                && !affected_owners.contains(&owner)
-            {
-                affected_owners.push(owner);
-            }
-        }
-        if !affected_owners.is_empty() {
-            self.ui.cleanup_owners(&mut self.store, &affected_owners);
-        }
+        // 实例 / 浮层级联由 `WidgetTree::flush` 的 `Removed.owners` 收口；节点此时已从
+        // Dom 删除，`owner_of` 恒为 None，不要再在这里做一次查不到的补救。
     }
 
     /// 只读实体表。
@@ -483,6 +473,19 @@ impl Runtime {
         self.push(RawEventKind::PointerLeave, None);
     }
 
+    /// 指针在窗口外松开：收住尚未由窗口事件消费的按压与捕获。
+    ///
+    /// `CursorLeft` 有意保留捕获以支持「拖出再拖回」；真正需要在窗口外释放时收尾的是
+    /// 平台层的全局按键抬起通知（winit 的 `DeviceEvent::Button`）。这里只清当前目标，
+    /// 不派发 `PointerUp`，因此不会把窗口外的释放误判成 Click。
+    pub fn pointer_release_outside(&mut self) {
+        self.capture = None;
+        self.pressed = None;
+        self.secondary_pressed = None;
+        self.aux_pressed = None;
+        self.cancel_drag(self.pointer);
+    }
+
     /// 滚轮 / 触控板增量（逻辑像素）。
     ///
     /// 符号是**滚动偏移增量**：正 = 内容上移、露出下方内容（滚轮向"下"翻），
@@ -568,13 +571,15 @@ impl Runtime {
         if self.focused == Some(id) {
             return;
         }
-        if let Some(previous) = self.focused.replace(id) {
-            self.damage_caret(previous);
-            self.push(RawEventKind::Blur, Some(previous));
+        // 与 `focus_node` 同一条约束：焦点只能落在输入框上，且必须走 `apply_focus`
+        // 让原语与控件同时收到 focused 变化，否则 Input 的焦点环不会亮 / 会残留。
+        if !matches!(
+            self.store.get(id).map(|node| &node.data),
+            Some(NodeData::TextInput { .. })
+        ) {
+            return;
         }
-        self.damage_caret(id);
-        self.caret.reset();
-        self.push(RawEventKind::Focus, Some(id));
+        self.apply_focus(Some(id));
     }
 
     /// 失焦（下一帧生效，Widget 会收到 `LostFocus`）。

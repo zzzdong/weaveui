@@ -96,6 +96,8 @@ pub fn between(old_data: &NodeData, new_data: &NodeData) -> Change {
             if old_font != new_font || old_multiline != new_multiline {
                 change.layout = true;
                 change.visual = true;
+                // 字体与换行模式都是排版输入：编辑器缓存必须作废，否则正文仍按旧字体排。
+                change.shape = true;
             }
             if old_placeholder != new_placeholder
                 || old_placeholder_color != new_placeholder_color

@@ -243,3 +243,45 @@ fn select_width_survives_sync() {
         "sync 不得把宽度回滚到默认值：{bounds:?}"
     );
 }
+
+#[derive(Default)]
+struct BasisInAutoColumn {
+    child: Element,
+}
+
+impl Component for BasisInAutoColumn {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        cx.set_layout(
+            root,
+            LayoutStyle {
+                width: Length::px(120.0),
+                direction: FlexDirection::Column,
+                ..LayoutStyle::default()
+            },
+        );
+        self.child = cx.create_child(root, NodeData::Div);
+        cx.set_layout(
+            self.child,
+            LayoutStyle {
+                height: Length::px(100.0),
+                flex_basis: Length::px(30.0),
+                ..LayoutStyle::default()
+            },
+        );
+        root
+    }
+}
+
+#[test]
+fn explicit_flex_basis_wins_when_parent_main_axis_is_auto() {
+    let mut runtime = Runtime::new(300, 200);
+    let id = runtime.mount(BasisInAutoColumn::default()).id;
+    runtime.run_frame(&mut NoHost::default(), 0.016);
+    let child = runtime.component_mut::<BasisInAutoColumn>(id).unwrap().child;
+    let height = runtime.store().get(child).unwrap().layout().bounds().height();
+    assert!(
+        (height - 30.0).abs() < 0.5,
+        "父容器主轴 Auto 时子项的显式 flex-basis 应优先于 height：{height}"
+    );
+}

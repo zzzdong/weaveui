@@ -4,16 +4,31 @@
 //! 种类变化必须换节点（状态归零），同种类更新不得覆盖状态。
 
 use std::any::Any;
+use std::cell::RefCell;
 use std::fmt;
 use std::sync::Arc;
 
 use crate::editor::{EditorSnapshot, TextEditor};
+use crate::geom::Color;
 
 use super::data::{Kind, NodeData};
-use super::style::Style;
+use super::style::{FontSpec, Style};
 
 /// 排版结果的不透明载荷（真实类型由 `text` 层提供，core 不依赖 parley）。
 pub type TextShape = Arc<dyn Any + Send + Sync>;
+
+/// 输入框占位符排版缓存的键：任一输入变了都必须重排。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlaceholderKey {
+    /// 占位文案。
+    pub text: Arc<str>,
+    /// 字体声明。
+    pub font: FontSpec,
+    /// 最终绘制色（含默认透明度的解析结果）。
+    pub color: Color,
+    /// 换行宽度；单行输入框没有上限。
+    pub max_width: Option<f64>,
+}
 
 /// 文本的派生缓存与状态。
 #[derive(Clone, Default)]
@@ -63,6 +78,25 @@ pub struct InputState {
     pub redo: Vec<InputSnapshot>,
     /// 上一次记快照的时钟（秒，`f64::NEG_INFINITY` 表示不与任何输入合并）。
     pub last_edit_clock: f64,
+    /// 占位符排版缓存：绘制期只读命中；输入变了由场景层按新键覆盖。
+    pub placeholder: RefCell<Option<(PlaceholderKey, TextShape)>>,
+}
+
+impl InputState {
+    /// 命中当前键的占位符排版；缓存由场景层按同一个键写入。
+    #[must_use]
+    pub fn placeholder_shape(&self, key: &PlaceholderKey) -> Option<TextShape> {
+        self.placeholder
+            .borrow()
+            .as_ref()
+            .filter(|(cached, _)| cached == key)
+            .map(|(_, shape)| shape.clone())
+    }
+
+    /// 覆盖占位符排版缓存。
+    pub fn set_placeholder_shape(&self, key: PlaceholderKey, shape: TextShape) {
+        *self.placeholder.borrow_mut() = Some((key, shape));
+    }
 }
 
 impl std::fmt::Debug for InputState {
@@ -84,6 +118,7 @@ impl Clone for InputState {
             undo: self.undo.clone(),
             redo: self.redo.clone(),
             last_edit_clock: self.last_edit_clock,
+            placeholder: RefCell::new(self.placeholder.borrow().clone()),
         }
     }
 }
@@ -96,6 +131,7 @@ impl Default for InputState {
             undo: Vec::new(),
             redo: Vec::new(),
             last_edit_clock: f64::NEG_INFINITY,
+            placeholder: RefCell::new(None),
         }
     }
 }
@@ -331,5 +367,25 @@ mod tests {
         text.invalidate_shape();
         assert!(text.shape.is_none());
         assert_eq!(text.wrap_width, None);
+    }
+
+    #[test]
+    fn placeholder_shape_cache_is_keyed_by_every_layout_input() {
+        let input = InputState::default();
+        let key = PlaceholderKey {
+            text: "提示".into(),
+            font: FontSpec::default(),
+            color: Color::BLACK,
+            max_width: Some(120.0),
+        };
+        assert!(input.placeholder_shape(&key).is_none());
+        input.set_placeholder_shape(key.clone(), Arc::new(7_u32));
+        assert!(input.placeholder_shape(&key).is_some());
+
+        let changed = PlaceholderKey {
+            max_width: Some(121.0),
+            ..key
+        };
+        assert!(input.placeholder_shape(&changed).is_none(), "宽度变了必须重排");
     }
 }

@@ -106,6 +106,17 @@ struct Effects {
     actions: Vec<PendingAction>,
 }
 
+/// `flush` 一轮内的产物收集器：把各副作用通道收在一处，
+/// 避免 `apply_action` 为逐个传递而堆出过多参数。
+#[derive(Default)]
+struct FlushEffects {
+    mounts: Vec<PendingMount>,
+    unmounts: Vec<PendingUnmount>,
+    removed: Vec<WidgetId>,
+    actions: Vec<PendingAction>,
+    out: Vec<(WidgetId, CommandOutcome)>,
+}
+
 struct WidgetSlot {
     widget: Box<dyn super::ctx::Widget>,
     root: Element,
@@ -258,19 +269,22 @@ impl WidgetTree {
         unmounts: Vec<PendingUnmount>,
         removed: Vec<WidgetId>,
         actions: Vec<PendingAction>,
-    ) {
-        let mut mounts = mounts;
-        let mut unmounts = unmounts;
-        let mut removed = removed;
-        let mut actions = actions;
+    ) -> Vec<(WidgetId, CommandOutcome)> {
+        let mut fx = FlushEffects {
+            mounts,
+            unmounts,
+            removed,
+            actions,
+            out: Vec::new(),
+        };
         for _ in 0..MAX_ACTION_ROUNDS {
-            for owner in std::mem::take(&mut removed) {
+            for owner in std::mem::take(&mut fx.removed) {
                 self.remove_owner_cascade(dom, owner);
             }
-            for request in std::mem::take(&mut unmounts) {
+            for request in std::mem::take(&mut fx.unmounts) {
                 self.unmount_recursive(dom, request.id, request.root);
             }
-            for mount in std::mem::take(&mut mounts) {
+            for mount in std::mem::take(&mut fx.mounts) {
                 // 同批里先 mount 后 remove 父子树的场景：DOM 根已经被删，实例不能再入表，
                 // 否则会留下一个永远收 tick/命令但没有任何节点的悬挂 Widget。
                 if !dom.contains(mount.root) || !self.widgets.contains(mount.parent_widget) {
@@ -290,26 +304,19 @@ impl WidgetTree {
                     parent.children.push(mount.id);
                 }
             }
-            if actions.is_empty() {
-                return;
+            if fx.actions.is_empty() {
+                break;
             }
-            for action in std::mem::take(&mut actions) {
-                self.apply_action(dom, action, &mut mounts, &mut unmounts, &mut removed, &mut actions);
+            for action in std::mem::take(&mut fx.actions) {
+                self.apply_action(dom, action, &mut fx);
             }
         }
-        debug_assert!(actions.is_empty(), "向上动作轮数超过上限，可能存在自激");
+        debug_assert!(fx.actions.is_empty(), "向上动作轮数超过上限，可能存在自激");
+        fx.out
     }
 
     /// 把一条向上动作交给逻辑父实例；产物并回调用方的收集器（不再触发 `flush`）。
-    fn apply_action(
-        &mut self,
-        dom: &mut Dom,
-        mut action: PendingAction,
-        mounts: &mut Vec<PendingMount>,
-        unmounts: &mut Vec<PendingUnmount>,
-        removed: &mut Vec<WidgetId>,
-        actions: &mut Vec<PendingAction>,
-    ) {
+    fn apply_action(&mut self, dom: &mut Dom, mut action: PendingAction, fx: &mut FlushEffects) {
         let Some(parent) = self.parent_of(action.from) else {
             return;
         };
@@ -320,19 +327,27 @@ impl WidgetTree {
             return;
         };
         let Effects {
-            // `on_child_action` 产出的命令 / 定时器目前没有出口（`flush` 不收这两类），
-            // 保持既有行为；要支持「子动作里 post」需要把命令通道也接进 `flush`。
-            posted: _,
-            timers: _,
+            posted,
+            timers,
             mounts: new_mounts,
             unmounts: new_unmounts,
             removed: new_removed,
             actions: new_actions,
         } = effects;
-        mounts.extend(new_mounts);
-        unmounts.extend(new_unmounts);
-        removed.extend(new_removed);
-        actions.extend(new_actions);
+        fx.mounts.extend(new_mounts);
+        fx.unmounts.extend(new_unmounts);
+        fx.removed.extend(new_removed);
+        fx.actions.extend(new_actions);
+        if !posted.is_empty() || !timers.is_empty() {
+            fx.out.push((
+                parent,
+                CommandOutcome {
+                    consumed: false,
+                    commands: posted,
+                    timers,
+                },
+            ));
+        }
     }
 
     /// 主题变化：按逻辑后序（子先父）让每个实例幂等重写自己的节点。
@@ -361,7 +376,7 @@ impl WidgetTree {
                 &mut actions,
             );
         }
-        self.flush(dom, mounts, unmounts, removed, actions);
+        out.extend(self.flush(dom, mounts, unmounts, removed, actions));
         out
     }
 
@@ -482,25 +497,6 @@ impl WidgetTree {
         removed
     }
 
-    /// 清理已删除 DOM 节点对应的 WidgetTree 状态：关闭归属浮层、移除实例。
-    ///
-    /// 与 `remove_owner_cascade` 的区别：不再删除 DOM 子树（DOM 已在别处删除），
-    /// 仅做浮层关闭与实例表清理。用于 `Runtime::reconcile_removed` 路径。
-    pub(crate) fn cleanup_owners(&mut self, dom: &mut Dom, owners: &[WidgetId]) {
-        if owners.is_empty() {
-            return;
-        }
-        let mut all_owners: Vec<WidgetId> = owners.to_vec();
-        // 关闭浮层并收集浮层内容里的其它实例
-        self.close_overlays_for(dom, &mut all_owners);
-        // 移除所有相关实例（含浮层内容里挂载的后代）
-        for owner in &all_owners {
-            self.remove_instance(*owner);
-        }
-        // 从根列表清理
-        self.roots.retain(|root_id| !all_owners.contains(root_id));
-    }
-
     /// 关闭归属于 `owners` 的浮层，并把浮层内容里的其它实例并入 `owners`。
     ///
     /// 嵌套浮层要迭代到不再发现新的 owner：关掉一层可能露出它内容里挂的另一层。
@@ -592,10 +588,15 @@ impl WidgetTree {
             removed,
             actions,
         } = effects;
-        self.flush(dom, mounts, unmounts, removed, actions);
+        let mut commands = posted;
+        let mut timers = timers;
+        for (_, outcome) in self.flush(dom, mounts, unmounts, removed, actions) {
+            commands.extend(outcome.commands);
+            timers.extend(outcome.timers);
+        }
         CommandOutcome {
             consumed,
-            commands: posted,
+            commands,
             timers,
         }
     }
@@ -650,7 +651,8 @@ impl WidgetTree {
                 removed,
                 actions,
             } = effects;
-            self.flush(dom, mounts, unmounts, removed, actions);
+            let from_actions = self.flush(dom, mounts, unmounts, removed, actions);
+            out.extend(from_actions);
             if !posted.is_empty() || !timers.is_empty() {
                 out.push((
                     id,

@@ -1738,3 +1738,75 @@ fn unmounting_a_widget_removes_its_subtree_and_repaints() {
     let frame = runtime.run_frame(&mut host, 0.016);
     assert!(frame.region.is_some(), "删除旧像素必须产生重画");
 }
+
+#[derive(Default)]
+struct ActionCommander {
+    link: Element,
+    posted: Rc<Cell<usize>>,
+    timer: Rc<Cell<usize>>,
+}
+
+impl Component for ActionCommander {
+    fn build(&mut self, cx: &mut Ctx<'_>) -> Element {
+        let root = cx.create(NodeData::Div);
+        self.link = Link::build(cx, root, "触发").root;
+        root
+    }
+
+    fn on_child_action(&mut self, _from: WidgetId, action: &mut dyn std::any::Any, cx: &mut Ctx<'_>) -> bool {
+        if !matches!(action.downcast_ref::<LinkAction>(), Some(LinkAction::Clicked(_))) {
+            return false;
+        }
+        let target = cx.widget_id();
+        cx.post(RawCommand::Key {
+            target,
+            name: "FromAction".into(),
+            text: None,
+            ctrl: false,
+            shift: false,
+            alt: false,
+        });
+        cx.wake_in(0.0, 42);
+        true
+    }
+
+    fn command(&mut self, command: &RawCommand, _cx: &mut Ctx<'_>) -> bool {
+        match command {
+            RawCommand::Key { name, .. } if name.as_ref() == "FromAction" => {
+                self.posted.set(self.posted.get() + 1);
+                true
+            }
+            RawCommand::Timer { tag: 42, .. } => {
+                self.timer.set(self.timer.get() + 1);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+#[test]
+fn on_child_action_outputs_are_collected_by_flush() {
+    let posted = Rc::new(Cell::new(0));
+    let timer = Rc::new(Cell::new(0));
+    let mut runtime = Runtime::new(240, 120);
+    let id = runtime
+        .mount(ActionCommander {
+            posted: Rc::clone(&posted),
+            timer: Rc::clone(&timer),
+            ..ActionCommander::default()
+        })
+        .id;
+    let mut host = NoHost::default();
+    runtime.run_frame(&mut host, 0.016);
+
+    let link = runtime.component_mut::<ActionCommander>(id).unwrap().link;
+    let center = runtime.store().get(link).unwrap().layout().bounds().center();
+    runtime.pointer_down(center.x, center.y);
+    runtime.pointer_up(center.x, center.y);
+    runtime.run_frame(&mut host, 0.016);
+    runtime.run_frame(&mut host, 0.016);
+
+    assert_eq!(posted.get(), 1, "on_child_action 里 post 的命令必须入路由");
+    assert_eq!(timer.get(), 1, "on_child_action 里 wake_in 的定时器必须到期");
+}

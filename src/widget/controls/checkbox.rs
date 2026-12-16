@@ -94,10 +94,8 @@ impl CheckboxWidget {
         cx.node(boxed).is_some_and(|node| !node.child_nodes().is_empty())
     }
 
-    /// 方框视觉写入。transition 自动判断：
-    /// - hovered 切换（prev≠cur）→ 0.2s
-    /// - 其他（mount / checked 切换 / sync）→ 0.0
-    fn apply_box(&mut self, cx: &mut Ctx<'_>, boxed: Element, checked: bool, hovered: bool) {
+    /// 方框视觉的唯一写入点：hover / checked / sync 共用同一套取色规则。
+    fn write_box(cx: &mut Ctx<'_>, boxed: Element, checked: bool, hovered: bool, transition: f64) {
         let theme = cx.theme_shared();
         let icon = theme.px(SizeToken::Icon);
         let radius = theme.radius(RadiusToken::Default);
@@ -110,11 +108,6 @@ impl CheckboxWidget {
             theme.brand(Shade::Base)
         } else {
             theme.border(BorderToken::Level2)
-        };
-        // transition：hover enter 0.2s 淡入；hover leave 瞬时（立即恢复）；checked 切换瞬时
-        let transition = match (self.prev_hover, hovered) {
-            (false, true) => 0.2,
-            _ => 0.0,
         };
         cx.edit_layout(boxed, |layout| {
             layout.width = Length::px(icon);
@@ -129,7 +122,16 @@ impl CheckboxWidget {
             visual.border_color = border;
             visual.transition_duration = transition;
         });
+    }
+
+    /// 方框视觉写入。transition 自动判断：
+    /// - hovered 切换（prev≠cur）→ 0.2s
+    /// - 其他（mount / checked 切换 / sync）→ 0.0
+    fn apply_box(&mut self, cx: &mut Ctx<'_>, boxed: Element, checked: bool, hovered: bool) {
+        // hover enter 0.2s 淡入；hover leave 瞬时（立即恢复）；checked 切换瞬时。
+        let transition = if !self.prev_hover && hovered { 0.2 } else { 0.0 };
         self.prev_hover = hovered;
+        Self::write_box(cx, boxed, checked, hovered, transition);
     }
 
     /// 外部强制写 checked（不走 transition）。
@@ -152,34 +154,7 @@ impl CheckboxWidget {
             (false, Some(marker)) => cx.remove(marker),
             _ => {}
         }
-        // 外部强制同步：transition=0.0
-        let hovered = false;
-        let theme = cx.theme_shared();
-        let icon = theme.px(SizeToken::Icon);
-        let radius = theme.radius(RadiusToken::Default);
-        let background = if checked {
-            theme.brand(Shade::Base)
-        } else {
-            theme.bg(BgToken::Container)
-        };
-        let border = if hovered {
-            theme.brand(Shade::Base)
-        } else {
-            theme.border(BorderToken::Level2)
-        };
-        cx.edit_layout(boxed, |layout| {
-            layout.width = Length::px(icon);
-            layout.height = Length::px(icon);
-            layout.justify_content = JustifyContent::Center;
-            layout.align_items = AlignItems::Center;
-            layout.border = Edges::all(1.0);
-        });
-        cx.edit_visual(boxed, |visual| {
-            visual.corner_radius = Corners::all(radius);
-            visual.background = background;
-            visual.border_color = border;
-            visual.transition_duration = 0.0;
-        });
+        Self::write_box(cx, boxed, checked, false, 0.0);
     }
 }
 

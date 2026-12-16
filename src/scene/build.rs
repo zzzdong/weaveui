@@ -17,8 +17,8 @@ use crate::text::{RichSpan, TextBaseline, TextLayout, layout_text};
 use crate::dom::scrollbar::metrics;
 use crate::dom::slider::thumb_center;
 use crate::dom::{
-    Display, Dom, Element, FontSpec, Icon, InputState, NodeData, PrimitiveState, ShadowSpec, TextAlign, TextState,
-    TextVerticalAnchor,
+    Display, Dom, Element, FontSpec, Icon, InputState, NodeData, PlaceholderKey, PrimitiveState, ShadowSpec, TextAlign,
+    TextState, TextVerticalAnchor,
 };
 use crate::geom::{Affine, Color, Corners, Edges, Point, Rect, Size, intersects};
 
@@ -397,12 +397,35 @@ fn input_nodes(
     let mut inner = Vec::new();
     let show_placeholder = input.editor.is_empty() && !input.editor.is_composing() && !placeholder.is_empty();
 
-    // 先把本帧要画的排版拿全：占位符走静态排版，正文来自编辑器缓存。
+    // 先把本帧要画的排版拿全：占位符走节点上的静态排版缓存，正文来自编辑器缓存。
     let placeholder_color = placeholder_color.unwrap_or_else(|| color.with_alpha(102));
     let placeholder_style = top_style(font, placeholder_color);
     let placeholder_spans =
         show_placeholder.then(|| vec![RichSpan::new(placeholder.to_string(), placeholder_style.clone())]);
-    let placeholder_layout = placeholder_spans.as_ref().map(|spans| layout_text(spans, None));
+    let placeholder_max_width = multiline.then(|| content.width()).filter(|width| *width > 0.0);
+    let placeholder_layout: Option<Arc<TextLayout>> = if let Some(spans) = placeholder_spans.as_ref() {
+        let key = PlaceholderKey {
+            text: Arc::clone(placeholder),
+            font: font.clone(),
+            color: placeholder_color,
+            max_width: placeholder_max_width,
+        };
+        let shape = match input.placeholder_shape(&key) {
+            Some(shape) => shape,
+            None => {
+                let layout = layout_text(spans, placeholder_max_width);
+                input.set_placeholder_shape(key, layout.clone());
+                layout
+            }
+        };
+        Some(
+            shape
+                .downcast::<TextLayout>()
+                .expect("占位符排版缓存的载荷必须是 TextLayout"),
+        )
+    } else {
+        None
+    };
     let value_layout = (!show_placeholder).then(|| input.editor.layout());
 
     // 垂直方向按**真实排版高度**居中：不能用 `font.line_height` 猜——编辑器与静态测量

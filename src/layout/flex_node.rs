@@ -275,11 +275,21 @@ impl FlexNode {
     /// flex item 默认不会被压缩到内容以下：显式声明了主轴尺寸就用它，否则用本轮
     /// 测出的内容尺寸（`flex_base_size`）。滚动容器按规范退回 0 —— 它自己负责裁剪，
     /// 被压扁才是它的预期行为。
+    ///
+    /// 例外：显式 `flex_basis` 会覆盖主轴尺寸属性成为 flex base size，此时下界必须
+    /// 基于 `flex_base_size`；否则压缩协商会把基准尺寸又抬回被覆盖的旧 `dim`。
     fn auto_min_main_size(&self, axis: FlexDirection) -> f64 {
         if self.style.overflow_scroll {
             return 0.0;
         }
         let dim = K_AXIS_DIM[axis as usize] as usize;
+        if is_defined(self.style.flex_basis) {
+            return if is_defined(self.layout_result.flex_base_size) {
+                self.layout_result.flex_base_size.max(0.0)
+            } else {
+                0.0
+            };
+        }
         if is_defined(self.style.dim[dim]) {
             self.style.dim[dim]
         } else if is_defined(self.layout_result.flex_base_size) {
@@ -565,7 +575,9 @@ impl FlexNode {
             }
 
             let item = &mut self.children[i];
-            if is_defined(item.style.get_flex_basis()) && is_defined(self.style.dim[K_AXIS_DIM[ma as usize] as usize]) {
+            // flex-basis 是子项自己的声明，与父容器主轴是否定长无关；父容器 Auto 时
+            // 也必须优先于子项的主轴尺寸，否则会落进下面的测量分支而丢掉显式 basis。
+            if is_defined(item.style.get_flex_basis()) {
                 item.layout_result.flex_base_size = item.style.get_flex_basis();
             } else if is_defined(item.style.dim[K_AXIS_DIM[ma as usize] as usize]) {
                 item.layout_result.flex_base_size = item.style.dim[K_AXIS_DIM[ma as usize] as usize];

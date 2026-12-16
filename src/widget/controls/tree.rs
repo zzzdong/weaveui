@@ -538,17 +538,20 @@ fn move_node(nodes: &mut Vec<TreeNode>, source_id: u64, target_parent_id: Option
         return false;
     }
 
-    // 2. 找到 source 并从原父节点 children 移除
-    let Some(source) = take_node(nodes, source_id) else {
+    // 2. 先只读校验源 / 目标与环路，再动结构：失败时不能把源节点摘掉后丢掉。
+    let Some(source) = TreeWidget::find_node(nodes, source_id) else {
         return false;
     };
-
-    // 3. 环检测：target_parent_id 不能是 source 的后代
     if let Some(tp) = target_parent_id
-        && is_descendant(&source, tp)
+        && (tp == source_id || is_descendant(source, tp) || TreeWidget::find_node(nodes, tp).is_none())
     {
         return false;
     }
+
+    // 3. 校验通过后再摘除并插入。
+    let Some(source) = take_node(nodes, source_id) else {
+        return false;
+    };
 
     // 4. 插入到目标父节点或根级
     match target_parent_id {

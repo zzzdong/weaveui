@@ -612,6 +612,11 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
     let takes = idents.iter().map(|(id, field)| {
         quote! { #field: built.take(#id) }
     });
+    // 与运行时 `Built::owns` 同源：浮层里的选项行会脱离视图根 DOM 子树，
+    // 但仍是本视图某个复合控件的行，必须按行池再判一次归属。
+    let owns_lookups = idents.values().map(|field| {
+        quote! { self.#field.index_of(key).is_some() }
+    });
 
     let action_inserts = scope.actions.iter().filter(|action| !action.indexed).map(|action| {
         let variant = format_ident!("{}", action.name);
@@ -821,6 +826,8 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
     let mut dialog_events = Vec::new();
     let mut dialog_commands = Vec::new();
     let mut dialog_syncs = Vec::new();
+    // Dialog 内的 InputNumber 文本 / 步进归一化：面板有独立 scope，不能靠主视图那一份。
+    let mut dialog_normalize_blocks: Vec<TokenStream2> = Vec::new();
 
     for (dialog, bindings) in dialogs.iter().zip(&dialog_bindings) {
         let field = &dialog.ident;
@@ -874,6 +881,50 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
                     }
                 }
             });
+        let typing_lookups = dialog
+            .scope
+            .actions
+            .iter()
+            .filter(|action| !action.indexed && action.payload == Payload::Text)
+            .map(|action| {
+                let variant = format_ident!("{}", action.name);
+                let control = &inner_idents[&action.node];
+                quote! {
+                    if self.#control.is_text_input(key) {
+                        return Some(#action_ident::#variant);
+                    }
+                }
+            });
+        let normalize_calls: Vec<TokenStream2> = dialog
+            .scope
+            .actions
+            .iter()
+            .filter(|action| !action.indexed && action.payload == Payload::Text)
+            .map(|action| {
+                let control = &inner_idents[&action.node];
+                quote! {
+                    if __weaveui_dialog_normalized.is_none()
+                        && let ::weaveui::dom::RawCommand::Click { key: Some(key), .. } = command
+                        && let Some(value) = self.#control.step_from_click(cx, *key)
+                    {
+                        __weaveui_dialog_normalized = Some(::weaveui::dom::RawCommand::TextChanged {
+                            target: cx.widget_id(),
+                            key: self.#control.node(),
+                            value: ::std::sync::Arc::from(value.as_str()),
+                        });
+                    }
+                }
+            })
+            .collect();
+        dialog_normalize_blocks.push(if normalize_calls.is_empty() {
+            quote! {}
+        } else {
+            quote! {
+                let mut __weaveui_dialog_normalized: Option<::weaveui::dom::RawCommand> = None;
+                #(#normalize_calls)*
+                let command = __weaveui_dialog_normalized.as_ref().unwrap_or(command);
+            }
+        });
         let dismiss = dialog.dismiss_action.as_ref().map(|name| {
             let variant = format_ident!("{name}");
             quote! {
@@ -1031,6 +1082,7 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
                     if let Some(action) = self.actions.get(&key) {
                         return Some(*action);
                     }
+                    #(#typing_lookups)*
                     #(#indexed_lookups)*
                     None
                 }
@@ -1060,12 +1112,15 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
             }
         });
     }
+    let dialog_normalize_prelude = quote! { #(#dialog_normalize_blocks)* };
 
     // ---- 子窗口（<Window>）----
     let mut window_struct_fields = Vec::new();
     let mut window_inits = Vec::new();
     let mut window_blocks = Vec::new();
     let mut window_close_events = Vec::new();
+    // 外部关窗不产生脏位：重开判据必须每帧无条件重放，否则 open 仍为 true 时窗口永久关闭。
+    let mut window_reopen_blocks: Vec<TokenStream2> = Vec::new();
 
     for window in &windows {
         let field = &window.ident;
@@ -1111,9 +1166,13 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
             }
         };
         if is_ref_field(&fields, &window.open) {
-            ref_extras.push((window.open.clone(), window_block(quote! { vm.#open.get() })));
+            let open_expr = quote! { vm.#open.get() };
+            ref_extras.push((window.open.clone(), window_block(open_expr.clone())));
+            window_reopen_blocks.push(window_block(open_expr));
         } else {
-            window_blocks.push(window_block(quote! { vm.#open }));
+            let open_expr = quote! { vm.#open };
+            window_blocks.push(window_block(open_expr.clone()));
+            window_reopen_blocks.push(window_block(open_expr));
         }
     }
 
@@ -1559,12 +1618,13 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
             pub fn flush(&mut self, cx: &mut ::weaveui::widget::Ctx<'_>, vm: &mut #ident) #flush_bound {
                 // 先处理外部关窗（即使本帧没有脏位也要取走事件）。
                 #(#window_close_events)*
+                // 关窗本身不产生脏位：窗口开合判据必须每帧重放，open 仍为 true 时立即重开。
+                #(#window_reopen_blocks)*
                 let dirty = vm.take_dirty();
                 if dirty != 0 {
                     #(#flush_branches)*
                     #(#each_branches)*
                     #(#dialog_blocks)*
-                    #(#window_blocks)*
                 }
                 self.scan(cx, vm);
             }
@@ -1584,6 +1644,7 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
             ) -> bool {
                 #(#dispatch_binders)*
                 #(#dispatch_dialogs)*
+                #dialog_normalize_prelude
                 #dispatch_tail
             }
 
@@ -1597,6 +1658,7 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
             ) -> ::weaveui::markup::CommandFlow<#action_ident> {
                 #(#command_binders)*
                 #(#dialog_commands)*
+                #dialog_normalize_prelude
                 #normalize_block
                 match self.action_of(command) {
                     Some(action) => ::weaveui::markup::CommandFlow::Action(action),
@@ -1630,9 +1692,10 @@ fn expand(args: Args, item: ItemStruct) -> Result<TokenStream2> {
                 cx: &::weaveui::widget::Ctx<'_>,
                 command: &::weaveui::dom::RawCommand,
             ) -> bool {
-                command
-                    .key()
-                    .is_some_and(|key| cx.belongs_to(self.root, key))
+                let Some(key) = command.key() else {
+                    return false;
+                };
+                cx.belongs_to(self.root, key) #(|| #owns_lookups)*
             }
 
             /// 节点级事件转发：悬停 / 按下样式仍由控件自己实现。
@@ -2144,6 +2207,13 @@ fn walk(
     for attribute in node.attributes() {
         let name = attribute.name();
         let value = attribute.value();
+
+        if name.starts_with("on:") {
+            return Err(Error::new(
+                Span::call_site(),
+                format!("<{tag}> 上的 {name} 写法不受支持；事件属性请用连字符，例如 on-click"),
+            ));
+        }
 
         if name.strip_prefix("on-").is_some() {
             let node = id.clone().ok_or_else(|| {
